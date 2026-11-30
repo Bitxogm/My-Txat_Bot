@@ -170,6 +170,8 @@ Página "Correcciones" (barra lateral): lista paginada ("Cargar más", 20 por p�
 
 Página "Memoria" (barra lateral, ADR-025): las entradas agrupadas por categoría, con su interruptor de activa, editar y eliminar, y los contadores de activas y caracteres frente a los límites del servidor. Las de "En curso" archivadas van aparte y se reactivan con un clic. Arriba, el interruptor "Enviar la memoria a modelos de la nube" (desactivado por defecto). El formulario deja el texto en una línea de 200 caracteres como máximo y avisa mientras se escribe, sin bloquear (`features/memory/sensitive.ts`): una IP o un dominio, con un aviso suave (de laboratorio o CTF, adelante; de un cliente o un tercero, no); una contraseña, clave o token, con un aviso destacado; un hex o base64 largo o una flag, "parece una flag, un hash o un secreto".
 
+En el chat (ADR-025): bajo cada mensaje propio, "Recordar" (discreto hasta pasar el ratón, siempre visible en táctil) abre el mismo formulario con el texto en una línea y recortado a 200 caracteres, para editarlo antes de guardar. Con un modelo de la nube, una línea sobre el cuadro de mensaje dice si responde sin la memoria (interruptor apagado) o si la memoria sale de la red (encendido); el ajuste se vuelve a leer al volver al chat desde otra página.
+
 ## Manejo de errores
 
 **Backend**
