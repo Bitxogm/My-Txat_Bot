@@ -112,6 +112,11 @@ La clave de Groq sí puede ser la misma.
    el Compose lo fuerza de todas formas). `CORS_ORIGINS` no hace falta tocarlo: el navegador habla
    con el nginx del frontend, que pasa `/api` al backend en el mismo origen.
 
+   La memoria (ADR-025) no se configura en `.env`: se gestiona en la app, página "Memoria". El
+   interruptor "Enviar la memoria a modelos de la nube" viene apagado: con un modelo `groq/...` el
+   modelo responde sin tu memoria, y el chat lo avisa. Encenderlo manda tu memoria a Groq en cada
+   mensaje.
+
 ## 4. Publicar en la LAN
 
 1. IP de LAN del Acer (la de la interfaz con `UP`, p. ej. `192.168.1.x`):
@@ -129,6 +134,10 @@ La clave de Groq sí puede ser la misma.
    ```bash
    docker compose --profile ollama ps
    ```
+   En el primer arranque, el backend crea la base de datos y aplica todas las migraciones
+   (`Applying database migration 1` … `7` en `docker compose logs backend`). Entre ellas, la que crea
+   la memoria con una entrada de Entorno por defecto ("Uso Kali Linux / Ubuntu con zsh…"), que se
+   puede editar desde la página "Memoria".
 5. Desde otro equipo de casa (portátil, móvil en la misma Wi-Fi), abrir `http://<IP de LAN>:5173`.
    Desde un terminal de otro equipo:
    ```bash
@@ -193,8 +202,11 @@ el Acer empieza limpio. Después de esto, la X570 vuelve a datos de prueba.
    ```bash
    docker compose --profile ollama up -d backend && docker compose logs --tail 30 backend
    ```
-   Después, abrir la app: las conversaciones de la X570 están en la barra lateral y la página
-   "Correcciones" muestra sus valoraciones.
+   Después, abrir la app: las conversaciones de la X570 están en la barra lateral, la página
+   "Correcciones" muestra sus valoraciones y la página "Memoria", sus memorias. Si la base de la X570
+   era anterior a la memoria, el Acer le aplica aquí las migraciones que falten (crea la entrada de
+   Entorno por defecto); las respuestas anteriores quedan con la memoria "desconocida" en el
+   dataset, como en la X570.
 
 ## 7. Copias de seguridad de `data/`
 
@@ -298,7 +310,13 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
 - [ ] Chat con un modelo `groq/...`: responde y avisa de que el contenido sale de la red.
 - [ ] Subir una imagen a un modelo con visión (o comprobar que con uno sin visión se bloquea el envío).
 - [ ] 👍 y 👎 con corrección en una respuesta; aparecen en "Correcciones".
-- [ ] "Exportar JSONL" en "Correcciones" descarga el fichero.
+- [ ] Memoria: en la página "Memoria" está la entrada de Entorno. Crear una de prueba (p. ej. Nivel:
+  "Empezando con Active Directory"), preguntar a `qwen3.5:9b` "¿qué sabes de mi nivel?" y comprobar
+  que la tiene en cuenta. Desactivarla y repetir: ya no la menciona. Borrarla al acabar.
+- [ ] Con un modelo `groq/...`, sobre el cuadro de mensaje sale "responde sin tu memoria".
+- [ ] "Recordar" bajo un mensaje propio abre el formulario de memoria con su texto.
+- [ ] "Exportar JSONL" en "Correcciones" descarga el fichero, y cada línea lleva `memories` con las
+  memorias que tenía esa respuesta.
 - [ ] `docker compose --profile ollama ps`: los tres servicios `Up`, backend y frontend `healthy`.
 - [ ] La primera copia de seguridad existe en `~/txat-backups/`.
 
@@ -326,3 +344,8 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
   descarta la cookie. Dejarlo en `false` mientras no haya HTTPS.
 - **Groq responde `MODEL_RATE_LIMITED`.** Es el límite del plan gratuito; la app ofrece seguir con el
   modelo local. No es un fallo del despliegue.
+- **El modelo no tiene en cuenta la memoria.** En "Memoria", que la entrada esté activa y no
+  archivada (las de "En curso" se archivan solas a los 14 días sin editarse). Con un modelo
+  `groq/...`, el interruptor de la nube está apagado por defecto: responde sin memoria a propósito.
+  Si es un modelo local, los modelos pequeños a veces la ignoran: probar con otra pregunta o con
+  `gemma4:12b`.
