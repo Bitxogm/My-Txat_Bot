@@ -100,7 +100,7 @@ class SqlitePersonalityRepository:
 
     async def seed_builtins(self, builtins: dict[str, PersonalityFields]) -> None:
         # Upsert: content from code wins (fixes reach the DB), created_at is kept. Conversations
-        # keep their own snapshot, so refreshing a built-in never changes past conversations.
+        # keep their own snapshot (ADR-013), so refreshing a built-in never changes past ones.
         now = _now()
         for position, (personality_id, fields) in enumerate(builtins.items()):
             await self._db.execute(

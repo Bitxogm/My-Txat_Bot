@@ -385,7 +385,7 @@ async def send_message(
 
     # The system prompt is composed on every turn (never stored as a message): the base layer
     # comes from code, so a fix to it also reaches older conversations; the personality layer
-    # is the conversation's own snapshot.
+    # is the conversation's own snapshot (ADR-013).
     # The OSINT catalog is knowledge, not part of the snapshot: the Auditor always gets the
     # sources that are active right now (ADR-014).
     reference = ""

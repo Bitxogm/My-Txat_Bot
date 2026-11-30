@@ -7,7 +7,7 @@ const UPDATE_TOAST_ID = 'pwa-update';
 export const UPDATE_CHECK_MS = 60 * 60 * 1000;
 
 /**
- * Registers the service worker (production builds; HTTPS or localhost only) and, when a new
+ * Registers the service worker (ADR-017; production builds, HTTPS or localhost only) and, when a new
  * version is waiting, asks before reloading: an update never interrupts a reply in progress.
  */
 export function PwaUpdater() {
