@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Literal
 
 from app.domain.chat import Role
+from app.domain.memory import MemorySnapshot
 from app.domain.personality import GenerationParams
 
 MessageStatus = Literal["done", "stopped", "error"]
@@ -46,6 +47,9 @@ class Generation:
     model: str
     provider: str
     base_prompt_version: str
+    # The memories injected into this reply (ADR-025): () when it had none (e.g. a cloud model
+    # with the switch off), None for replies saved before this was recorded.
+    memories: tuple[MemorySnapshot, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

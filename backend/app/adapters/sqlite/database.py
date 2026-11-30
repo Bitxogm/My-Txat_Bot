@@ -149,6 +149,12 @@ MIGRATIONS: list[str] = [
         strftime('%Y-%m-%dT%H:%M:%f000+00:00', 'now')
     );
     """,
+    # v7: which memories each reply had (ADR-025), copied into its rating. JSON list of
+    # {category, text}; NULL = saved before this was recorded, [] = answered without memory.
+    """
+    ALTER TABLE messages ADD COLUMN memories TEXT;
+    ALTER TABLE message_feedback ADD COLUMN memories TEXT;
+    """,
 ]
 
 

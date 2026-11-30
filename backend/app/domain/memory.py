@@ -55,6 +55,15 @@ _DELIMITER = re.compile(r"</?\s*memoria\s*>", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
+class MemorySnapshot:
+    """A memory as it was injected into a reply (ADR-025): kept with the reply and its rating,
+    because the entry itself can be edited or deleted later."""
+
+    category: MemoryCategory
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Memory:
     id: str
     category: MemoryCategory
@@ -68,6 +77,10 @@ class Memory:
     def in_use(self) -> bool:
         """Sent to the model: active and not archived."""
         return self.is_active and self.archived_at is None
+
+    def snapshot(self) -> MemorySnapshot:
+        """What a reply keeps of this entry: its category and text at that moment."""
+        return MemorySnapshot(category=self.category, text=self.text)
 
 
 def normalize_memory_text(text: str) -> str:

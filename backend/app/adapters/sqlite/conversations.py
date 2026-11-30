@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import cast
@@ -12,6 +13,7 @@ from app.domain.conversation import (
     PersonalitySnapshot,
     StoredMessage,
 )
+from app.domain.memory import MemoryCategory, MemorySnapshot
 from app.domain.personality import GenerationParams
 
 
@@ -38,6 +40,25 @@ def _conversation(row: aiosqlite.Row) -> Conversation:
     )
 
 
+def memories_to_json(memories: tuple[MemorySnapshot, ...] | None) -> str | None:
+    """Stored form of the memories a reply had: JSON list, or NULL when unknown (ADR-025)."""
+    if memories is None:
+        return None
+    return json.dumps(
+        [{"category": m.category, "text": m.text} for m in memories], ensure_ascii=False
+    )
+
+
+def memories_from_json(value: str | None) -> tuple[MemorySnapshot, ...] | None:
+    """Inverse of memories_to_json: None stays None (unknown), "[]" is no memory."""
+    if value is None:
+        return None
+    return tuple(
+        MemorySnapshot(category=cast(MemoryCategory, m["category"]), text=str(m["text"]))
+        for m in json.loads(value)
+    )
+
+
 def _message(row: aiosqlite.Row) -> StoredMessage:
     return StoredMessage(
         id=row["id"],
@@ -51,6 +72,7 @@ def _message(row: aiosqlite.Row) -> StoredMessage:
                 model=row["model"],
                 provider=row["provider"] or "",
                 base_prompt_version=row["base_prompt_version"] or "",
+                memories=memories_from_json(row["memories"]),
             )
             if row["model"]
             else None
@@ -202,7 +224,7 @@ class SqliteConversationRepository:
         gen = generation
         cursor = await self._db.execute(
             "INSERT INTO messages (conversation_id, role, content, status, created_at,"
-            " model, provider, base_prompt_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            " model, provider, base_prompt_version, memories) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 conversation_id,
                 role,
@@ -212,6 +234,7 @@ class SqliteConversationRepository:
                 gen.model if gen else None,
                 gen.provider if gen else None,
                 gen.base_prompt_version if gen else None,
+                memories_to_json(gen.memories) if gen else None,
             ),
         )
         await self._db.execute(

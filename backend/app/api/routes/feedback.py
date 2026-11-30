@@ -31,6 +31,7 @@ from app.domain.feedback import (
     Rating,
     TurnCopy,
 )
+from app.domain.memory import MemorySnapshot
 from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.feedback import FeedbackRepository
@@ -91,6 +92,17 @@ class FeedbackIn(BaseModel):
         return self
 
 
+class MemoryUsed(BaseModel):
+    category: str
+    text: str
+
+
+def _memories(snapshots: tuple[MemorySnapshot, ...] | None) -> list[MemoryUsed] | None:
+    if snapshots is None:
+        return None
+    return [MemoryUsed(category=m.category, text=m.text) for m in snapshots]
+
+
 class FeedbackOut(BaseModel):
     message_id: int
     conversation_id: str
@@ -106,6 +118,8 @@ class FeedbackOut(BaseModel):
     personality: str | None
     # null = unknown (replies saved before it was recorded).
     base_prompt_version: str | None
+    # The memories the reply had (ADR-025); null = unknown, [] = answered without memory.
+    memories: list[MemoryUsed] | None
     created_at: datetime
     updated_at: datetime
 
@@ -126,6 +140,7 @@ class FeedbackOut(BaseModel):
             provider=turn.provider,
             personality=turn.personality_name,
             base_prompt_version=turn.base_prompt_version,
+            memories=_memories(turn.memories),
             created_at=f.created_at,
             updated_at=f.updated_at,
         )
@@ -191,6 +206,7 @@ async def _turn_copy(
             if a.message_id == question.id
         ]
     generation = message.generation
+    memories = generation.memories if generation is not None else None
     if generation is not None:
         model, approximate = generation.model, False
         provider: str | None = generation.provider
@@ -212,6 +228,7 @@ async def _turn_copy(
         personality_id=snap.id,
         personality_name=snap.name,
         base_prompt_version=base_version,
+        memories=memories,
     )
 
 
@@ -270,6 +287,11 @@ def export_line(f: Feedback) -> str:
             "provider": turn.provider,
             "personality": turn.personality_name,
             "base_prompt_version": turn.base_prompt_version,
+            "memories": (
+                None
+                if turn.memories is None
+                else [{"category": m.category, "text": m.text} for m in turn.memories]
+            ),
             "created_at": f.created_at.isoformat(),
             "updated_at": f.updated_at.isoformat(),
         },

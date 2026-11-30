@@ -5,6 +5,7 @@ from typing import Any, cast
 
 import aiosqlite
 
+from app.adapters.sqlite.conversations import memories_from_json, memories_to_json
 from app.domain.feedback import Feedback, FeedbackFilter, FeedbackReason, Rating, TurnCopy
 
 
@@ -30,6 +31,7 @@ def _feedback(row: aiosqlite.Row) -> Feedback:
             personality_id=row["personality_id"],
             personality_name=row["personality_name"],
             base_prompt_version=row["base_prompt_version"],
+            memories=memories_from_json(row["memories"]),
         ),
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
@@ -87,8 +89,8 @@ class SqliteFeedbackRepository:
         await self._db.execute(
             "INSERT INTO message_feedback (id, message_id, conversation_id, rating, reasons,"
             " correction, question, question_files, answer, model, model_approximate, provider,"
-            " personality_id, personality_name, base_prompt_version, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " personality_id, personality_name, base_prompt_version, created_at, updated_at,"
+            " memories) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT (message_id) DO UPDATE SET rating = excluded.rating,"
             " reasons = excluded.reasons, correction = excluded.correction,"
             " question = excluded.question, question_files = excluded.question_files,"
@@ -97,6 +99,7 @@ class SqliteFeedbackRepository:
             " personality_id = excluded.personality_id,"
             " personality_name = excluded.personality_name,"
             " base_prompt_version = excluded.base_prompt_version,"
+            " memories = excluded.memories,"
             " updated_at = excluded.updated_at",
             (
                 uuid.uuid4().hex,
@@ -116,6 +119,7 @@ class SqliteFeedbackRepository:
                 turn.base_prompt_version,
                 now,
                 now,
+                memories_to_json(turn.memories),
             ),
         )
         await self._db.commit()

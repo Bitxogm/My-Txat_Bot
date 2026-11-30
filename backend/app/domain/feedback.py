@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, get_args
 
+from app.domain.memory import MemorySnapshot
+
 Rating = Literal[1, -1]
 FeedbackReason = Literal[
     "incorrect", "wrong_command", "incomplete", "too_long", "off_personality", "other"
@@ -36,6 +38,8 @@ class TurnCopy:
     personality_name: str | None
     # None when unknown (replies saved before it was recorded).
     base_prompt_version: str | None
+    # The memories the reply had (ADR-025): () none, None unknown (replies saved before).
+    memories: tuple[MemorySnapshot, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

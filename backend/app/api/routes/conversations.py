@@ -457,6 +457,8 @@ async def send_message(
         model=model,
         provider=provider.name if provider else "ollama",
         base_prompt_version=BASE_PROMPT_VERSION,
+        # The same list that went into the prompt, not one read again later.
+        memories=tuple(m.snapshot() for m in injected),
     )
 
     async def save_reply(content: str, status: MessageStatus) -> int:
