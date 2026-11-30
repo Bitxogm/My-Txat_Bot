@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  BrainIcon,
   MessageSquarePlusIcon,
   RadarIcon,
   ThumbsUpIcon,
@@ -32,10 +33,11 @@ interface ConversationSidebarProps {
   activePage: SettingsPage | null;
 }
 
-export type SettingsPage = 'personalities' | 'osint' | 'corrections';
+export type SettingsPage = 'personalities' | 'memory' | 'osint' | 'corrections';
 
 const SETTINGS_LINKS: { page: SettingsPage; label: string; icon: typeof VenetianMaskIcon }[] = [
   { page: 'personalities', label: 'Personalidades', icon: VenetianMaskIcon },
+  { page: 'memory', label: 'Memoria', icon: BrainIcon },
   { page: 'osint', label: 'Fuentes OSINT', icon: RadarIcon },
   { page: 'corrections', label: 'Correcciones', icon: ThumbsUpIcon },
 ];

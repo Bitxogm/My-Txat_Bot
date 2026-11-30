@@ -9,6 +9,7 @@ import {
 } from '@/features/conversations/conversation-sidebar';
 import { useConversations } from '@/features/conversations/use-conversations';
 import { CorrectionsPage } from '@/features/feedback/corrections-page';
+import { MemoryPage } from '@/features/memory/memory-page';
 import { OsintSourcesPage } from '@/features/osint-sources/osint-sources-page';
 import { PersonalitiesPage } from '@/features/personalities/personalities-page';
 import { PersonalitySelect } from '@/features/personalities/personality-select';
@@ -300,6 +301,8 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
         </header>
         {page === 'personalities' ? (
           <PersonalitiesPage store={personalities} models={models} />
+        ) : page === 'memory' ? (
+          <MemoryPage />
         ) : page === 'osint' ? (
           <OsintSourcesPage />
         ) : page === 'corrections' ? (

@@ -108,6 +108,17 @@ const ROWS: Row[] = [
   { name: '👎 activo (icono)', colors: (v) => [v('destructive'), v('background')], min: 3 },
   { name: 'Texto de error', colors: (v) => [v('destructive'), v('background')], min: 4.5 },
   {
+    // Warnings in dialogs (the memory form): dialogs sit on --popover, not --background.
+    name: 'Aviso destacado en un diálogo',
+    colors: (v) => [v('destructive'), v('popover')],
+    min: 4.5,
+  },
+  {
+    name: 'Texto secundario en un diálogo',
+    colors: (v) => [v('muted-foreground'), v('popover')],
+    min: 4.5,
+  },
+  {
     name: 'Borde de campo',
     colors: (v) => [over(v('input'), v('background')), v('background')],
     min: 3,
