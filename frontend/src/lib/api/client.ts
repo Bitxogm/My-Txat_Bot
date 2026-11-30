@@ -15,6 +15,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): () 
   };
 }
 
+/** Options of a request through the API client. `body` is sent as JSON, or as is for FormData. */
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -58,6 +59,7 @@ function isErrorBody(value: unknown): value is ErrorBody {
   );
 }
 
+/** The typed ApiError for a non-2xx response, from the standard error body when there is one. */
 export async function toApiError(response: Response): Promise<ApiError> {
   const kind = kindFromStatus(response.status);
   let body: unknown = null;
@@ -77,6 +79,7 @@ export async function toApiError(response: Response): Promise<ApiError> {
   });
 }
 
+/** The ApiError for a request that never got a response (network down, backend unreachable). */
 export function networkError(): ApiError {
   return new ApiError({
     kind: 'network',
@@ -117,6 +120,7 @@ export async function send(path: string, options: RequestOptions = {}): Promise<
   return response;
 }
 
+/** A JSON request: the parsed body for 2xx (undefined for 204); throws ApiError otherwise. */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const response = await send(path, options);
   if (response.status === 204) return undefined as T;

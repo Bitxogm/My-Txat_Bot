@@ -22,10 +22,12 @@ function read(): boolean {
   }
 }
 
+/** Whether the desktop sidebar is folded (remembered; in memory if storage is blocked). */
 export function isSidebarCollapsed(): boolean {
   return read();
 }
 
+/** Fold or unfold the desktop sidebar and remember it. */
 export function setSidebarCollapsed(collapsed: boolean): void {
   fallback = collapsed;
   try {
@@ -43,6 +45,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** Whether the screen is desktop width (the sidebar is an overlay below it). */
 export function isDesktop(): boolean {
   return window.matchMedia?.(DESKTOP_QUERY).matches ?? true;
 }

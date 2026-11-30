@@ -1,10 +1,12 @@
 // Mirrors the backend contract in docs/architecture.md ("API de chat").
 
+/** GET /api/health. */
 export interface HealthResponse {
   status: 'ok';
   ollama: 'up' | 'down';
 }
 
+/** A model as the selector shows it. */
 export interface ModelInfo {
   name: string;
   size_bytes: number;
@@ -19,23 +21,28 @@ export interface ModelInfo {
   provider: string;
 }
 
+/** GET /api/models. */
 export interface ModelsResponse {
   models: ModelInfo[];
   default_model: string | null;
 }
 
+/** Who wrote a chat message. */
 export type ChatRole = 'system' | 'user' | 'assistant';
 
+/** A message of the stateless chat (/api/chat). */
 export interface ChatMessage {
   role: ChatRole;
   content: string;
 }
 
+/** Body of POST /api/chat. */
 export interface ChatRequest {
   model?: string;
   messages: ChatMessage[];
 }
 
+/** A finished streamed reply. */
 export interface ChatResult {
   model: string;
   content: string;
@@ -43,15 +50,18 @@ export interface ChatResult {
   messageId?: number | null;
 }
 
+/** Body of POST /api/auth/login. */
 export interface LoginRequest {
   username: string;
   password: string;
 }
 
+/** GET /api/auth/me. */
 export interface MeResponse {
   username: string;
 }
 
+/** How a stored reply ended: finished, stopped by the user or failed. */
 export type MessageStatus = 'done' | 'stopped' | 'error';
 
 /** Snapshot of the personality a conversation was created with (read-only). */
@@ -62,6 +72,7 @@ export interface PersonalityRef {
   icon: string | null;
 }
 
+/** A conversation as listed in the sidebar. */
 export interface Conversation {
   id: string;
   title: string;
@@ -72,10 +83,12 @@ export interface Conversation {
   personality: PersonalityRef | null;
 }
 
+/** GET /api/conversations. */
 export interface ConversationList {
   conversations: Conversation[];
 }
 
+/** Kind of an uploaded file, detected by content on the server. */
 export type AttachmentKind = 'text' | 'pdf' | 'image';
 
 /** A file as listed on a stored message. */
@@ -95,12 +108,15 @@ export interface Attachment extends MessageAttachment {
   created_at: string;
 }
 
+/** GET /api/conversations/{id}/attachments. */
 export interface AttachmentList {
   attachments: Attachment[];
 }
 
+/** 👍 (1) or 👎 (-1). */
 export type FeedbackRating = 1 | -1;
 
+/** Why a reply was rated 👎 (stable codes; labels in features/feedback). */
 export type FeedbackReason =
   'incorrect' | 'wrong_command' | 'incomplete' | 'too_long' | 'off_personality' | 'other';
 
@@ -129,11 +145,13 @@ export interface Feedback extends MessageFeedback {
   updated_at: string;
 }
 
+/** GET /api/feedback: a page and the total matching. */
 export interface FeedbackPage {
   items: Feedback[];
   total: number;
 }
 
+/** Filters of GET /api/feedback and its export; unset means any. */
 export interface FeedbackFilters {
   rating?: FeedbackRating;
   model?: string;
@@ -145,6 +163,7 @@ export interface FeedbackFilters {
   conversation_id?: string;
 }
 
+/** A stored message of a conversation. */
 export interface StoredMessage {
   id: number;
   role: ChatRole;
@@ -156,10 +175,12 @@ export interface StoredMessage {
   feedback?: MessageFeedback | null;
 }
 
+/** GET /api/conversations/{id}: the conversation with its messages. */
 export interface ConversationDetail extends Conversation {
   messages: StoredMessage[];
 }
 
+/** A personality: built-in (read-only) or a user's copy. */
 export interface Personality {
   id: string;
   name: string;
@@ -176,6 +197,7 @@ export interface Personality {
   updated_at: string;
 }
 
+/** GET /api/personalities. */
 export interface PersonalityList {
   personalities: Personality[];
 }
@@ -192,6 +214,7 @@ export interface PersonalityInput {
   default_model: string | null;
 }
 
+/** Category of an OSINT source. */
 export type OsintCategory =
   | 'breach'
   | 'username'
@@ -202,6 +225,7 @@ export type OsintCategory =
   | 'browser_fingerprint'
   | 'aggregator';
 
+/** An OSINT source of the Auditor's catalog. */
 export interface OsintSource {
   id: string;
   name: string;
@@ -216,10 +240,12 @@ export interface OsintSource {
   updated_at: string;
 }
 
+/** GET /api/osint-sources. */
 export interface OsintSourceList {
   sources: OsintSource[];
 }
 
+/** Body to create or replace a custom OSINT source. */
 export interface OsintSourceInput {
   name: string;
   url: string;
