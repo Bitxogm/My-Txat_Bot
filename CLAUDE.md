@@ -81,6 +81,11 @@ Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; 
 8. Avisar a Void con el enlace de la PR y el estado de la CI.
 9. Cuando Void diga que ha mergeado: `git switch main && git pull`, borrar la rama local (`git branch -D <rama>`: con squash merge git no la ve como mergeada; comprobar antes que la PR está en `MERGED`) y actualizar "Fase actual" si aplica.
 
+### Versiones
+- Etiquetas semánticas `vMAJOR.MINOR.PATCH` en `main`. Antes de 1.0: MINOR para funcionalidades o migraciones de base de datos, PATCH para fixes y documentación. La instancia de uso (Acer) solo se actualiza a etiquetas, con `scripts/update.sh <etiqueta>` (`docs/deploy-acer.md`).
+- **La etiqueta la crea Void**, nunca Claude: cuando quiere llevar al Acer lo que hay en `main`. Comando: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
+- Cada PR añade su línea en `CHANGELOG.md`, sección `[Sin publicar]`, con su número. Antes de etiquetar, Claude abre `chore(release): vX.Y.Z`, que pasa `[Sin publicar]` a `[vX.Y.Z] - fecha` y propone el número según lo que contiene.
+
 `main` está protegida en GitHub (PR obligatoria, checks "Secret scan" y "Backend (Ruff + pytest)", historial lineal, solo squash merge).
 
 ## Agentes

@@ -272,31 +272,27 @@ copia directa puede salir incompleta). Las copias van fuera del repo y, mejor, a
 
 ## 8. Actualizar
 
-1. Copia de seguridad antes de cualquier actualización (las migraciones solo avanzan):
+El Acer solo se actualiza a **etiquetas de versión** (`vX.Y.Z`, ver `CHANGELOG.md`), nunca a `main`.
+Las crea Void cuando quiere llevar una versión al Acer.
+
+1. Ver qué cambia en la versión nueva:
    ```bash
-   ~/bin/txat-backup.sh
+   git fetch --tags && git tag -l 'v*' && less CHANGELOG.md
    ```
-2. Traer los cambios:
+2. Actualizar con el script. Hace una copia de `data/` (SQLite con `.backup` y los ficheros subidos)
+   en `~/txat-backups/<fecha>-antes-de-<etiqueta>/`, pasa a la etiqueta, reconstruye los
+   contenedores y espera a que `/api/health` responda:
    ```bash
-   git pull
+   scripts/update.sh v0.2.0
    ```
-3. Revisar si cambiaron los ejemplos de configuración (variables nuevas que haya que añadir a mano a
-   `.env` o `backend/.env`):
+   Las migraciones de SQLite se aplican solas al arrancar el backend. El script nunca borra copias.
+3. Si falla (etiqueta inexistente, cambios locales, contenedores que no levantan o healthcheck que no
+   responde), se para sin deshacer nada y explica cómo volver a la versión anterior y restaurar la copia.
+4. Revisar las variables nuevas de los ejemplos de configuración y añadirlas a mano si hace falta:
    ```bash
-   git diff HEAD@{1} -- .env.example backend/.env.example
+   git diff <etiqueta anterior> -- .env.example backend/.env.example
    ```
-4. Reconstruir y reiniciar:
-   ```bash
-   docker compose --profile ollama up -d --build
-   ```
-5. Las migraciones de SQLite se aplican solas al arrancar el backend (`PRAGMA user_version`). Ver que
-   arrancó bien:
-   ```bash
-   docker compose logs --tail 30 backend
-   ```
-   Si el backend no arranca tras una migración, restaurar la copia del paso 1 (sección 7) y volver a
-   la versión anterior con `git checkout <commit anterior>` antes de reconstruir.
-6. De vez en cuando, actualizar la imagen de Ollama:
+5. De vez en cuando, actualizar la imagen de Ollama:
    ```bash
    docker compose --profile ollama pull ollama && docker compose --profile ollama up -d ollama
    ```

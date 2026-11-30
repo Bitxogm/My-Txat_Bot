@@ -1,0 +1,64 @@
+# Changelog
+
+Cambios de cada versión de Txat_bot, con las PRs que la forman. Las versiones son etiquetas
+semánticas (`vMAJOR.MINOR.PATCH`) en `main`; la instancia de uso (torre Acer) solo se actualiza a
+etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se crea una etiqueta:
+`CLAUDE.md`, sección "Versiones".
+
+## [Sin publicar]
+
+## [v0.1.0] - 2026-11-30
+
+Primera versión etiquetada: el estado de `main` con este CHANGELOG y `scripts/update.sh`. Fases 0 a
+2 cerradas y la Fase 3 en
+curso (valoraciones, memoria persistente y pendientes de UX hechos; falta la exportación del dataset
+para el fine-tuning).
+
+### Chat y conversaciones
+- Backend FastAPI con configuración, logs con request id, errores en un formato único y `/api/health` (#3, #4).
+- Frontend Vite + React + TypeScript servido por nginx (#6, #9).
+- Chat con streaming SSE sobre Ollama, cliente API tipado y selector de modelo (#5, #7, #8).
+- Conversaciones guardadas en SQLite con barra lateral (#12, #13).
+- Respuestas en Markdown seguro (#18); razonamiento desactivado por defecto y respuestas vacías señaladas (#16).
+- Historial ajustado a la ventana de contexto del modelo (ADR-018, #31).
+- Borradores ocultos: una conversación sin mensajes no se lista (ADR-022, #42).
+- Entrada directa al chat con desplegable de personalidad (#43, #52).
+- Modelos locales cargados durante 30 min (`OLLAMA_KEEP_ALIVE`) y aviso mientras cargan (#46).
+
+### Acceso y seguridad
+- Login de un usuario con cookie de sesión `httpOnly` (#10, #11); acceso rápido solo en desarrollo (#15).
+- Contenedores endurecidos: solo lectura, sin capacidades, con límites de memoria (#27).
+
+### Modelos y proveedores
+- Modelos en la nube opcionales vía API compatible con OpenAI (#17), ampliado a varios proveedores (ADR-019, #35, #36).
+- Aviso de límite de uso (429) con el tiempo de espera y la opción de seguir con el modelo local (#37, #38).
+- Todos los modelos locales en Ollama, un solo motor para la GPU (ADR-020, #40).
+
+### Personalidades y OSINT
+- Personalidades en dos capas sobre una capa base fija (ADR-013, #19, #21) y General como personalidad por defecto (ADR-021, #41).
+- Catálogo de fuentes OSINT para el Auditor de Huella Digital (ADR-014, #20, #22).
+- Ajuste de la capa base y del método del Mentor CTF (#33, #46).
+
+### Adjuntos
+- Ficheros de texto y PDF como datos en el mensaje (ADR-015, #23, #24).
+- Imágenes para modelos con visión, recodificadas sin metadatos (ADR-016, #25, #26).
+
+### Valoraciones y memoria (Fase 3)
+- 👍/👎 con motivos y corrección escrita, página "Correcciones" y export JSONL (ADR-024, #49, #50, #51).
+- Memoria persistente: página "Memoria", "Recordar", bloque `<memoria>` en el prompt, interruptor de la nube y trazabilidad en cada respuesta y valoración (ADR-025, #56, #58, #60, #62, #63).
+
+### Interfaz
+- Tema día/noche (#29) y PWA instalable (ADR-017, #30).
+- Barra lateral plegable con Ctrl+B (#53, #54).
+- Contrastes WCAG AA en los dos temas, con tonos mates y test de contraste en CI (#53, #55).
+
+### Evaluación
+- Batería de evaluación de respuestas (#32, #34) para modelos de cualquier proveedor (#39), con memoria fija versionada (#60).
+
+### Documentación y proceso
+- Fundaciones del repo y flujo de ramas y PRs (#1, #2, #14, #28).
+- Roadmap de mejora de las respuestas (ADR-023, #45), investigación de MoE grandes (#47), stack previsto para el fine-tuning (#59).
+- Specs ligeras (#53, #56), guía de despliegue en el Acer (#48, #57, #64).
+- Docstrings y TSDoc en todo lo público, exigidos por Ruff y ESLint, y guías en `docs/guides/` (#65).
+- Pendientes de UX en el roadmap (#44).
+- Versiones con etiquetas, este CHANGELOG y `scripts/update.sh` para actualizar el Acer.
