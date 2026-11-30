@@ -1,6 +1,6 @@
 # Spec: memoria persistente (versión manual)
 
-Estado: aprobada · backend (#58) y trazabilidad (`feat/memory-traceability`) hechos; página Memoria, "Recordar" y avisos, pendientes
+Estado: aprobada · backend (#58), trazabilidad (#60) y página Memoria (`feat/memory-page`) hechos; "Recordar" y avisos del chat, pendientes
 
 ## Objetivo
 
@@ -83,7 +83,10 @@ cadenas que parecen secretos, pero quien decide es Void; el aviso no bloquea.
   defecto, y se cambia desde la página Memoria (también desde el móvil, sin reiniciar).
 - **`/api/chat`** (sin estado, no guarda nada y la batería no lo usa) no recibe la memoria.
 - **El aviso de IPs, dominios y secretos** vive solo en el frontend, mientras se escribe: el backend
-  no bloquea ni avisa (un aviso después de guardar no añade nada).
+  no bloquea ni avisa (un aviso después de guardar no añade nada). Tres niveles, ninguno bloquea:
+  IP o dominio, aviso suave ("Si es de un laboratorio o CTF, adelante; si es de un cliente o un
+  tercero, no la guardes"); contraseña, clave, token o JWT, aviso destacado; hex o base64 largo o
+  una flag, "parece una flag, un hash o un secreto".
 - **"En curso" se archiva al leer** (al listar o al componer el prompt), no al arrancar: el servidor
   puede pasar semanas sin reiniciarse. Editar o reactivar una entrada la saca del archivo.
 - **Formato del bloque**: `## Memoria del usuario`, una frase que lo marca como datos que no anulan

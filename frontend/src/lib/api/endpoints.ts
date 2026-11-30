@@ -14,6 +14,9 @@ import type {
   FeedbackPage,
   MessageFeedback,
   HealthResponse,
+  Memory,
+  MemoryInput,
+  MemoryList,
   LoginRequest,
   MeResponse,
   ModelsResponse,
@@ -317,4 +320,33 @@ export async function exportFeedback(filters: FeedbackFilters = {}): Promise<Fee
   });
   const match = EXPORT_FILENAME.exec(response.headers.get('Content-Disposition') ?? '');
   return { blob: await response.blob(), filename: match?.[1] ?? 'txat-feedback.jsonl' };
+}
+
+/** The user's memory entries, the server limits and the cloud switch (ADR-025). */
+export function listMemories(signal?: AbortSignal): Promise<MemoryList> {
+  return request<MemoryList>('/memories', { signal });
+}
+
+/** Create an entry; 409 MEMORY_LIMIT past the active limits. */
+export function createMemory(body: MemoryInput): Promise<Memory> {
+  return request<Memory>('/memories', { method: 'POST', body });
+}
+
+/** Full replacement; also takes an archived entry out of the archive. */
+export function replaceMemory(id: string, body: MemoryInput): Promise<Memory> {
+  return request<Memory>(`/memories/${encodeURIComponent(id)}`, { method: 'PUT', body });
+}
+
+/** Delete an entry; replies that used it keep their copy (ADR-025). */
+export async function deleteMemory(id: string): Promise<void> {
+  await send(`/memories/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** Whether the memory is also sent to cloud models. Returns the stored value. */
+export async function setMemoryToRemote(enabled: boolean): Promise<boolean> {
+  const saved = await request<{ send_to_remote: boolean }>('/memories/settings', {
+    method: 'PUT',
+    body: { send_to_remote: enabled },
+  });
+  return saved.send_to_remote;
 }

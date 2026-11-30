@@ -87,6 +87,8 @@ mezclados con su fondo real, no con el selector de color del navegador.
 | 👍 activo (icono) | `primary` / `background` | 17,91 | 16,42 | 15,72 | 14,38 | 3 |
 | 👎 activo (icono) | `destructive` / `background` | 4,76 | 4,98 | 6,84 | 6,26 | 3 |
 | Texto de error | `destructive` / `background` | 4,76 | 4,98 | 6,84 | 6,26 | 4,5 |
+| Aviso destacado en un diálogo (memoria) | `destructive` / `popover` | — | 5,20 | — | 5,69 | 4,5 |
+| Texto secundario en un diálogo | `muted-foreground` / `popover` | — | 5,75 | — | 6,34 | 4,5 |
 | Borde de campo | `input` / `background` | **1,26** | 3,21 | **1,47** | 3,23 | 3 |
 
 En negrita, los que no llegaban. Cambios:

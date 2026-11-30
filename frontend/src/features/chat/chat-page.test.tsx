@@ -12,6 +12,7 @@ import {
   listAttachments,
   listConversations,
   listFeedback,
+  listMemories,
   listModels,
   listPersonalities,
   rateMessage,
@@ -47,6 +48,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   unrateMessage: vi.fn(),
   countConversationFeedback: vi.fn(),
   listFeedback: vi.fn(),
+  listMemories: vi.fn(),
 }));
 vi.mock('@/lib/notify-error', () => ({ notifyError: vi.fn() }));
 
@@ -1235,5 +1237,19 @@ describe('ChatPage sidebar', () => {
       await user.click(within(panel).getByRole('button', { name: choice }));
       await waitFor(() => expect(overlay()).not.toBeInTheDocument());
     }
+  });
+
+  it('opens the memory page from the sidebar', async () => {
+    vi.mocked(listMemories).mockResolvedValue({
+      memories: [],
+      limits: { max_active: 30, max_chars: 200, max_active_chars: 3000 },
+      send_to_remote: false,
+    });
+    const { user } = await renderReady();
+
+    await user.click(screen.getByRole('button', { name: 'Memoria' }));
+
+    expect(await screen.findByRole('heading', { name: 'Memoria' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Mensaje' })).not.toBeInTheDocument();
   });
 });
