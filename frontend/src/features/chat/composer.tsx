@@ -27,8 +27,8 @@ interface ComposerProps {
   filesNote?: string | null;
   /** Why sending is not possible right now (e.g. images for a model without vision). */
   blockReason?: string | null;
-  /** Shown above the input even without files. */
-  notice?: string | null;
+  /** Shown above the input even without files; one line per entry. */
+  notice?: string | string[] | null;
   /** Controlled draft (e.g. to put back a message that could not be sent). */
   draft?: string;
   onDraftChange?: (text: string) => void;
@@ -118,7 +118,11 @@ export function Composer({
             {blockReason}
           </p>
         )}
-        {notice && <p className="text-muted-foreground text-xs">{notice}</p>}
+        {(Array.isArray(notice) ? notice : notice ? [notice] : []).map((line) => (
+          <p key={line} className="text-muted-foreground text-xs">
+            {line}
+          </p>
+        ))}
         {banner}
         <div className="flex items-end gap-2">
           {onAttach && (

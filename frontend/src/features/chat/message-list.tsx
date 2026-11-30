@@ -3,6 +3,7 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { attachmentContentUrl, type MessageFeedback } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { FeedbackButtons } from '@/features/feedback/feedback-buttons';
+import { RememberButton } from '@/features/memory/remember-button';
 import { AttachmentChip } from './attachment-chip';
 import { PendingReply } from './pending-reply';
 import { canRate, type UiMessage } from './use-chat';
@@ -38,6 +39,7 @@ export function MessageList({
   localModel = false,
   onRate,
   highlightId = null,
+  onRemember,
 }: {
   messages: UiMessage[];
   loading?: boolean;
@@ -49,6 +51,8 @@ export function MessageList({
   onRate?: (messageId: string, feedback: MessageFeedback | null) => Promise<boolean>;
   /** Server id of a message to scroll to and mark (e.g. opened from the corrections page). */
   highlightId?: number | null;
+  /** "Recordar" on the user's messages: opens the memory form with that text (ADR-025). */
+  onRemember?: (text: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -173,6 +177,9 @@ export function MessageList({
                   >
                     {note.text}
                   </span>
+                )}
+                {onRemember && message.role === 'user' && message.content.trim() && (
+                  <RememberButton onRemember={() => onRemember(message.content)} />
                 )}
                 {onRate && canRate(message) && (
                   <FeedbackButtons

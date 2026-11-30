@@ -1,6 +1,6 @@
 # Spec: memoria persistente (versión manual)
 
-Estado: aprobada · backend (#58), trazabilidad (#60) y página Memoria (`feat/memory-page`) hechos; "Recordar" y avisos del chat, pendientes
+Estado: implementada (#58, #60, #62 y `feat/memory-chat-integration`)
 
 ## Objetivo
 
