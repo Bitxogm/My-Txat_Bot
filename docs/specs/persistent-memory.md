@@ -1,6 +1,6 @@
 # Spec: memoria persistente (versión manual)
 
-Estado: aprobada · backend en `feat/persistent-memory-backend` (PR 1 de 4)
+Estado: aprobada · backend (#58) y trazabilidad (`feat/memory-traceability`) hechos; página Memoria, "Recordar" y avisos, pendientes
 
 ## Objetivo
 
@@ -94,9 +94,8 @@ cadenas que parecen secretos, pero quien decide es Void; el aviso no bloquea.
 - **La huella `BASE_PROMPT_VERSION`** pasa a cubrir también los textos fijos (marcos de la personalidad
   y de la memoria, recordatorio), no solo la capa base.
 - **La batería usa la memoria fija de prueba** (`evals/memory.yaml`), con solo la entrada de Entorno
-  por defecto. En la PR 1 es una constante (`EVAL_MEMORY_BLOCK` en `backend/app/evals/runner.py`) con
-  ese mismo texto; el fichero versionado, la opción `--memory` y su registro en el informe llegan con
-  la trazabilidad (PR 2). Así sigue recibiendo la regla de entorno que hoy está en la capa base, y las
+  por defecto, cargada por `backend/app/evals/memory.py`. `eval --memory off` corre sin memoria,
+  y el informe registra `memory` (`off` o `fixed@<huella>`). Así sigue recibiendo la regla de entorno que hoy está en la capa base, y las
   preguntas que la comprueban (P1, Homebrew) siguen midiendo lo mismo. Las mediciones anteriores
   tienen otra `BASE_PROMPT_VERSION` y no son directamente comparables (`docs/evals.md`).
 - **Límites de seguridad añadidos en la revisión**: el tope de 200 caracteres se comprueba después de

@@ -1,0 +1,9 @@
+# Memoria fija de la batería de evaluación (ADR-025). La batería nunca usa la memoria real de Void:
+# usa esta, para que las mediciones sean comparables entre sí. Solo la entrada de Entorno por
+# defecto (la regla que antes estaba en la capa base); su texto debe ser idéntico al de
+# backend/app/domain/memory.py DEFAULT_ENVIRONMENT_MEMORY (lo comprueba un test).
+# Cambiarla cambia la huella "memoria fija" de los informes: las mediciones dejan de compararse.
+- category: environment
+  text: >-
+    Uso Kali Linux / Ubuntu con zsh. Instalo con apt y el nombre exacto del paquete Debian.
+    No quiero Homebrew ni instrucciones de macOS/Windows salvo que las pida.

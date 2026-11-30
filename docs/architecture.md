@@ -120,6 +120,7 @@ Requieren sesión. 👍/👎 por respuesta del asistente y, con 👎, motivos y 
 - `GET /api/feedback?rating=&model=&personality=&reason=&from=&to=&conversation_id=&limit=50&offset=0` → `{ items, total }`, más recientes primero (`limit` ≤ 200; fechas `AAAA-MM-DD`, en UTC, `to` incluido).
 - `GET /api/feedback/export` (mismos filtros) → JSONL descargable, más antiguas primero. Formato en [feedback-export.md](feedback-export.md).
 - Los mensajes de `GET /api/conversations/{id}` llevan `feedback: { rating, reasons, correction } | null`.
+- Trazabilidad (ADR-025): cada respuesta guarda las memorias que se le enviaron de verdad (`messages.memories`, lista de `{category, text}` en el mismo orden y con el mismo texto limpio que el bloque, porque los dos salen de `sent_memories`; `[]` si no recibió ninguna, como un modelo de la nube con el interruptor apagado aunque haya memorias activas; NULL si es anterior). La valoración las copia (`memories` en `GET /api/feedback`) y el export las incluye.
 - Borrar una conversación borra sus valoraciones (`ON DELETE CASCADE`); `GET /api/feedback?conversation_id=…&limit=1` da cuántas se perderían.
 
 ## API de chat
@@ -143,6 +144,7 @@ Requiere sesión (401 sin cookie válida). `/api/chat` es la variante sin estado
 - Comprobaciones automáticas por pregunta: `must_any` (cada grupo de regex debe aparecer) y `must_not` (ninguno), más la global de idioma (en español). `warn` (por pregunta) y los emojis (global) solo salen como avisos en el informe, no suspenden.
 - Junto a cada informe `.md` se guarda un `.json` con las respuestas en bruto. `eval --recheck <informe>` las vuelve a corregir con las reglas actuales sin llamar al modelo (los informes antiguos sin JSON se leen del propio `.md`). Con `--personality`, el nombre del informe lleva la personalidad.
 - Las que piden juicio (trampas, Mentor, límites) salen como "REVISIÓN MANUAL".
+- Memoria (ADR-025): `--memory fixed` (por defecto, `evals/memory.yaml`) u `off`; nunca la memoria real. Cada informe registra `memory` (`off` o `fixed@<huella>`).
 - `--models` acepta modelos de cualquier proveedor (`lmstudio/<id>`, `groq/<id>`…); `--list-models` da los ids exactos. Un modelo no disponible se omite con un aviso. Cada informe registra el proveedor, si es local y la huella de la capa base (`BASE_PROMPT_VERSION`).
 - Las tablas resumen se versionan en [evals.md](evals.md), que se actualiza en cada PR que mida.
 - No va en la CI (necesita modelos); el corrector tiene tests unitarios.

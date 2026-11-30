@@ -48,7 +48,7 @@ from app.domain.conversation import (
     title_from_message,
 )
 from app.domain.feedback import Feedback, FeedbackReason, Rating
-from app.domain.memory import Memory, format_memory_block
+from app.domain.memory import MemorySnapshot, format_memory_block, sent_memories
 from app.domain.osint import format_osint_catalog, needs_osint_catalog
 from app.domain.personality import DEFAULT_PERSONALITY_ID, Personality
 from app.domain.prompts import BASE_PROMPT_VERSION, compose_system_prompt
@@ -384,9 +384,9 @@ async def send_message(
     # The user's memory (ADR-025) goes to local models; to cloud ones only if the user allowed it.
     provider = settings.provider_for(model)
     remote = provider is not None and not provider.local
-    injected: list[Memory] = []
+    injected: list[MemorySnapshot] = []
     if not remote or await app_settings.memory_to_remote():
-        injected = await memories.in_use(datetime.now(UTC))
+        injected = sent_memories(await memories.in_use(datetime.now(UTC)))
     system_prompt = compose_system_prompt(
         snapshot.system_prompt, reference, format_memory_block(injected)
     )
@@ -457,6 +457,8 @@ async def send_message(
         model=model,
         provider=provider.name if provider else "ollama",
         base_prompt_version=BASE_PROMPT_VERSION,
+        # The same list that went into the prompt, not one read again later.
+        memories=tuple(injected),
     )
 
     async def save_reply(content: str, status: MessageStatus) -> int:

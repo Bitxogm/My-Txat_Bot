@@ -55,6 +55,17 @@ _DELIMITER = re.compile(r"</?\s*memoria\s*>", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
+class MemorySnapshot:
+    """A memory as it was injected into a reply (ADR-025).
+
+    Kept with the reply and its rating, because the entry itself can be edited or deleted later.
+    """
+
+    category: MemoryCategory
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Memory:
     id: str
     category: MemoryCategory
@@ -83,25 +94,34 @@ def normalize_memory_text(text: str) -> str:
     return normalized
 
 
-def format_memory_block(memories: list[Memory]) -> str:
-    """The delimited block for the system prompt, grouped by category; empty without memories.
+def sent_memories(memories: list[Memory]) -> list[MemorySnapshot]:
+    """The memories exactly as they go into the prompt: grouped by category, oldest first within
+    each, and with their text cleaned. Replies record this same list (ADR-025).
 
     Texts are validated when saved; they are cleaned again here so a value that reached the
     database another way (a restored backup, a future import) can never close the block or pose
     as another section: NFKC, no control/invisible characters, no < > `, one line.
     """
-    if not memories:
-        return ""
     order = {category: i for i, category in enumerate(CATEGORIES)}
-    lines = []
+    sent = []
     for memory in sorted(memories, key=lambda m: (order[m.category], m.created_at)):
         normalized = unicodedata.normalize("NFKC", memory.text)
         text = "".join(
             " " if unicodedata.category(ch) in UNSAFE_CATEGORIES or ch in "<>`" else ch
             for ch in _DELIMITER.sub(" ", normalized)
         )
-        text = " ".join(text.split())
-        lines.append(f"- [{CATEGORY_LABELS[memory.category]}] {text}")
+        sent.append(MemorySnapshot(category=memory.category, text=" ".join(text.split())))
+    return sent
+
+
+def format_memory_block(memories: list[MemorySnapshot]) -> str:
+    """The delimited block for the system prompt; empty without memories.
+
+    Takes the output of sent_memories, so the block and what replies record never differ.
+    """
+    if not memories:
+        return ""
+    lines = [f"- [{CATEGORY_LABELS[m.category]}] {m.text}" for m in memories]
     return MEMORY_HEADER + "\n".join(lines) + MEMORY_CLOSE
 
 

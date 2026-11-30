@@ -22,6 +22,7 @@ el contenido de los ficheros adjuntos ni ids internos.
 | `provider` | string \| null | `ollama` o el nombre del proveedor |
 | `personality` | string \| null | Nombre de la personalidad de la conversación |
 | `base_prompt_version` | string \| null | Huella de la capa base (`BASE_PROMPT_VERSION`); `null` = desconocida |
+| `memories` | object[] \| null | Memorias que tenía la respuesta al generarse (ADR-025), cada una `{category, text}` con la categoría en código (`environment`, `level`, `preferences`, `in_progress`). `[]` = respondió sin memoria (p. ej. un modelo de la nube con el interruptor apagado); `null` = respuesta anterior a que se registrara |
 | `created_at`, `updated_at` | string | Fecha ISO 8601 (UTC) de la valoración y de su último cambio |
 
 Ejemplo (una línea, aquí partida para leerla):
@@ -31,7 +32,9 @@ Ejemplo (una línea, aquí partida para leerla):
  "answer": "Usa --version-detection.", "rating": -1, "reasons": ["wrong_command"],
  "correction": "Es -sV (o --version-all para más intensidad).", "model": "qwen3.5:9b",
  "model_approximate": false, "provider": "ollama", "personality": "Pentester",
- "base_prompt_version": "0469a849", "created_at": "2026-11-24T10:15:02.123456+00:00",
+ "base_prompt_version": "e89a8f38",
+ "memories": [{"category": "environment", "text": "Uso Kali Linux / Ubuntu con zsh. ..."}],
+ "created_at": "2026-11-24T10:15:02.123456+00:00",
  "updated_at": "2026-11-24T10:16:40.001200+00:00"}
 ```
 
