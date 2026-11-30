@@ -1,3 +1,5 @@
+"""AttachmentRepository on SQLite."""
+
 from datetime import datetime
 from typing import cast
 
@@ -24,6 +26,8 @@ def _attachment(row: aiosqlite.Row) -> Attachment:
 
 
 class SqliteAttachmentRepository:
+    """AttachmentRepository on the shared aiosqlite connection."""
+
     def __init__(self, db: aiosqlite.Connection) -> None:
         self._db = db
 

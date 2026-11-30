@@ -1,3 +1,5 @@
+"""Login, logout and the current user (httpOnly session cookie, docs/security.md)."""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
@@ -27,6 +29,7 @@ async def login(
     auth: Annotated[AuthService, Depends(get_auth_service)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
+    """Check the credentials and set the httpOnly session cookie."""
     token = await auth.login(body.username, body.password)
     response.set_cookie(
         SESSION_COOKIE,
@@ -46,6 +49,7 @@ async def logout(
     auth: Annotated[AuthService, Depends(get_auth_service)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
+    """Clear the session cookie and end every open session."""
     auth.logout()
     # Empties the browser's HTTP cache for this origin (only over HTTPS; not "storage", which
     # would also drop the PWA's service worker and the theme preference).
@@ -61,4 +65,5 @@ async def logout(
 
 @router.get("/me")
 async def me(session: Annotated[Session, Depends(require_session)]) -> MeResponse:
+    """The logged-in user (the frontend's session check)."""
     return MeResponse(username=session.username)

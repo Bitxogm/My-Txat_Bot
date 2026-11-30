@@ -1,3 +1,5 @@
+"""Personalities: the editable layer of the system prompt, on top of the fixed base (ADR-013)."""
+
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -39,6 +41,8 @@ class PersonalityFields:
 
 @dataclass(frozen=True, slots=True)
 class Personality:
+    """A personality: built-in ones come from code and can't be edited; copies can."""
+
     id: str
     fields: PersonalityFields
     builtin: bool

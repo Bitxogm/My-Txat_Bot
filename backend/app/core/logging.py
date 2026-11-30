@@ -1,3 +1,5 @@
+"""Logging to stdout with the request id in every line."""
+
 import logging
 import sys
 
@@ -7,12 +9,16 @@ LOG_FORMAT = "%(asctime)s %(levelname)s [%(request_id)s] %(name)s: %(message)s"
 
 
 class RequestIdFilter(logging.Filter):
+    """Adds the current request id to each log record."""
+
     def filter(self, record: logging.LogRecord) -> bool:
+        """Attach the request id; never filters anything out."""
         record.request_id = get_request_id()
         return True
 
 
 def configure_logging(level: str) -> None:
+    """Set up the root logger at `level` with the request id format."""
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter(LOG_FORMAT))
     handler.addFilter(RequestIdFilter())

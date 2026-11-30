@@ -1,3 +1,5 @@
+"""Port for conversations and their messages (persistence of the chat)."""
+
 from datetime import datetime
 from typing import Protocol
 
@@ -12,6 +14,8 @@ from app.domain.conversation import (
 
 
 class ConversationRepository(Protocol):
+    """Conversations with their personality snapshot, and their messages in order."""
+
     async def create(
         self, title: str, model: str, personality: PersonalitySnapshot | None = None
     ) -> Conversation:
@@ -22,13 +26,16 @@ class ConversationRepository(Protocol):
         """Most recently updated first."""
         ...
 
-    async def get(self, conversation_id: str) -> Conversation | None: ...
+    async def get(self, conversation_id: str) -> Conversation | None:
+        """One conversation, or None if it doesn't exist."""
 
     async def update(
         self, conversation_id: str, *, title: str | None = None, model: str | None = None
-    ) -> Conversation | None: ...
+    ) -> Conversation | None:
+        """Change the title and/or the model; None if the conversation doesn't exist."""
 
-    async def delete(self, conversation_id: str) -> bool: ...
+    async def delete(self, conversation_id: str) -> bool:
+        """Delete it with its messages, files and ratings (cascade). False if it didn't exist."""
 
     async def set_personality_if_draft(
         self, conversation_id: str, personality: PersonalitySnapshot
@@ -44,7 +51,8 @@ class ConversationRepository(Protocol):
         """Oldest first."""
         ...
 
-    async def get_message(self, message_id: int) -> StoredMessage | None: ...
+    async def get_message(self, message_id: int) -> StoredMessage | None:
+        """Any stored message by id, or None (used to rate a reply)."""
 
     async def previous_user_message(
         self, conversation_id: str, before_id: int
@@ -64,4 +72,5 @@ class ConversationRepository(Protocol):
         produced an assistant reply."""
         ...
 
-    async def delete_message(self, conversation_id: str, message_id: int) -> None: ...
+    async def delete_message(self, conversation_id: str, message_id: int) -> None:
+        """Delete one message of the conversation (undo of a failed turn)."""

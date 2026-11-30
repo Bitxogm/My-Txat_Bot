@@ -1,3 +1,5 @@
+"""Text extraction from PDF attachments with pypdf, always in the isolated process (ADR-015)."""
+
 import io
 import logging
 

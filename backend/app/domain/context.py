@@ -39,6 +39,7 @@ DROPPED_NOTE = (
 
 
 def text_tokens(text: str) -> int:
+    """Estimated tokens of a text (3 characters per token; see the module docstring)."""
     return math.ceil(len(text) / CHARS_PER_TOKEN)
 
 
@@ -63,6 +64,9 @@ def image_size(data: bytes) -> tuple[int, int] | None:
 
 
 def image_tokens(image: ImageData) -> int:
+    """Estimated tokens of an image: one per 28x28 px tile, or a fixed amount if its size is
+    unknown.
+    """
     size = image_size(image.data)
     if size is None:
         return IMAGE_FALLBACK_TOKENS
@@ -71,6 +75,7 @@ def image_tokens(image: ImageData) -> int:
 
 
 def message_tokens(message: ChatMessage) -> int:
+    """Estimated tokens of a whole message: overhead, text and images."""
     return (
         MESSAGE_OVERHEAD_TOKENS
         + text_tokens(message.content)
@@ -79,6 +84,7 @@ def message_tokens(message: ChatMessage) -> int:
 
 
 def reply_reserve(budget: int) -> int:
+    """Tokens kept free for the model's reply: 2048, or a quarter of a small budget."""
     return min(REPLY_RESERVE_TOKENS, budget // 4)
 
 
@@ -95,6 +101,8 @@ class Turn:
 
 @dataclass(frozen=True, slots=True)
 class FittedHistory:
+    """What fit_history sends, and what it had to leave out (to log it and tell the model)."""
+
     messages: list[ChatMessage]
     dropped_turns: int
     dropped_images: int

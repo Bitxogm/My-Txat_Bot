@@ -1,3 +1,5 @@
+"""Health check for Docker and the frontend."""
+
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
@@ -18,5 +20,6 @@ class HealthResponse(BaseModel):
 async def health(
     llm: Annotated[LLMProvider, Depends(get_llm_provider)],
 ) -> HealthResponse:
+    """Always 200 while the backend runs; says whether Ollama answers."""
     # Ollama being down must not mark the container unhealthy: it runs on another machine.
     return HealthResponse(status="ok", ollama="up" if await llm.is_available() else "down")

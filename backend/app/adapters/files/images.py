@@ -1,3 +1,7 @@
+"""Image attachments (ADR-016): checked by magic number and re-encoded without metadata, always in
+the isolated process.
+"""
+
 import io
 import logging
 

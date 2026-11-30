@@ -1,3 +1,5 @@
+"""Port for the model servers: Ollama and OpenAI-compatible providers behind one interface."""
+
 from collections.abc import AsyncIterator, Sequence
 from typing import Protocol
 
@@ -15,7 +17,8 @@ class LLMProvider(Protocol):
         """True if the model server answers. Never raises."""
         ...
 
-    async def list_models(self) -> list[ModelInfo]: ...
+    async def list_models(self) -> list[ModelInfo]:
+        """Models the server offers, with what the selector shows (size, vision, provider)."""
 
     async def supports_vision(self, model: str) -> bool:
         """True if `model` accepts images. False when unknown or the server is down."""

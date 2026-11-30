@@ -1,3 +1,5 @@
+"""Files uploaded to a conversation (ADR-015, ADR-016): upload, list, delete and serve images."""
+
 import asyncio
 import hashlib
 import logging
@@ -222,6 +224,7 @@ async def upload_attachment(
 async def list_attachments(
     conversation_id: ConversationId, repo: Repo, conversations: Conversations
 ) -> AttachmentList:
+    """The conversation's files, sent or pending."""
     if await conversations.get(conversation_id) is None:
         raise ConversationNotFoundError
     attachments = await repo.list_for_conversation(conversation_id)
@@ -256,6 +259,7 @@ _IMAGE_HEADERS = {
 async def attachment_content(
     conversation_id: ConversationId, attachment_id: AttachmentId, repo: Repo, storage: Storage
 ) -> Response:
+    """The re-encoded image (thumbnails), with a fixed type, nosniff and a sandbox CSP."""
     attachment = await repo.get(conversation_id, attachment_id)
     if (
         attachment is None

@@ -1,3 +1,5 @@
+"""MemoryRepository and AppSettingsRepository on SQLite (ADR-025)."""
+
 import uuid
 from datetime import UTC, datetime
 from typing import cast

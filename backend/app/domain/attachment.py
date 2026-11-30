@@ -90,6 +90,10 @@ _UNSAFE = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn"})
 
 @dataclass(frozen=True, slots=True)
 class Attachment:
+    """A file uploaded to a conversation. `message_id` is None until a message sends it; `text`
+    is what reaches the model (for text and PDF files).
+    """
+
     id: str
     conversation_id: str
     message_id: int | None
@@ -169,6 +173,9 @@ def is_text(data: bytes) -> bool:
 
 
 def decode_text(data: bytes) -> str:
+    """UTF-8 text (BOM dropped), cleaned of hidden and control characters. Raises
+    UnicodeDecodeError for binary data.
+    """
     return clean_text(data.decode("utf-8-sig"))
 
 
@@ -190,6 +197,7 @@ def clean_text(text: str) -> str:
 
 
 def clip(text: str, limit: int) -> tuple[str, bool]:
+    """The text cut to `limit` characters, and whether it was cut."""
     if len(text) <= limit:
         return text, False
     return text[:limit], True

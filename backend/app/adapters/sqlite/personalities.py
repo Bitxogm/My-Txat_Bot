@@ -1,3 +1,5 @@
+"""PersonalityRepository on SQLite; built-ins are seeded from code at startup."""
+
 import uuid
 from datetime import UTC, datetime
 

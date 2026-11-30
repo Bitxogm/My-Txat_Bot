@@ -31,6 +31,10 @@ _NON_CHAT_MARKERS = ("whisper", "tts", "guard", "embed", "moderation", "playai",
 
 
 class OpenAICompatibleProvider:
+    """LLMProvider for one OpenAI-compatible server (Groq, LM Studio...): models allowlist,
+    vision list, rate limits as MODEL_RATE_LIMITED (ADR-019).
+    """
+
     def __init__(
         self,
         client: httpx.AsyncClient,

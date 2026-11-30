@@ -1,3 +1,5 @@
+"""Server-sent events for streamed replies: token, done (with the saved message id) and error."""
+
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -21,6 +23,7 @@ OnFinish = Callable[[str, MessageStatus], Awaitable[int | None]]
 
 
 def sse(event: str, data: dict[str, Any]) -> str:
+    """One SSE event with a JSON payload."""
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 

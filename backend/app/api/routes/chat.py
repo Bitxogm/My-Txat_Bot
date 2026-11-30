@@ -1,3 +1,5 @@
+"""Stateless chat: the client sends the whole history and nothing is stored."""
+
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends

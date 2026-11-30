@@ -1,16 +1,21 @@
+"""Port for the OSINT source catalog used by the Auditor de Huella Digital (ADR-014)."""
+
 from typing import Protocol
 
 from app.domain.osint import OsintCategory, OsintSource, OsintSourceFields
 
 
 class OsintSourceRepository(Protocol):
+    """Built-in and custom OSINT sources; the active ones go into the Auditor's prompt."""
+
     async def list_all(
         self, category: OsintCategory | None = None, active_only: bool = False
     ) -> list[OsintSource]:
         """Built-ins first in their fixed order, then custom sources by creation date."""
         ...
 
-    async def get(self, source_id: str) -> OsintSource | None: ...
+    async def get(self, source_id: str) -> OsintSource | None:
+        """One source, built-in or custom, or None."""
 
     async def create(self, fields: OsintSourceFields, is_active: bool = True) -> OsintSource:
         """Always creates a custom (non built-in) source."""
@@ -30,7 +35,8 @@ class OsintSourceRepository(Protocol):
         """Flip is_active atomically. Works for built-ins too."""
         ...
 
-    async def count_custom(self) -> int: ...
+    async def count_custom(self) -> int:
+        """How many custom sources exist (they are capped)."""
 
     async def delete(self, source_id: str) -> bool:
         """Deletes a custom source. False if missing or built-in."""

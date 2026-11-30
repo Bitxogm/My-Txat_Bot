@@ -168,6 +168,7 @@ def feedback_filter(
     date_to: Annotated[date | None, Query(alias="to")] = None,
     conversation_id: Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")] = None,
 ) -> FeedbackFilter:
+    """The query filters of GET /api/feedback and its export."""
     return FeedbackFilter(
         rating=rating,  # type: ignore[arg-type]  # checked by _rating
         model=model,
@@ -258,6 +259,7 @@ async def rate_message(
 
 @router.delete("/messages/{message_id}/feedback", status_code=204)
 async def unrate_message(message_id: MessageId, repo: Repo) -> None:
+    """Remove the rating of a reply."""
     if not await repo.delete_by_message(message_id):
         raise FeedbackNotFoundError
 
@@ -269,6 +271,7 @@ async def list_feedback(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
 ) -> FeedbackPage:
+    """The ratings matching the filters, newest first, a page at a time."""
     items, total = await repo.search(filters, limit, offset)
     return FeedbackPage(items=[FeedbackOut.of(f) for f in items], total=total)
 

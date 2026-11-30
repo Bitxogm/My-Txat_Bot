@@ -1,3 +1,5 @@
+"""Messages and model descriptions shared by the chat, the providers and the evaluation battery."""
+
 from dataclasses import dataclass
 from typing import Literal
 
@@ -14,6 +16,8 @@ class ImageData:
 
 @dataclass(frozen=True, slots=True)
 class ChatMessage:
+    """One message as sent to a model: role, text and the images for vision models."""
+
     role: Role
     content: str
     images: tuple[ImageData, ...] = ()
@@ -21,6 +25,8 @@ class ChatMessage:
 
 @dataclass(frozen=True, slots=True)
 class ModelInfo:
+    """A model as the selector shows it, from any provider."""
+
     name: str
     size_bytes: int
     family: str | None = None

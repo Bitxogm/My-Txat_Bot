@@ -1,3 +1,5 @@
+"""Conversations, their stored messages and the personality snapshot each one keeps (ADR-013)."""
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -32,6 +34,8 @@ DRAFT_MAX_AGE_HOURS = 24
 
 @dataclass(frozen=True, slots=True)
 class Conversation:
+    """A conversation: title, last model used and the personality it was created with."""
+
     id: str
     title: str
     model: str
@@ -54,6 +58,10 @@ class Generation:
 
 @dataclass(frozen=True, slots=True)
 class StoredMessage:
+    """A stored message. Assistant replies record what generated them (`generation`,
+    ADR-024/025).
+    """
+
     id: int
     conversation_id: str
     role: Role

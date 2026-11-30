@@ -1,3 +1,7 @@
+"""Settings from the environment and backend/.env (pydantic-settings), including the PROVIDER_*
+families (ADR-019).
+"""
+
 import ipaddress
 import re
 from functools import lru_cache
@@ -125,6 +129,10 @@ class _ProviderVariables(PydanticBaseSettingsSource):
 
 
 class Settings(BaseSettings):
+    """All configuration of the backend. Read it through get_settings(); never os.environ
+    directly.
+    """
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: Literal["development", "production", "test"] = "development"
@@ -186,10 +194,12 @@ class Settings(BaseSettings):
 
     @property
     def upload_max_bytes(self) -> int:
+        """UPLOAD_MAX_MB in bytes."""
         return self.upload_max_mb * 1024 * 1024
 
     @property
     def cors_origin_list(self) -> list[str]:
+        """CORS_ORIGINS as a list, without blanks."""
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     _providers: list[ProviderConfig] = PrivateAttr(default_factory=list)
@@ -204,6 +214,7 @@ class Settings(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Add the PROVIDER_<NAME>_* source, which plain fields can't express."""
         # Right after the init kwargs, so a PROVIDER_VARIABLES variable can't replace the set.
         return (
             init_settings,
@@ -293,6 +304,7 @@ class Settings(BaseSettings):
 
     @property
     def auth_configured(self) -> bool:
+        """Whether user, password hash and a long enough session secret are set."""
         return bool(
             self.auth_username
             and self.auth_password_hash.get_secret_value()
@@ -301,9 +313,11 @@ class Settings(BaseSettings):
 
     @property
     def is_production(self) -> bool:
+        """Whether APP_ENV is production (no API docs)."""
         return self.app_env == "production"
 
 
 @lru_cache
 def get_settings() -> Settings:
+    """The settings, read once and cached for the process."""
     return Settings()

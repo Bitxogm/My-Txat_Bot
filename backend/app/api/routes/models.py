@@ -1,3 +1,5 @@
+"""Models of every provider for the selector."""
+
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -31,6 +33,9 @@ async def list_models(
     llm: Annotated[LLMProvider, Depends(get_llm_provider)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> ModelsResponse:
+    """Ollama's models and every configured provider's, with DEFAULT_MODEL; a provider that fails
+    is skipped.
+    """
     models = await llm.list_models()
     return ModelsResponse(
         models=[
