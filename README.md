@@ -91,3 +91,4 @@ La ayuda en hacking está pensada para entornos propios o con autorización expl
 - [Decisiones (ADR)](docs/decisions.md)
 - [Seguridad](docs/security.md)
 - [Despliegue en la torre Acer](docs/deploy-acer.md)
+- Guías: [añadir un proveedor](docs/guides/add-provider.md), [añadir una personalidad incorporada](docs/guides/add-builtin-personality.md), [ampliar la batería](docs/guides/extend-evals.md)
