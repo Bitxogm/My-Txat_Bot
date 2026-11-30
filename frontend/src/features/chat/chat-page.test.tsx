@@ -6,6 +6,7 @@ import {
   ApiError,
   countConversationFeedback,
   createConversation,
+  createMemory,
   deleteAttachment,
   deleteConversation,
   getConversation,
@@ -49,6 +50,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   countConversationFeedback: vi.fn(),
   listFeedback: vi.fn(),
   listMemories: vi.fn(),
+  createMemory: vi.fn(),
 }));
 vi.mock('@/lib/notify-error', () => ({ notifyError: vi.fn() }));
 
@@ -160,6 +162,11 @@ beforeEach(() => {
   vi.mocked(createConversation).mockResolvedValue(conversation('n'.repeat(32), 'Nueva', 'b:8b'));
   vi.mocked(listAttachments).mockResolvedValue({ attachments: [] });
   vi.mocked(countConversationFeedback).mockResolvedValue(0);
+  vi.mocked(listMemories).mockResolvedValue({
+    memories: [],
+    limits: { max_active: 30, max_chars: 200, max_active_chars: 3000 },
+    send_to_remote: false,
+  });
 });
 
 afterEach(() => {
@@ -1251,5 +1258,161 @@ describe('ChatPage sidebar', () => {
 
     expect(await screen.findByRole('heading', { name: 'Memoria' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Mensaje' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ChatPage memory', () => {
+  const LIMITS = { max_active: 30, max_chars: 200, max_active_chars: 3000 };
+
+  function cloudModel() {
+    vi.mocked(listModels).mockResolvedValue({
+      models: [{ ...MODELS.models[0], name: 'groq/llama', remote: true }],
+      default_model: 'groq/llama',
+    });
+  }
+
+  function memorySetting(sendToRemote: boolean) {
+    vi.mocked(listMemories).mockResolvedValue({
+      memories: [],
+      limits: LIMITS,
+      send_to_remote: sendToRemote,
+    });
+  }
+
+  async function openConversationWith(content: string) {
+    vi.mocked(getConversation).mockResolvedValue({
+      ...OLD,
+      messages: [
+        { id: 1, role: 'user', content, status: 'done', created_at: '', attachments: [] },
+        {
+          id: 2,
+          role: 'assistant',
+          content: 'ok',
+          status: 'done',
+          created_at: '',
+          attachments: [],
+        },
+      ],
+    });
+    const ready = await renderReady();
+    await ready.user.click(await screen.findByRole('button', { name: 'Notas de un CTF' }));
+    await screen.findByText('ok');
+    return ready;
+  }
+
+  it('"Recordar" is on the user\'s messages only and opens the form with their text', async () => {
+    const { user } = await openConversationWith('Estoy con HTB Sau.\nPuerto 55555 abierto');
+
+    const [remember] = screen.getAllByRole('button', { name: 'Recordar este mensaje' });
+    expect(screen.getAllByRole('button', { name: 'Recordar este mensaje' })).toHaveLength(1);
+    expect(
+      within(screen.getByRole('article', { name: 'Asistente' })).queryByRole('button', {
+        name: 'Recordar este mensaje',
+      }),
+    ).not.toBeInTheDocument();
+
+    await user.click(remember);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Nueva memoria' });
+    // One line, ready to trim before saving.
+    expect(within(dialog).getByLabelText('Texto')).toHaveValue(
+      'Estoy con HTB Sau. Puerto 55555 abierto',
+    );
+  });
+
+  it('a long message is cut to 200 characters in the form', async () => {
+    const { user } = await openConversationWith('x'.repeat(250));
+
+    await user.click(screen.getByRole('button', { name: 'Recordar este mensaje' }));
+
+    expect(await screen.findByLabelText('Texto')).toHaveValue('x'.repeat(200));
+  });
+
+  it('saves what was remembered, with the chosen category', async () => {
+    vi.mocked(createMemory).mockResolvedValue({
+      id: 'm',
+      category: 'in_progress',
+      text: 'HTB Sau',
+      is_active: true,
+      archived_at: null,
+      created_at: '',
+      updated_at: '',
+    });
+    const { user } = await openConversationWith('Estoy con HTB Sau ahora mismo');
+    await user.click(screen.getByRole('button', { name: 'Recordar este mensaje' }));
+    const textbox = await screen.findByLabelText('Texto');
+
+    await user.selectOptions(screen.getByLabelText('Categoría'), 'in_progress');
+    await user.clear(textbox);
+    await user.type(textbox, 'HTB Sau');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Añadir' }));
+
+    expect(createMemory).toHaveBeenCalledWith({
+      category: 'in_progress',
+      text: 'HTB Sau',
+      is_active: true,
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('a memory limit keeps the form open with the server message', async () => {
+    vi.mocked(createMemory).mockRejectedValue(
+      new ApiError({
+        kind: 'server',
+        status: 409,
+        code: 'MEMORY_LIMIT',
+        message: 'Como mucho 30 memorias activas: desactiva o borra alguna',
+        requestId: 'r1',
+      }),
+    );
+    const { user } = await openConversationWith('Algo que recordar');
+    await user.click(screen.getByRole('button', { name: 'Recordar este mensaje' }));
+    await screen.findByLabelText('Texto');
+
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Añadir' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Como mucho 30 memorias activas');
+  });
+
+  it('a cloud model with the switch off says it answers without memory', async () => {
+    cloudModel();
+    memorySetting(false);
+
+    await renderReady();
+
+    expect(await screen.findByText(/responde sin tu memoria/)).toBeInTheDocument();
+  });
+
+  it('a cloud model with the switch on says the memory leaves the network', async () => {
+    cloudModel();
+    memorySetting(true);
+
+    await renderReady();
+
+    expect(
+      await screen.findByText(/tu memoria sale de tu red en cada mensaje/),
+    ).toBeInTheDocument();
+  });
+
+  it('a local model says nothing about the memory', async () => {
+    memorySetting(false);
+
+    await renderReady();
+    await waitFor(() => expect(listMemories).toHaveBeenCalled());
+
+    expect(screen.queryByText(/sin tu memoria|tu memoria sale/)).not.toBeInTheDocument();
+  });
+
+  it('reads the switch again when coming back from the memory page', async () => {
+    cloudModel();
+    memorySetting(false);
+    const { user } = await renderReady();
+    expect(await screen.findByText(/responde sin tu memoria/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Memoria' }));
+    memorySetting(true);
+    await user.click(screen.getByRole('button', { name: 'Nueva conversación' }));
+
+    expect(await screen.findByText(/tu memoria sale de tu red/)).toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { LogOutIcon, MenuIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from 'lucide-react';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Button } from '@/components/ui/button';
@@ -9,7 +10,10 @@ import {
 } from '@/features/conversations/conversation-sidebar';
 import { useConversations } from '@/features/conversations/use-conversations';
 import { CorrectionsPage } from '@/features/feedback/corrections-page';
+import { MemoryForm } from '@/features/memory/memory-form';
 import { MemoryPage } from '@/features/memory/memory-page';
+import type { MemorySaveResult } from '@/features/memory/use-memories';
+import { useMemoryToRemote } from '@/features/memory/use-memory-to-remote';
 import { OsintSourcesPage } from '@/features/osint-sources/osint-sources-page';
 import { PersonalitiesPage } from '@/features/personalities/personalities-page';
 import { PersonalitySelect } from '@/features/personalities/personality-select';
@@ -17,7 +21,13 @@ import {
   DEFAULT_PERSONALITY_ID,
   usePersonalities,
 } from '@/features/personalities/use-personalities';
-import { setConversationPersonality, type Personality } from '@/lib/api';
+import {
+  ApiError,
+  createMemory,
+  setConversationPersonality,
+  type MemoryInput,
+  type Personality,
+} from '@/lib/api';
 import { notifyError } from '@/lib/notify-error';
 import {
   isDesktop,
@@ -80,6 +90,10 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
   const [newChats, setNewChats] = useState(0);
   // A reply to scroll to once its conversation is open (from the corrections page).
   const [highlight, setHighlight] = useState<number | null>(null);
+  // "Recordar": the text of the message to start the memory form from (null = closed).
+  const [remembering, setRemembering] = useState<string | null>(null);
+  // Read again when coming back to the chat: the switch lives on the memory page.
+  const memoryToRemote = useMemoryToRemote(page ?? 'chat');
 
   async function choosePersonality(personality: Personality) {
     const previous = personalityId;
@@ -184,11 +198,35 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
       ? `${selectedModel.name} no ve imágenes. Elige un modelo que las vea o quita las imágenes.`
       : null;
   const sentImages = chat.messages.some((m) => m.attachments.some((a) => a.kind === 'image'));
+  const notices: string[] = [];
   // Earlier images are re-sent to a vision model on every turn (the newest few, ADR-016).
-  const notice =
-    isRemoteModel && selectedModel?.vision && sentImages
-      ? 'Modelo en la nube: las imágenes recientes de esta conversación también saldrán de tu red.'
-      : null;
+  if (isRemoteModel && selectedModel?.vision && sentImages) {
+    notices.push(
+      'Modelo en la nube: las imágenes recientes de esta conversación también saldrán de tu red.',
+    );
+  }
+  // ADR-025: cloud models only get the memory if the user turned it on.
+  if (isRemoteModel && memoryToRemote !== null) {
+    notices.push(
+      memoryToRemote
+        ? 'Modelo en la nube: tu memoria sale de tu red en cada mensaje.'
+        : 'Modelo en la nube: responde sin tu memoria (puedes activarlo en Memoria).',
+    );
+  }
+
+  async function remember(input: MemoryInput): Promise<MemorySaveResult> {
+    try {
+      const memory = await createMemory(input);
+      toast.success('Guardado en la memoria.');
+      return { ok: true, memory };
+    } catch (error) {
+      if (error instanceof ApiError && (error.kind === 'validation' || error.status === 409)) {
+        return { ok: false, message: error.message };
+      }
+      notifyError(error);
+      return { ok: false, message: null };
+    }
+  }
 
   // The personality is fixed by the first message (ADR-013, ADR-022): an opened conversation is
   // locked, a new chat or a draft (files attached, nothing sent) is not.
@@ -320,6 +358,7 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
               localModel={selectedModel ? !selectedModel.remote : false}
               onRate={chat.rate}
               highlightId={highlight}
+              onRemember={setRemembering}
             />
             <Composer
               focusKey={`${chat.conversationId ?? 'new'}:${newChats}:${page ?? 'chat'}`}
@@ -350,7 +389,15 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
                   : null
               }
               blockReason={blockReason}
-              notice={notice}
+              notice={notices}
+            />
+            <MemoryForm
+              open={remembering !== null}
+              onOpenChange={(open) => {
+                if (!open) setRemembering(null);
+              }}
+              initial={remembering === null ? undefined : { text: remembering }}
+              onSave={remember}
             />
           </>
         )}
