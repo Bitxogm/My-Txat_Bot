@@ -93,6 +93,8 @@ class FeedbackIn(BaseModel):
 
 
 class MemoryUsed(BaseModel):
+    """One memory a rated reply had (ADR-025)."""
+
     category: str
     text: str
 
