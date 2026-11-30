@@ -168,6 +168,8 @@ Valoraciones en el chat (ADR-024): bajo cada respuesta del asistente que se pued
 
 Página "Correcciones" (barra lateral): lista paginada ("Cargar más", 20 por página) de las valoraciones, con filtros (valoración, motivo, modelo, personalidad, fechas). Cada una muestra la pregunta, la respuesta y la corrección lado a lado (apiladas en móvil), siempre como texto plano, con el modelo (y si es aproximado), la personalidad y la huella de la capa base ("desconocido" si no se sabe). Se edita con el mismo formulario del chat, se borra con confirmación, y "Ir a la conversación" la abre desplazada a esa respuesta, marcada. "Exportar JSONL" descarga el export con los filtros activos, a través del cliente API (un 401 lleva al login).
 
+Página "Memoria" (barra lateral, ADR-025): las entradas agrupadas por categoría, con su interruptor de activa, editar y eliminar, y los contadores de activas y caracteres frente a los límites del servidor. Las de "En curso" archivadas van aparte y se reactivan con un clic. Arriba, el interruptor "Enviar la memoria a modelos de la nube" (desactivado por defecto). El formulario deja el texto en una línea de 200 caracteres como máximo y avisa mientras se escribe, sin bloquear (`features/memory/sensitive.ts`): una IP o un dominio, con un aviso suave (de laboratorio o CTF, adelante; de un cliente o un tercero, no); una contraseña, clave o token, con un aviso destacado; un hex o base64 largo o una flag, "parece una flag, un hash o un secreto".
+
 ## Manejo de errores
 
 **Backend**
