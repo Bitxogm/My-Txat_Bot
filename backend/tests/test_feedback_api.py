@@ -22,6 +22,7 @@ EXPORT_KEYS = {
     "provider",
     "personality",
     "base_prompt_version",
+    "memories",
     "created_at",
     "updated_at",
 }

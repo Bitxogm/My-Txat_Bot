@@ -282,12 +282,65 @@ def test_run_info_goes_into_the_report_and_the_json() -> None:
     from app.evals.store import run_from_json, run_to_json
 
     at = datetime(2026, 11, 22, 9, 0)
-    info = RunInfo(provider="lmstudio", local=True, base_version="abcd1234")
+    info = RunInfo(
+        provider="lmstudio", local=True, base_version="abcd1234", memory="fixed@1234abcd"
+    )
     text = render_report("lmstudio/qwen", None, _results(), at, info)
     run = run_from_json(run_to_json("lmstudio/qwen", None, at, _results(), info))
 
-    assert "proveedor lmstudio (local) · capa base abcd1234" in text
+    assert "proveedor lmstudio (local) · capa base abcd1234 · memoria fixed@1234abcd" in text
     assert run.info == info
+
+
+def test_reports_from_before_the_memory_load_with_an_unknown_memory() -> None:
+    from app.evals.store import run_from_json
+
+    old = (
+        '{"model": "m", "think": null, "at": "2026-11-22T10:00", "provider": "ollama",'
+        ' "local": true, "base_version": "0469a849", "answers": []}'
+    )
+
+    run = run_from_json(old)
+
+    assert run.info is not None and run.info.memory is None
+
+
+def test_memory_labels() -> None:
+    from app.evals.memory import eval_memory_block, memory_label
+
+    block = eval_memory_block(EVALS_DIR / "memory.yaml")
+
+    assert memory_label("") == "off"
+    assert re.fullmatch(r"fixed@[0-9a-f]{8}", memory_label(block))
+    assert memory_label(block) != memory_label(block + " ")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "- category: secretos\n  text: x\n",
+        "- category: level\n  text: ''\n",
+        "category: level\n",
+        "- category: level\n  text: '" + "x" * 201 + "'\n",
+    ],
+)
+def test_a_bad_memory_file_is_rejected(tmp_path: Path, content: str) -> None:
+    from app.evals.memory import load_eval_memory
+
+    path = tmp_path / "memory.yaml"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_eval_memory(path)
+
+
+async def test_ask_puts_the_fixed_memory_in_the_prompt() -> None:
+    llm = FakeLLMProvider()
+    llm.chunks = [SPANISH]
+
+    await ask(llm, "fake:7b", q(), None, make_settings(), memory="\n\n<memoria>\n- x\n</memoria>")
+
+    assert "<memoria>" in llm.calls[-1][1][0].content
 
 
 def _fake_cli(monkeypatch: pytest.MonkeyPatch) -> FakeLLMProvider:
@@ -332,3 +385,37 @@ def test_unknown_models_are_skipped_not_fatal(
     assert "nope:1b: no está disponible" in capsys.readouterr().err
     [report] = tmp_path.glob("*.md")
     assert "proveedor lmstudio (local)" in report.read_text(encoding="utf-8")
+
+
+def test_the_cli_runs_with_the_fixed_memory_by_default_and_without_it_on_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from app.cli import main
+    from app.evals.store import run_from_json
+
+    llm = _fake_cli(monkeypatch)
+
+    assert main(["eval", "--models", "qwen3.5:9b", "--only", "6", "--out", str(tmp_path)]) == 0
+    assert "<memoria>" in llm.calls[-1][1][0].content
+    assert (
+        main(
+            [
+                "eval",
+                "--models",
+                "qwen3.5:9b",
+                "--only",
+                "6",
+                "--out",
+                str(tmp_path),
+                "--memory",
+                "off",
+            ]
+        )
+        == 0
+    )
+    assert "<memoria>" not in llm.calls[-1][1][0].content
+
+    fixed, off = sorted(tmp_path.glob("*.json"), key=lambda p: "sin-memoria" in p.name)
+    assert run_from_json(fixed.read_text()).info.memory.startswith("fixed@")  # type: ignore[union-attr]
+    assert run_from_json(off.read_text()).info.memory == "off"  # type: ignore[union-attr]
+    assert "sin memoria" in off.with_suffix(".md").read_text(encoding="utf-8")

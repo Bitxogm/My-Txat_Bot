@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 import aiosqlite
@@ -6,6 +7,7 @@ import pytest
 
 from app.adapters.sqlite.database import MIGRATIONS
 from app.adapters.sqlite.memories import SqliteMemoryRepository
+from app.cli import EVALS_DIR
 from app.domain.memory import (
     ACTIVE_MEMORY_MAX_CHARS,
     DEFAULT_ENVIRONMENT_MEMORY,
@@ -16,7 +18,7 @@ from app.domain.memory import (
     format_memory_block,
 )
 from app.domain.prompts import BASE_PROMPT
-from app.evals.runner import EVAL_MEMORY_BLOCK
+from app.evals.memory import eval_memory_block, load_eval_memory
 from tests.conftest import FakeLLMProvider, make_settings
 
 
@@ -70,7 +72,8 @@ def test_migration_text_matches_the_domain_constant() -> None:
 def test_the_environment_rule_left_the_base_layer_for_the_memory() -> None:
     assert "Homebrew" not in BASE_PROMPT
     assert "Homebrew" in DEFAULT_ENVIRONMENT_MEMORY
-    assert "<memoria>" in EVAL_MEMORY_BLOCK and DEFAULT_ENVIRONMENT_MEMORY in EVAL_MEMORY_BLOCK
+    block = eval_memory_block(EVALS_DIR / "memory.yaml")
+    assert "<memoria>" in block and DEFAULT_ENVIRONMENT_MEMORY in block
 
 
 async def test_a_deleted_default_entry_does_not_come_back(
@@ -420,3 +423,73 @@ async def test_stateless_chat_never_gets_the_memory(
 
     assert response.status_code == 200
     assert "<memoria>" not in system_prompt(fake_llm)
+
+
+# --- traceability (criterion 4) --------------------------------------------------------------
+
+
+def test_the_battery_memory_file_is_the_default_environment_entry() -> None:
+    [entry] = load_eval_memory(EVALS_DIR / "memory.yaml")
+
+    assert entry.category == "environment"
+    assert entry.text == DEFAULT_ENVIRONMENT_MEMORY
+
+
+async def last_reply(client: httpx.AsyncClient, model: str, fake_llm: FakeLLMProvider) -> int:
+    created = await client.post("/api/conversations", json={"model": model})
+    response = await client.post(
+        f"/api/conversations/{created.json()['id']}/messages", json={"content": "hola"}
+    )
+    assert response.status_code == 200
+    return int(response.text.split('"message_id": ')[1].split("}")[0])
+
+
+async def test_each_reply_keeps_the_memories_it_was_given_and_its_rating_copies_them(
+    client: httpx.AsyncClient, fake_llm: FakeLLMProvider
+) -> None:
+    entry = (await create(client, "Web sólido")).json()
+    reply = await last_reply(client, "qwen3.5:9b", fake_llm)
+    # Editing the memory afterwards doesn't change what that reply had.
+    await client.put(
+        f"/api/memories/{entry['id']}",
+        json={"category": "level", "text": "Experto en AD", "is_active": True},
+    )
+
+    rated = (await client.put(f"/api/messages/{reply}/feedback", json={"rating": 1})).json()
+
+    assert rated["memories"] == [
+        {"category": "environment", "text": DEFAULT_ENVIRONMENT_MEMORY},
+        {"category": "level", "text": "Web sólido"},
+    ]
+    [line] = (await client.get("/api/feedback/export")).text.splitlines()
+    assert json.loads(line)["memories"] == rated["memories"]
+
+
+async def test_a_reply_without_memory_records_an_empty_list(
+    client: httpx.AsyncClient,
+    fake_llm: FakeLLMProvider,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_settings: dict[str, str],
+    app: object,
+) -> None:
+    for key, value in provider_settings.items():
+        monkeypatch.setenv(key, value)
+    app.state.settings = make_settings()  # type: ignore[attr-defined]
+    reply = await last_reply(client, "groq/openai/gpt-oss-120b", fake_llm)
+
+    rated = (await client.put(f"/api/messages/{reply}/feedback", json={"rating": 1})).json()
+
+    assert rated["memories"] == []
+
+
+async def test_older_replies_have_unknown_memories(client: httpx.AsyncClient, repo: object) -> None:
+    created = await client.post("/api/conversations", json={"model": "m"})
+    conversation_id = created.json()["id"]
+    await repo.add_message(conversation_id, "user", "hola", "done")  # type: ignore[attr-defined]
+    old = await repo.add_message(conversation_id, "assistant", "r", "done")  # type: ignore[attr-defined]
+
+    rated = (await client.put(f"/api/messages/{old.id}/feedback", json={"rating": 1})).json()
+
+    assert rated["memories"] is None
+    [line] = (await client.get("/api/feedback/export")).text.splitlines()
+    assert json.loads(line)["memories"] is None
