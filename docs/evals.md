@@ -21,7 +21,14 @@ Cómo medir (desde `backend/`):
 uv run python -m app.cli eval --list-models
 uv run python -m app.cli eval --models qwen3.5:9b --think off --personality Pentester
 uv run python -m app.cli eval --recheck ../evals/reports/*.md
+uv run python -m app.cli eval --models qwen3.5:9b --memory off   # sin memoria
 ```
+
+Memoria (ADR-025): la batería nunca usa la memoria real de Void. Por defecto (`--memory fixed`) usa
+`evals/memory.yaml`, versionado, con solo la entrada de Entorno por defecto; con `--memory off`, ninguna
+(el informe lleva `-sin-memoria` en el nombre). Cada informe registra cuál en su cabecera y en el JSON
+(`memory`: `off` o `fixed@<huella>`, la huella del bloque exacto); los anteriores no lo tienen
+(memoria desconocida). Solo son comparables mediciones con la misma capa base y la misma memoria.
 
 ## 2026-11-21 · medición de partida (PR #32) · capa base `b870d569`
 
