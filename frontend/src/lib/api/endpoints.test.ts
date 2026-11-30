@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   countConversationFeedback,
+  createMemory,
+  deleteMemory,
+  listMemories,
+  replaceMemory,
+  setMemoryToRemote,
   exportFeedback,
   listFeedback,
   rateMessage,
@@ -225,5 +230,40 @@ describe('feedback endpoints', () => {
     );
 
     await expect(exportFeedback()).resolves.toMatchObject({ filename: 'txat-feedback.jsonl' });
+  });
+});
+
+describe('memory endpoints', () => {
+  it('lists, creates, replaces and deletes entries', async () => {
+    const entry = { category: 'level', text: 'Web sólido', is_active: true } as const;
+    const fetchMock = mockFetch(
+      jsonResponse(200, { memories: [], limits: {}, send_to_remote: false }),
+      jsonResponse(201, { id: 'a', ...entry }),
+      jsonResponse(200, { id: 'a', ...entry }),
+      new Response(null, { status: 204 }),
+    );
+
+    await listMemories();
+    await createMemory(entry);
+    await replaceMemory('memory-environment', entry);
+    await deleteMemory('a/b');
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ['/api/memories', 'GET'],
+      ['/api/memories', 'POST'],
+      ['/api/memories/memory-environment', 'PUT'],
+      ['/api/memories/a%2Fb', 'DELETE'],
+    ]);
+    expect(fetchMock.mock.calls[1][1]?.body).toBe(
+      '{"category":"level","text":"Web sólido","is_active":true}',
+    );
+  });
+
+  it('switches the cloud setting and returns the stored value', async () => {
+    const fetchMock = mockFetch(jsonResponse(200, { send_to_remote: true }));
+
+    await expect(setMemoryToRemote(true)).resolves.toBe(true);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/memories/settings');
+    expect(fetchMock.mock.calls[0][1]?.body).toBe('{"send_to_remote":true}');
   });
 });
