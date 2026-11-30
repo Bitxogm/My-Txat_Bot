@@ -1,3 +1,5 @@
+"""ASGI middleware: request id, access log, no-store by default and JSON 500s."""
+
 import logging
 import time
 
@@ -23,6 +25,7 @@ class RequestContextMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Handle one HTTP request (other ASGI scopes pass straight through)."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return

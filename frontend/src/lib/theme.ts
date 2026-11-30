@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
+/** Color theme of the app. */
 export type Theme = 'light' | 'dark';
 
 /** Same key as public/theme-init.js, which applies the theme before React loads. */
@@ -22,6 +23,7 @@ function systemTheme(): Theme {
   return window.matchMedia?.(DARK_QUERY).matches ? 'dark' : 'light';
 }
 
+/** The saved theme, or the system's when none was chosen. */
 export function currentTheme(): Theme {
   return savedTheme() ?? systemTheme();
 }
@@ -37,6 +39,7 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
+/** Apply a theme and remember it (it still applies if storage is blocked). */
 export function setTheme(theme: Theme): void {
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);

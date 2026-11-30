@@ -1,3 +1,5 @@
+"""OSINT source catalog for the Auditor de Huella Digital (ADR-014): validated names and URLs."""
+
 import ipaddress
 import re
 import unicodedata
@@ -178,11 +180,13 @@ async def _require(repo: OsintSourceRepository, source_id: str) -> OsintSource:
 async def list_sources(
     repo: Repo, category: Annotated[OsintCategory | None, Query()] = None
 ) -> OsintSourceList:
+    """Built-in sources first, then custom ones; optionally one category."""
     return OsintSourceList(sources=[OsintSourceOut.of(s) for s in await repo.list_all(category)])
 
 
 @router.post("", status_code=201)
 async def create_source(body: OsintSourceIn, repo: Repo) -> OsintSourceOut:
+    """Add a custom source (capped)."""
     if await repo.count_custom() >= MAX_CUSTOM_SOURCES:
         raise OsintSourceLimitError
     return OsintSourceOut.of(await repo.create(body.to_fields(), is_active=body.is_active))
@@ -209,6 +213,7 @@ async def replace_source(
 
 @router.post("/{source_id}/toggle")
 async def toggle_source(source_id: SourceId, repo: Repo) -> OsintSourceOut:
+    """Switch a source on or off; built-ins too."""
     await _require(repo, source_id)
     updated = await repo.toggle(source_id)
     if updated is None:
@@ -218,6 +223,7 @@ async def toggle_source(source_id: SourceId, repo: Repo) -> OsintSourceOut:
 
 @router.delete("/{source_id}", status_code=204)
 async def delete_source(source_id: SourceId, repo: Repo) -> None:
+    """Delete a custom source; built-ins can't be deleted (403)."""
     current = await _require(repo, source_id)
     if current.builtin:
         raise BuiltinOsintSourceError

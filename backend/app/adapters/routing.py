@@ -1,3 +1,7 @@
+"""Routes each model to its provider: "<name>/<model>" goes to that provider, the rest to Ollama
+(ADR-019).
+"""
+
 import dataclasses
 import logging
 from collections.abc import AsyncIterator, Sequence
@@ -12,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 
 class NamedProvider(LLMProvider, Protocol):
+    """An OpenAI-compatible provider with the name its models are prefixed with."""
+
     name: str
 
 

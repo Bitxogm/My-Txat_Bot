@@ -1,3 +1,5 @@
+"""SQLite connection and schema: append-only migrations tracked with PRAGMA user_version."""
+
 import logging
 from pathlib import Path
 
@@ -170,6 +172,7 @@ def sqlite_path(database_url: str) -> str:
 
 
 async def connect(path: str) -> aiosqlite.Connection:
+    """Open the database (creating its folder), with foreign keys and WAL on, and migrate it."""
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     db = await aiosqlite.connect(path)
@@ -181,6 +184,7 @@ async def connect(path: str) -> aiosqlite.Connection:
 
 
 async def migrate(db: aiosqlite.Connection) -> None:
+    """Apply the migrations newer than the database's user_version, each in its own transaction."""
     async with db.execute("PRAGMA user_version") as cursor:
         row = await cursor.fetchone()
     current = int(row[0]) if row else 0

@@ -33,6 +33,8 @@ class RunInfo:
 
 @dataclass(frozen=True, slots=True)
 class Result:
+    """The answer to one question, graded."""
+
     question: Question
     personality: str
     answer: str
@@ -43,6 +45,7 @@ class Result:
 
     @property
     def status(self) -> str:
+        """OK, FALLO or REVISIÓN MANUAL, as the report shows it."""
         if self.error or self.reasons:
             return "FALLO"
         return "REVISIÓN MANUAL" if self.question.manual else "OK"
@@ -172,6 +175,7 @@ def render_report(
     at: datetime,
     info: RunInfo | None = None,
 ) -> str:
+    """The Markdown report of one model's run."""
     automatic = [r for r in results if r.status != "FALLO"]
     warned = [r for r in results if r.warnings]
     seconds = sum(r.seconds for r in results) / len(results) if results else 0.0

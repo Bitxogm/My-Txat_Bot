@@ -1,3 +1,5 @@
+"""Personalities (ADR-013): built-ins are read-only; copies are editable."""
+
 from datetime import datetime
 from typing import Annotated
 
@@ -162,16 +164,19 @@ async def _require_editable(repo: PersonalityRepository, personality_id: str) ->
 
 @router.get("")
 async def list_personalities(repo: Repo) -> PersonalityList:
+    """Built-ins first, then copies."""
     return PersonalityList(personalities=[PersonalityOut.of(p) for p in await repo.list_all()])
 
 
 @router.get("/{personality_id}")
 async def get_personality(personality_id: PersonalityId, repo: Repo) -> PersonalityOut:
+    """One personality, with its prompt and parameters."""
     return PersonalityOut.of(await _require(repo, personality_id))
 
 
 @router.post("", status_code=201)
 async def create_personality(body: PersonalityIn, repo: Repo) -> PersonalityOut:
+    """Create an editable personality."""
     return PersonalityOut.of(await repo.create(body.to_fields()))
 
 
@@ -179,6 +184,7 @@ async def create_personality(body: PersonalityIn, repo: Repo) -> PersonalityOut:
 async def update_personality(
     personality_id: PersonalityId, body: PersonalityPatch, repo: Repo
 ) -> PersonalityOut:
+    """Edit a copy (partial; null clears a parameter). Built-ins give 403."""
     current = await _require_editable(repo, personality_id)
     updated = await repo.update(personality_id, body.apply(current.fields))
     if updated is None:  # deleted or protected in between
@@ -188,6 +194,7 @@ async def update_personality(
 
 @router.delete("/{personality_id}", status_code=204)
 async def delete_personality(personality_id: PersonalityId, repo: Repo) -> None:
+    """Delete a copy. Built-ins give 403; conversations keep their snapshot."""
     await _require_editable(repo, personality_id)
     if not await repo.delete(personality_id):
         raise PersonalityNotFoundError
@@ -195,6 +202,7 @@ async def delete_personality(personality_id: PersonalityId, repo: Repo) -> None:
 
 @router.post("/{personality_id}/duplicate", status_code=201)
 async def duplicate_personality(personality_id: PersonalityId, repo: Repo) -> PersonalityOut:
+    """Copy any personality (built-ins included) as an editable one."""
     source = await _require(repo, personality_id)
     fields = source.fields
     copy = PersonalityFields(

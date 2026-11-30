@@ -67,6 +67,8 @@ class MemorySnapshot:
 
 @dataclass(frozen=True, slots=True)
 class Memory:
+    """An entry of the user's memory. Archived entries (old "in progress" ones) are not sent."""
+
     id: str
     category: MemoryCategory
     text: str
@@ -123,7 +125,3 @@ def format_memory_block(memories: list[MemorySnapshot]) -> str:
         return ""
     lines = [f"- [{CATEGORY_LABELS[m.category]}] {m.text}" for m in memories]
     return MEMORY_HEADER + "\n".join(lines) + MEMORY_CLOSE
-
-
-def memory_chars(memories: list[Memory]) -> int:
-    return sum(len(m.text) for m in memories)

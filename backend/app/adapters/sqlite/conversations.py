@@ -1,3 +1,5 @@
+"""ConversationRepository on SQLite, with the generation and memories of each reply as columns."""
+
 import json
 import uuid
 from datetime import UTC, datetime

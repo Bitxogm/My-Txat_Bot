@@ -50,6 +50,8 @@ AUDITOR_PERSONALITY_ID = "builtin-auditor-huella"
 
 @dataclass(frozen=True, slots=True)
 class OsintSourceFields:
+    """The editable fields of an OSINT source."""
+
     name: str
     url: str
     category: OsintCategory
@@ -60,6 +62,8 @@ class OsintSourceFields:
 
 @dataclass(frozen=True, slots=True)
 class OsintSource:
+    """An OSINT source of the catalog: built-in (code) or custom (user), active or not."""
+
     id: str
     fields: OsintSourceFields
     builtin: bool
@@ -69,6 +73,7 @@ class OsintSource:
 
 
 def needs_osint_catalog(personality_id: str | None) -> bool:
+    """Whether this personality gets the OSINT catalog in its prompt (only the Auditor)."""
     return personality_id == AUDITOR_PERSONALITY_ID
 
 
@@ -77,6 +82,7 @@ UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cs", "Cn"})
 
 
 def has_unsafe_chars(text: str) -> bool:
+    """Whether the text has control, invisible, bidi, private-use or unassigned characters."""
     return any(unicodedata.category(ch) in UNSAFE_CATEGORIES for ch in text)
 
 

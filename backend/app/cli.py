@@ -33,6 +33,7 @@ DEV_USERNAME = "void"
 
 
 def hash_password() -> int:
+    """Ask for a password and print AUTH_PASSWORD_HASH (argon2id) for backend/.env."""
     password = getpass.getpass("Contraseña: ")
     if len(password) < MIN_PASSWORD_LENGTH:
         sys.stderr.write(f"Usa al menos {MIN_PASSWORD_LENGTH} caracteres.\n")
@@ -46,6 +47,7 @@ def hash_password() -> int:
 
 
 def session_secret() -> int:
+    """Print a random SESSION_SECRET for backend/.env."""
     sys.stdout.write(f"SESSION_SECRET={secrets.token_urlsafe(48)}\n")
     return 0
 
@@ -321,6 +323,7 @@ def recheck_evals(reports: list[Path], questions_file: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point of `python -m app.cli`; returns the process exit code."""
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("hash-password", help="Genera AUTH_PASSWORD_HASH")

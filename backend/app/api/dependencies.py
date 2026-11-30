@@ -1,3 +1,7 @@
+"""FastAPI dependencies: the get_* functions return what main.py put in app.state (settings,
+provider, repositories, storage, auth), so routes can be tested with other instances.
+"""
+
 from typing import Annotated
 
 from fastapi import Cookie, Depends, Request
@@ -73,4 +77,7 @@ def require_session(
     auth: Annotated[AuthService, Depends(get_auth_service)],
     token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
 ) -> Session:
+    """The session from the cookie, or 401 UNAUTHORIZED. Protects every router but auth and
+    health.
+    """
     return auth.authenticate(token)

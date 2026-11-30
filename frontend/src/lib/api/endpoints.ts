@@ -29,26 +29,32 @@ import type {
   PersonalityList,
 } from './types';
 
+/** Whether the backend and Ollama are up (no session needed). */
 export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return request<HealthResponse>('/health', { signal });
 }
 
+/** Log in; the server sets the httpOnly session cookie. */
 export async function login(credentials: LoginRequest): Promise<void> {
   await send('/auth/login', { method: 'POST', body: credentials });
 }
 
+/** Log out; the server clears the session cookie. */
 export async function logout(): Promise<void> {
   await send('/auth/logout', { method: 'POST' });
 }
 
+/** The logged-in user, or a 401 ApiError without a session. */
 export function getMe(signal?: AbortSignal): Promise<MeResponse> {
   return request<MeResponse>('/auth/me', { signal });
 }
 
+/** Models of every provider and the default one. */
 export function listModels(signal?: AbortSignal): Promise<ModelsResponse> {
   return request<ModelsResponse>('/models', { signal });
 }
 
+/** Callbacks of a streamed reply: each text chunk, and an AbortSignal to stop it. */
 export interface StreamChatOptions {
   onToken: (content: string) => void;
   signal?: AbortSignal;
@@ -121,10 +127,12 @@ export function streamChat(body: ChatRequest, options: StreamChatOptions): Promi
   return streamReply('/chat', body, body.model ?? '', options);
 }
 
+/** Saved conversations with at least one message (drafts are hidden), newest first. */
 export function listConversations(signal?: AbortSignal): Promise<ConversationList> {
   return request<ConversationList>('/conversations', { signal });
 }
 
+/** Create a conversation (a draft until its first message) with a model and personality. */
 export function createConversation(body: {
   model?: string;
   personality_id?: string;
@@ -132,10 +140,12 @@ export function createConversation(body: {
   return request<Conversation>('/conversations', { method: 'POST', body });
 }
 
+/** A conversation with its messages, their files and their ratings. */
 export function getConversation(id: string, signal?: AbortSignal): Promise<ConversationDetail> {
   return request<ConversationDetail>(`/conversations/${encodeURIComponent(id)}`, { signal });
 }
 
+/** Rename a conversation. */
 export function renameConversation(id: string, title: string): Promise<Conversation> {
   return request<Conversation>(`/conversations/${encodeURIComponent(id)}`, {
     method: 'PATCH',
@@ -154,6 +164,7 @@ export function setConversationPersonality(
   });
 }
 
+/** Delete a conversation with its messages, files and ratings. */
 export async function deleteConversation(id: string): Promise<void> {
   await send(`/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
@@ -191,6 +202,7 @@ export function uploadAttachment(
   });
 }
 
+/** Files of a conversation: sent and pending. */
 export function listAttachments(
   conversationId: string,
   signal?: AbortSignal,
@@ -213,14 +225,17 @@ export async function deleteAttachment(conversationId: string, id: string): Prom
   });
 }
 
+/** Built-in personalities first, then the user's copies. */
 export function listPersonalities(signal?: AbortSignal): Promise<PersonalityList> {
   return request<PersonalityList>('/personalities', { signal });
 }
 
+/** Create an editable personality. */
 export function createPersonality(body: PersonalityInput): Promise<Personality> {
   return request<Personality>('/personalities', { method: 'POST', body });
 }
 
+/** Edit a copy (built-ins answer 403). */
 export function updatePersonality(
   id: string,
   body: Partial<PersonalityInput>,
@@ -231,16 +246,19 @@ export function updatePersonality(
   });
 }
 
+/** Delete a copy (built-ins answer 403). */
 export async function deletePersonality(id: string): Promise<void> {
   await send(`/personalities/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+/** Copy any personality as an editable one. */
 export function duplicatePersonality(id: string): Promise<Personality> {
   return request<Personality>(`/personalities/${encodeURIComponent(id)}/duplicate`, {
     method: 'POST',
   });
 }
 
+/** The OSINT catalog, optionally one category. */
 export function listOsintSources(
   category?: OsintCategory,
   signal?: AbortSignal,
@@ -249,6 +267,7 @@ export function listOsintSources(
   return request<OsintSourceList>(`/osint-sources${query}`, { signal });
 }
 
+/** Add a custom OSINT source. */
 export function createOsintSource(body: OsintSourceInput): Promise<OsintSource> {
   return request<OsintSource>('/osint-sources', { method: 'POST', body });
 }
@@ -261,12 +280,14 @@ export function replaceOsintSource(id: string, body: OsintSourceInput): Promise<
   });
 }
 
+/** Switch an OSINT source on or off (built-ins too). */
 export function toggleOsintSource(id: string): Promise<OsintSource> {
   return request<OsintSource>(`/osint-sources/${encodeURIComponent(id)}/toggle`, {
     method: 'POST',
   });
 }
 
+/** Delete a custom OSINT source. */
 export async function deleteOsintSource(id: string): Promise<void> {
   await send(`/osint-sources/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
@@ -276,6 +297,7 @@ export function rateMessage(messageId: number, body: MessageFeedback): Promise<F
   return request<Feedback>(`/messages/${messageId}/feedback`, { method: 'PUT', body });
 }
 
+/** Remove the rating of a reply. */
 export async function unrateMessage(messageId: number): Promise<void> {
   await send(`/messages/${messageId}/feedback`, { method: 'DELETE' });
 }
@@ -289,6 +311,7 @@ function feedbackQuery(filters: FeedbackFilters, extra: Record<string, number> =
   return query ? `?${query}` : '';
 }
 
+/** Ratings matching the filters, newest first, a page at a time. */
 export function listFeedback(
   filters: FeedbackFilters = {},
   page: { limit?: number; offset?: number } = {},
@@ -306,6 +329,7 @@ export async function countConversationFeedback(
   return page.total;
 }
 
+/** The JSONL export as a file for the browser, with the server's file name. */
 export interface FeedbackExport {
   blob: Blob;
   filename: string;

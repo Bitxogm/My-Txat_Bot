@@ -1,17 +1,23 @@
+"""Port for the files uploaded to a conversation (ADR-015): their rows, not their bytes."""
+
 from typing import Protocol
 
 from app.domain.attachment import Attachment
 
 
 class AttachmentRepository(Protocol):
+    """Uploaded files of each conversation and the message that sent them."""
+
     async def add_if_room(self, attachment: Attachment, max_unsent: int) -> bool:
         """Insert it only while the conversation has fewer than `max_unsent` unsent ones
         (atomically). Returns whether it was inserted."""
         ...
 
-    async def count_unsent(self, conversation_id: str) -> int: ...
+    async def count_unsent(self, conversation_id: str) -> int:
+        """How many files of the conversation have not been sent with a message yet."""
 
-    async def get(self, conversation_id: str, attachment_id: str) -> Attachment | None: ...
+    async def get(self, conversation_id: str, attachment_id: str) -> Attachment | None:
+        """One attachment of this conversation, or None (never another conversation's)."""
 
     async def list_for_conversation(self, conversation_id: str) -> list[Attachment]:
         """Oldest first."""

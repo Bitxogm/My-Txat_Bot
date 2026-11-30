@@ -16,6 +16,8 @@ from app.evals.runner import Result, RunInfo, graded
 
 @dataclass(frozen=True, slots=True)
 class SavedAnswer:
+    """One saved answer of a run."""
+
     id: str
     personality: str
     answer: str
@@ -25,6 +27,8 @@ class SavedAnswer:
 
 @dataclass(frozen=True, slots=True)
 class SavedRun:
+    """A saved run: the model, its answers and where it ran."""
+
     model: str
     think: bool | None
     at: datetime
@@ -39,6 +43,7 @@ def run_to_json(
     results: list[Result],
     info: RunInfo | None = None,
 ) -> str:
+    """The JSON saved next to a report, with the raw answers (for --recheck)."""
     return json.dumps(
         {
             "model": model,
@@ -65,6 +70,7 @@ def run_to_json(
 
 
 def run_from_json(text: str) -> SavedRun:
+    """Read the JSON saved by run_to_json."""
     data = json.loads(text)
     return SavedRun(
         model=str(data["model"]),

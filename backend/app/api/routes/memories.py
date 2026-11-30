@@ -118,6 +118,7 @@ async def _check_limits(repo: MemoryRepository, replacing: str | None, entry: Me
 
 @router.get("")
 async def list_memories(repo: Repo, settings: SettingsRepo) -> MemoryList:
+    """Every entry (archiving expired ones first), the limits and the cloud switch."""
     return MemoryList(
         memories=[MemoryOut.of(m) for m in await repo.list_all(_now())],
         limits=MemoryLimits(),
@@ -127,12 +128,14 @@ async def list_memories(repo: Repo, settings: SettingsRepo) -> MemoryList:
 
 @router.put("/settings")
 async def update_settings(body: MemorySettings, settings: SettingsRepo) -> MemorySettings:
+    """Turn sending the memory to cloud models on or off."""
     await settings.set_memory_to_remote(body.send_to_remote)
     return MemorySettings(send_to_remote=await settings.memory_to_remote())
 
 
 @router.post("", status_code=201)
 async def create_memory(body: MemoryIn, repo: Repo) -> MemoryOut:
+    """Add an entry, within the limits."""
     async with _write_lock:
         if len(await repo.list_all(_now())) >= MAX_MEMORIES:
             raise MemoryLimitError(
@@ -144,6 +147,7 @@ async def create_memory(body: MemoryIn, repo: Repo) -> MemoryOut:
 
 @router.put("/{memory_id}")
 async def replace_memory(memory_id: MemoryId, body: MemoryReplace, repo: Repo) -> MemoryOut:
+    """Replace an entry; editing or reactivating takes it out of the archive."""
     async with _write_lock:
         if await repo.get(memory_id) is None:
             raise MemoryNotFoundError
@@ -156,5 +160,6 @@ async def replace_memory(memory_id: MemoryId, body: MemoryReplace, repo: Repo) -
 
 @router.delete("/{memory_id}", status_code=204)
 async def delete_memory(memory_id: MemoryId, repo: Repo) -> None:
+    """Delete an entry; replies that used it keep their copy."""
     if not await repo.delete(memory_id):
         raise MemoryNotFoundError

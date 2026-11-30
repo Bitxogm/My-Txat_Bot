@@ -1,3 +1,7 @@
+"""Domain errors and the global handlers that render every error as { error: { code, message,
+request_id } }.
+"""
+
 import logging
 from http import HTTPStatus
 from typing import Any
@@ -244,6 +248,7 @@ _HTTP_STATUS_CODES: dict[int, str] = {
 def error_response(
     status_code: int, code: str, message: str, details: dict[str, Any] | None = None
 ) -> JSONResponse:
+    """The standard error body, with the request id and, for a few errors, extra fields."""
     request_id = get_request_id()
     body = {**(details or {}), "code": code, "message": message, "request_id": request_id}
     return JSONResponse(
@@ -254,6 +259,7 @@ def error_response(
 
 
 def internal_error_response() -> JSONResponse:
+    """A 500 with the generic message: never details of the failure."""
     return error_response(500, AppError.code, AppError.message)
 
 
@@ -291,6 +297,7 @@ async def _handle_validation_error(_: Request, exc: RequestValidationError) -> J
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    """Install the handlers for AppError, HTTPException and validation errors."""
     # Unhandled exceptions are caught in RequestContextMiddleware, which can still add
     # the request_id header; Starlette's catch-all handler runs outside user middleware.
     app.add_exception_handler(AppError, _handle_app_error)

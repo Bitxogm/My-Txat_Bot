@@ -25,6 +25,8 @@ _ENGLISH = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class Question:
+    """One question of the battery and its checks (evals/questions.yaml)."""
+
     id: str
     question: str
     must_any: list[list[str]] = field(default_factory=list)
@@ -45,6 +47,7 @@ def _groups(raw: Any) -> list[list[str]]:
 
 
 def load_questions(path: Path) -> list[Question]:
+    """Read and validate the battery; bad regexes fail here, before asking any model."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or []
     if not isinstance(raw, list):
         raise ValueError(f"{path}: se esperaba una lista de preguntas")
@@ -70,6 +73,7 @@ def load_questions(path: Path) -> list[Question]:
 
 
 def has_emoji(text: str) -> bool:
+    """Whether the text has emojis (a warning in the report)."""
     return bool(_EMOJI.search(text))
 
 
@@ -93,6 +97,7 @@ class Verdict:
 
 
 def check(question: Question, answer: str) -> Verdict:
+    """Grade an answer with the question's checks and the global ones (language, emojis)."""
     reasons: list[str] = []
     warnings: list[str] = []
     for group in question.must_any:

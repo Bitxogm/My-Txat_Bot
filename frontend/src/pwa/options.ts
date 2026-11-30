@@ -4,7 +4,7 @@ import type { VitePWAOptions } from 'vite-plugin-pwa';
 export const PWA_BACKGROUND = '#0a0a0a';
 
 /**
- * vite-plugin-pwa options (imported by vite.config.ts and checked by pwa/options.test.ts).
+ * vite-plugin-pwa options (ADR-017; imported by vite.config.ts, checked by pwa/options.test.ts).
  *
  * The service worker only precaches the static shell. /api is NEVER handled by it: no
  * runtimeCaching route at all (not even NetworkOnly, which would still proxy SSE streams and

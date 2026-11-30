@@ -1,3 +1,5 @@
+"""FileStorage on the local disk: server-generated names, 600 permissions, no symlinks followed."""
+
 import asyncio
 import os
 import re

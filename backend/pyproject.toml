@@ -30,10 +30,24 @@ target-version = "py312"
 src = ["."]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+select = ["E", "W", "F", "I", "B", "UP", "S", "ASYNC", "RUF", "D100", "D101", "D102", "D103", "D104"]
+
+# Docstrings in modules, classes and public functions (google style), so new code is born
+# documented. Left out where a docstring would only repeat something already documented.
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]
+"tests/**" = ["S101", "S105", "S106", "D"]
+# Adapters implement a port: the contract (and its docstrings) lives in app/ports.
+"app/adapters/**" = ["D102"]
+# Each error is described by its code and message.
+"app/core/errors.py" = ["D101"]
+# Request/response models and their of()/to_fields() converters: the API is described in
+# docs/architecture.md. Route handlers do need a docstring (it is their /api/docs description).
+"app/api/routes/**" = ["D101", "D102"]
+# get_* only read app.state; the module docstring covers them all.
+"app/api/dependencies.py" = ["D103"]
 # Prompt texts: lines are sent to the model as written, wrapping them would change the prompt.
 "app/domain/builtin_personalities.py" = ["E501"]
 "app/domain/prompts.py" = ["E501"]

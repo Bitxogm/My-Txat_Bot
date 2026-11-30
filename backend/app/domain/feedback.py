@@ -44,6 +44,8 @@ class TurnCopy:
 
 @dataclass(frozen=True, slots=True)
 class Feedback:
+    """The rating of one assistant reply, with the copy of its turn taken when it was rated."""
+
     id: str
     message_id: int
     conversation_id: str
@@ -57,6 +59,8 @@ class Feedback:
 
 @dataclass(frozen=True, slots=True)
 class FeedbackFilter:
+    """Filters of the ratings list and its export; None means any. Dates are inclusive, in UTC."""
+
     rating: Rating | None = None
     model: str | None = None
     personality: str | None = None

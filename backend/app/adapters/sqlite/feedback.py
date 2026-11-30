@@ -1,3 +1,5 @@
+"""FeedbackRepository on SQLite: ratings with their turn copy, filters and export."""
+
 import json
 import uuid
 from datetime import UTC, date, datetime, time, timedelta

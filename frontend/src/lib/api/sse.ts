@@ -1,3 +1,4 @@
+/** One server-sent event: its name and its raw data. */
 export interface SseEvent {
   event: string;
   data: string;

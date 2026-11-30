@@ -1,3 +1,5 @@
+"""FastAPI application: wiring of settings, repositories, providers and routers."""
+
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -41,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the app. Tests pass their own settings; the lifespan opens the database and the
+    providers.
+    """
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 

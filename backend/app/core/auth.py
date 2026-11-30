@@ -1,3 +1,5 @@
+"""Single-user login: argon2id password check, signed session cookie, global login rate limit."""
+
 import asyncio
 import hashlib
 import hmac
@@ -60,15 +62,19 @@ class LoginRateLimiter:
         self._failures.append(now)
 
     def reset(self) -> None:
+        """Forget the failed attempts (after a successful login)."""
         self._failures.clear()
 
 
 @dataclass(frozen=True, slots=True)
 class Session:
+    """An authenticated session."""
+
     username: str
 
 
 def is_valid_password_hash(value: str) -> bool:
+    """Whether the value looks like an argon2id hash this app can verify (not a plain password)."""
     if not value.startswith("$argon2id$"):
         return False
     try:
@@ -79,6 +85,8 @@ def is_valid_password_hash(value: str) -> bool:
 
 
 class AuthService:
+    """Checks credentials and session tokens with the configured user, hash and secret."""
+
     def __init__(
         self,
         settings: Settings,
@@ -107,12 +115,14 @@ class AuthService:
 
     @property
     def is_configured(self) -> bool:
+        """Whether login can work: user, a valid hash and a long enough secret are set."""
         return self._settings.auth_configured and is_valid_password_hash(
             self._settings.auth_password_hash.get_secret_value()
         )
 
     @property
     def session_max_age(self) -> int:
+        """Lifetime of a session cookie, in seconds."""
         return self._settings.session_ttl_hours * 3600
 
     def _require_configured(self) -> None:

@@ -1,3 +1,7 @@
+"""Conversations and their messages: the persistent chat (personality snapshot, memory,
+attachments).
+"""
+
 import logging
 from datetime import UTC, datetime
 from typing import Annotated
@@ -255,6 +259,9 @@ def _resolve_model(requested: str | None, fallback: str, settings: Settings) -> 
 
 @router.get("")
 async def list_conversations(repo: Repo) -> ConversationList:
+    """The conversations with at least one message, most recent first (drafts are hidden,
+    ADR-022).
+    """
     return ConversationList(conversations=[ConversationOut.of(c) for c in await repo.list_all()])
 
 
@@ -281,6 +288,7 @@ async def get_conversation(
     attachments: Attachments,
     feedback: Annotated[FeedbackRepository, Depends(get_feedback_repository)],
 ) -> ConversationDetail:
+    """A conversation with its messages, their files and their ratings."""
     conversation = await _require(repo, conversation_id)
     messages = await repo.messages(conversation_id)
     by_message = _by_message(await attachments.list_for_conversation(conversation_id))
@@ -298,6 +306,7 @@ async def update_conversation(
     repo: Repo,
     personalities: Annotated[PersonalityRepository, Depends(get_personality_repository)],
 ) -> ConversationOut:
+    """Rename it, or change the personality of a draft (409 once it has a message)."""
     await _require(repo, conversation_id)
     if body.personality_id is not None:
         snapshot = await _snapshot(personalities, body.personality_id)
@@ -317,6 +326,7 @@ async def delete_conversation(
     attachments: Attachments,
     storage: Annotated[FileStorage, Depends(get_file_storage)],
 ) -> None:
+    """Delete it with its messages, ratings and files (also on disk)."""
     # The rows go with the conversation (ON DELETE CASCADE); the files on disk are removed here.
     keys = await attachments.storage_keys(conversation_id)
     if not await repo.delete(conversation_id):
@@ -375,7 +385,7 @@ async def send_message(
 
     # The system prompt is composed on every turn (never stored as a message): the base layer
     # comes from code, so a fix to it also reaches older conversations; the personality layer
-    # is the conversation's own snapshot.
+    # is the conversation's own snapshot (ADR-013).
     # The OSINT catalog is knowledge, not part of the snapshot: the Auditor always gets the
     # sources that are active right now (ADR-014).
     reference = ""

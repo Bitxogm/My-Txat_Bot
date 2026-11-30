@@ -1,3 +1,5 @@
+"""Port for the bytes of uploaded files (the rows are in AttachmentRepository)."""
+
 from typing import Protocol
 
 

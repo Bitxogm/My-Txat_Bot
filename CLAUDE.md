@@ -14,7 +14,7 @@ Chatbot personal sobre Ollama (local), con proveedores compatibles con OpenAI op
 ## Estructura
 - `backend/app/`: `core/` (config, logging, errores), `api/routes/`, `domain/`, `ports/`, `adapters/` (`ollama`, `openai_compat`, `routing.py`, `sqlite`, `files`). Hexagonal ligera + repository pattern.
 - `frontend/src/`: `lib/api/` (cliente único), `components/ui/` (shadcn, generado), `components/`, `features/` (auth, chat, conversations, personalities, osint-sources).
-- `docs/`: `architecture.md`, `roadmap.md`, `decisions.md` (ADR), `security.md`.
+- `docs/`: `architecture.md`, `roadmap.md`, `decisions.md` (ADR), `security.md`, `specs/`, `guides/` (tareas repetibles).
 - `data/`: SQLite, uploads y backups. Montado como volumen. Fuera de git.
 
 ## Comandos
@@ -49,6 +49,7 @@ Dependencias Python con uv (`uv add`), siempre con `uv.lock` commiteado.
 - El modelo se usa a través del puerto `LLMProvider` (`RoutingLLMProvider` reparte entre Ollama y los proveedores por el prefijo `<nombre>/`). Nada de llamar a Ollama fuera de `adapters/ollama` ni a un proveedor fuera de `adapters/openai_compat`.
 - Frontend: prohibido `fetch` fuera de `src/lib/api` (lo bloquea ESLint). Componentes de `components/ui/` no se editan a mano salvo necesidad.
 - Sin `any` en TypeScript. Sin secretos ni URLs fijas en el código.
+- Docstrings (google) en módulos, clases y funciones públicas del backend (Ruff D100-D104; exentos los métodos de adaptadores, los modelos y conversores de las rutas y los errores) y TSDoc en lo exportado de `src/lib` (ESLint `jsdoc/require-jsdoc`).
 - Las decisiones de arquitectura nuevas se registran como ADR en `docs/decisions.md`.
 - Prompts (ADR-013, ADR-025): la capa base (`domain/prompts.py`) lleva los límites éticos y no es editable desde la UI. No mover esos límites a una personalidad ni a la memoria. La memoria del usuario va en su bloque `<memoria>` delimitado; nunca a un modelo de la nube sin `send_to_remote`.
 

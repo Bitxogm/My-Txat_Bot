@@ -1,3 +1,4 @@
+/** What went wrong, for the UI to react (form message, login, toast...). */
 export type ApiErrorKind =
   | 'validation'
   | 'unauthorized'
@@ -9,6 +10,7 @@ export type ApiErrorKind =
   | 'server'
   | 'network';
 
+/** Fields of an ApiError. */
 export interface ApiErrorInit {
   kind: ApiErrorKind;
   message: string;
@@ -21,6 +23,7 @@ export interface ApiErrorInit {
   retryAfter?: number | null;
 }
 
+/** Every failure of the API client: typed, with the server's code and request id. */
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
@@ -41,6 +44,7 @@ export class ApiError extends Error {
   }
 }
 
+/** The kind of error for an HTTP status. */
 export function kindFromStatus(status: number): ApiErrorKind {
   if (status === 400 || status === 422) return 'validation';
   if (status === 401) return 'unauthorized';
@@ -65,10 +69,12 @@ const FALLBACK_MESSAGES: Record<ApiErrorKind, string> = {
   network: 'No se puede conectar con el servidor.',
 };
 
+/** A Spanish message for a kind of error, when the server didn't give one. */
 export function fallbackMessage(kind: ApiErrorKind): string {
   return FALLBACK_MESSAGES[kind];
 }
 
+/** Whether the error is a cancelled request (AbortController), which is not a failure. */
 export function isAbortError(error: unknown): boolean {
   // Checked by name, not instanceof: DOMException may come from another realm (e.g. jsdom).
   return (

@@ -1,3 +1,5 @@
+"""LLMProvider over the Ollama HTTP API: models, capabilities (vision) and streamed chat."""
+
 import base64
 import dataclasses
 import json
@@ -182,10 +184,14 @@ def _check_finish(model: str, done_reason: object, produced: bool) -> None:
 
 
 def build_ollama_client(base_url: str, timeout_seconds: float) -> httpx.AsyncClient:
+    """HTTP client for Ollama; `timeout_seconds` is for the quick calls (models, health)."""
     return httpx.AsyncClient(base_url=base_url, timeout=timeout_seconds)
 
 
 def build_chat_timeout(connect_seconds: float, read_seconds: float) -> httpx.Timeout:
+    """Timeout for chat streams: a short connect, and a long read gap (loading a model on the GPU
+    takes a while).
+    """
     # Read timeout is the max gap between chunks; loading a model on the GPU can take a while.
     return httpx.Timeout(connect_seconds, read=read_seconds)
 
