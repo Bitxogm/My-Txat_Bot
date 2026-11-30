@@ -155,8 +155,13 @@ def run_evals(
     questions_file: Path,
     out_dir: Path,
     only: list[str] | None,
+    memory_file: Path | None = EVALS_DIR / "memory.yaml",
 ) -> int:
-    """Asks every question to every model and writes one Markdown report per model."""
+    """Asks every question to every model and writes one Markdown report per model.
+
+    `memory_file` is the battery's fixed memory (evals/memory.yaml); None runs without memory.
+    The user's real memory is never used (ADR-025).
+    """
     import asyncio
     from datetime import datetime
 
@@ -165,9 +170,11 @@ def run_evals(
     from app.core.errors import AppError
     from app.domain.prompts import BASE_PROMPT_VERSION
     from app.evals.checks import load_questions
+    from app.evals.memory import eval_memory_block, memory_label
     from app.evals.runner import Result, RunInfo, ask, report_path, resolve_personality
 
     try:
+        memory = eval_memory_block(memory_file)
         questions = load_questions(questions_file)
         if personality:
             resolve_personality(personality)
@@ -210,7 +217,7 @@ def run_evals(
                 )
                 results: list[Result] = []
                 for q in questions:
-                    result = await ask(llm, model, q, personality, settings)
+                    result = await ask(llm, model, q, personality, settings, memory=memory)
                     sys.stdout.write(
                         f"{model} · {q.id}: {result.status} ({result.seconds:.1f} s)\n"
                     )
@@ -220,6 +227,7 @@ def run_evals(
                     provider=info.provider,
                     local=not info.remote,
                     base_version=BASE_PROMPT_VERSION,
+                    memory=memory_label(memory),
                 )
                 runs.append((model, model_think, run_info, results))
         finally:
@@ -231,7 +239,7 @@ def run_evals(
     out_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
     for model, model_think, run_info, results in runs:
-        path = report_path(out_dir, model, model_think, now, personality)
+        path = report_path(out_dir, model, model_think, now, personality, memory_off=not memory)
         _write_report(path, model, model_think, results, now, run_info)
     return 0 if len(runs) == len(models) else 1
 
@@ -340,6 +348,13 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument("--questions", type=Path, default=EVALS_DIR / "questions.yaml")
     ev.add_argument("--out", type=Path, default=EVALS_DIR / "reports")
     ev.add_argument("--only", nargs="+", help="Solo estos ids de pregunta")
+    ev.add_argument(
+        "--memory",
+        choices=["fixed", "off"],
+        default="fixed",
+        help="Memoria de la batería: fixed (evals/memory.yaml, def.) u off. Nunca la real",
+    )
+    ev.add_argument("--memory-file", type=Path, default=EVALS_DIR / "memory.yaml")
     args = parser.parse_args(argv)
     if args.command == "eval" and args.list_models:
         return list_models()
@@ -349,7 +364,13 @@ def main(argv: list[str] | None = None) -> int:
         if not args.models:
             parser.error("eval necesita --models, --recheck o --list-models")
         return run_evals(
-            args.models, args.think, args.personality, args.questions, args.out, args.only
+            args.models,
+            args.think,
+            args.personality,
+            args.questions,
+            args.out,
+            args.only,
+            None if args.memory == "off" else args.memory_file,
         )
     if args.command == "hash-password":
         return hash_password()

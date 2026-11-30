@@ -47,6 +47,7 @@ def run_to_json(
             "provider": info.provider if info else None,
             "local": info.local if info else None,
             "base_version": info.base_version if info else None,
+            "memory": info.memory if info else None,
             "answers": [
                 {
                     "id": r.question.id,
@@ -73,6 +74,7 @@ def run_from_json(text: str) -> SavedRun:
             provider=data.get("provider"),
             local=data.get("local"),
             base_version=data.get("base_version"),
+            memory=data.get("memory"),
         ),
         answers=[
             SavedAnswer(

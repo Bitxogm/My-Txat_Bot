@@ -6,7 +6,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from app.api.generation import context_for
@@ -14,12 +14,6 @@ from app.core.config import Settings
 from app.core.errors import AppError, ModelRateLimitedError
 from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
 from app.domain.context import Turn, fit_history
-from app.domain.memory import (
-    DEFAULT_ENVIRONMENT_MEMORY,
-    DEFAULT_ENVIRONMENT_MEMORY_ID,
-    Memory,
-    format_memory_block,
-)
 from app.domain.personality import MENTOR_CTF_ID, PersonalityFields
 from app.domain.prompts import compose_system_prompt
 from app.evals.checks import Question, check
@@ -33,6 +27,8 @@ class RunInfo:
     provider: str | None = None
     local: bool | None = None
     base_version: str | None = None
+    # "off" or "fixed@<fingerprint>" (app/evals/memory.py); None in reports from before ADR-025.
+    memory: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,24 +93,6 @@ def rate_limit_wait(exc: ModelRateLimitedError, attempt: int) -> float:
     return min(max(wait, 1.0) + 1.0, RATE_LIMIT_MAX_WAIT_SECONDS)
 
 
-# The battery never uses the user's real memory: always this fixed one, the default environment
-# entry (the rule that used to be in the base layer), so measurements stay comparable (ADR-025).
-_FIXED_AT = datetime(2026, 1, 1, tzinfo=UTC)
-EVAL_MEMORY_BLOCK = format_memory_block(
-    [
-        Memory(
-            id=DEFAULT_ENVIRONMENT_MEMORY_ID,
-            category="environment",
-            text=DEFAULT_ENVIRONMENT_MEMORY,
-            is_active=True,
-            archived_at=None,
-            created_at=_FIXED_AT,
-            updated_at=_FIXED_AT,
-        )
-    ]
-)
-
-
 async def ask(
     llm: LLMProvider,
     model: str,
@@ -122,9 +100,12 @@ async def ask(
     default_personality: str | None,
     settings: Settings,
     sleep: Sleep = asyncio.sleep,
+    memory: str = "",
 ) -> Result:
+    """Ask one question with the same prompt composition, context fitting and provider as the
+    chat. `memory` is the battery's fixed memory block (app/evals/memory.py), never the user's."""
     _, personality = resolve_personality(question.personality or default_personality)
-    system_prompt = compose_system_prompt(personality.system_prompt, memory=EVAL_MEMORY_BLOCK)
+    system_prompt = compose_system_prompt(personality.system_prompt, memory=memory)
     budget, params = context_for(model, personality.params, settings)
     for attempt in range(1, RATE_LIMIT_RETRIES + 1):
         started = time.perf_counter()
@@ -148,13 +129,20 @@ async def ask(
 
 
 def report_path(
-    folder: Path, model: str, think: bool | None, at: datetime, personality: str | None = None
+    folder: Path,
+    model: str,
+    think: bool | None,
+    at: datetime,
+    personality: str | None = None,
+    memory_off: bool = False,
 ) -> Path:
     """Markdown report path; the JSON with the raw answers goes next to it (.json)."""
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip("-")
     suffix = "" if think is None else ("-think-on" if think else "-think-off")
     if personality:
         suffix += "-" + re.sub(r"[^a-z0-9]+", "-", personality.lower()).strip("-")
+    if memory_off:
+        suffix += "-sin-memoria"
     return folder / f"{at:%Y-%m-%d-%H%M}-{slug}{suffix}.md"
 
 
@@ -171,6 +159,9 @@ def _info_text(info: RunInfo | None) -> str:
         parts.append(f"proveedor {info.provider}{where}")
     if info.base_version:
         parts.append(f"capa base {info.base_version}")
+    if info.memory:
+        label = "sin memoria" if info.memory == "off" else f"memoria {info.memory}"
+        parts.append(label)
     return "".join(f" · {p}" for p in parts)
 
 
