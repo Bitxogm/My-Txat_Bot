@@ -229,3 +229,40 @@ export interface OsintSourceInput {
   requires_payment: boolean;
   is_active: boolean;
 }
+
+/** Category of a memory entry (ADR-025); the labels in Spanish live in features/memory. */
+export type MemoryCategory = 'environment' | 'level' | 'preferences' | 'in_progress';
+
+/** An entry of the user's persistent memory. */
+export interface Memory {
+  id: string;
+  category: MemoryCategory;
+  text: string;
+  is_active: boolean;
+  /** Set on "in progress" entries archived after 14 days without edits; editing revives them. */
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Limits the server enforces on the memory. */
+export interface MemoryLimits {
+  max_active: number;
+  max_chars: number;
+  max_active_chars: number;
+}
+
+/** GET /api/memories: the entries, the limits and the cloud switch. */
+export interface MemoryList {
+  memories: Memory[];
+  limits: MemoryLimits;
+  /** Whether the memory also goes to cloud models (off by default). */
+  send_to_remote: boolean;
+}
+
+/** Body of POST and PUT /api/memories (PUT is a full replacement). */
+export interface MemoryInput {
+  category: MemoryCategory;
+  text: string;
+  is_active: boolean;
+}
