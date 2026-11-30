@@ -10,6 +10,7 @@ import {
   setMemoryToRemote,
   type Memory,
 } from '@/lib/api';
+import { FAKE_PASSWORD_ASSIGNMENT } from './fake-secrets';
 import { MemoryPage } from './memory-page';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -225,7 +226,7 @@ describe('MemoryForm warnings', () => {
   it('a secret gets the visible warning, but does not block either', async () => {
     const user = await openForm();
 
-    await user.type(screen.getByLabelText('Texto'), 'password=Summer2026!');
+    await user.type(screen.getByLabelText('Texto'), FAKE_PASSWORD_ASSIGNMENT);
 
     const warning = screen.getByText(/Parece una contraseña, una clave o un token/);
     expect(warning).toHaveAttribute('data-kind', 'secret');

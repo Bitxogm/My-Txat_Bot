@@ -1,4 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import {
+  FAKE_AWS_KEY,
+  FAKE_GITHUB_TOKEN,
+  FAKE_GROQ_KEY,
+  FAKE_JWT,
+  FAKE_OPENAI_KEY,
+  FAKE_PASSWORD_ASSIGNMENT,
+  FAKE_PASSWORD_COLON,
+  FAKE_ROOT_PASSWORD,
+} from './fake-secrets';
 import { sensitiveWarnings } from './sensitive';
 
 const kinds = (text: string) => sensitiveWarnings(text).map((w) => w.kind);
@@ -28,17 +38,15 @@ describe('sensitiveWarnings', () => {
     expect(sensitiveWarnings(text)[0].message).toMatch(/laboratorio o CTF, adelante/);
   });
 
-  // Fake tokens are assembled at run time so the repo's secret scanners (gitleaks, GitGuardian)
-  // don't take these fixtures for real keys.
-  const fake = (...parts: string[]) => parts.join('');
+  // Built at run time in fake-secrets.ts: literal secrets in a public repo trip the scanners.
   it.each([
-    'password=Summer2026!',
-    'contraseña: hunter22',
-    fake('mi clave de groq gs', 'k_', 'abcdefghijklmnopqrstuv'),
-    fake('token s', 'k-', 'proj-abcdefghijklmnop1234'),
-    fake('gh', 'p_', 'abcdefghijklmnopqrstuvwxyz0123'),
-    fake('AK', 'IA', 'ABCDEFGHIJKLMNOP'),
-    fake('ey', 'JhbGciOiJIUzI1NiJ9', '.', 'eyJzdWIiOiIxMjM0In0', '.', 'c2lnbmF0dXJlLXZhbHVl'),
+    FAKE_PASSWORD_ASSIGNMENT,
+    FAKE_PASSWORD_COLON,
+    `mi clave de groq ${FAKE_GROQ_KEY}`,
+    `token ${FAKE_OPENAI_KEY}`,
+    FAKE_GITHUB_TOKEN,
+    FAKE_AWS_KEY,
+    FAKE_JWT,
   ])('secrets get the visible warning: %s', (text) => {
     expect(kinds(text)).toEqual(['secret']);
   });
@@ -55,6 +63,6 @@ describe('sensitiveWarnings', () => {
   });
 
   it('a secret and an IP give both warnings, the secret first', () => {
-    expect(kinds('root:password=toor en 10.10.10.5')).toEqual(['secret', 'network']);
+    expect(kinds(`${FAKE_ROOT_PASSWORD} en 10.10.10.5`)).toEqual(['secret', 'network']);
   });
 });
