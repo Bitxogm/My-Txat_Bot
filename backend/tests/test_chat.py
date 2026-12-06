@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable
 
+import aiosqlite
 import httpx
 from fastapi import FastAPI
 
@@ -8,7 +9,7 @@ from app.api.dependencies import get_llm_provider
 from app.core.errors import ModelNotFoundError, ModelUnavailableError
 from app.domain.prompts import BASE_PROMPT
 from app.main import create_app
-from tests.conftest import FakeLLMProvider, log_in, make_settings
+from tests.conftest import FakeLLMProvider, log_in, make_settings, with_auth
 
 USER_MESSAGE = {"role": "user", "content": "hola"}
 
@@ -42,9 +43,11 @@ async def test_streams_tokens_then_done(
 
 
 async def test_uses_default_model(
-    fake_llm: FakeLLMProvider, make_client: Callable[[FastAPI], httpx.AsyncClient]
+    fake_llm: FakeLLMProvider,
+    make_client: Callable[[FastAPI], httpx.AsyncClient],
+    db: aiosqlite.Connection,
 ) -> None:
-    app = create_app(make_settings(default_model="default:7b"))
+    app = await with_auth(create_app(make_settings(default_model="default:7b")), db)
     app.dependency_overrides[get_llm_provider] = lambda: fake_llm
 
     async with make_client(app) as c:

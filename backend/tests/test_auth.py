@@ -2,9 +2,9 @@ import asyncio
 import hashlib
 from collections.abc import Callable
 
+import aiosqlite
 import httpx
 import pytest
-from argon2 import PasswordHasher
 from fastapi import FastAPI
 from itsdangerous import TimestampSigner, URLSafeTimedSerializer
 
@@ -19,6 +19,7 @@ from tests.conftest import (
     FakeLLMProvider,
     log_in,
     make_settings,
+    with_auth,
 )
 
 GOOD = {"username": TEST_USERNAME, "password": TEST_PASSWORD}
@@ -44,9 +45,11 @@ async def test_login_sets_hardened_session_cookie(anon_client: httpx.AsyncClient
 
 
 async def test_secure_flag_when_configured(
-    fake_llm: FakeLLMProvider, make_client: Callable[[FastAPI], httpx.AsyncClient]
+    fake_llm: FakeLLMProvider,
+    make_client: Callable[[FastAPI], httpx.AsyncClient],
+    db: aiosqlite.Connection,
 ) -> None:
-    app = create_app(make_settings(cookie_secure=True))
+    app = await with_auth(create_app(make_settings(cookie_secure=True)), db)
     async with make_client(app) as c:
         response = await c.post("/api/auth/login", json=GOOD)
 
@@ -116,26 +119,12 @@ async def test_rejects_tampered_or_foreign_tokens(anon_client: httpx.AsyncClient
         assert (await anon_client.get("/api/auth/me")).status_code == 401
 
 
-async def test_password_change_invalidates_sessions(
-    make_client: Callable[[FastAPI], httpx.AsyncClient],
-) -> None:
-    old_app = create_app(make_settings())
-    async with make_client(old_app) as c:
-        await log_in(c)
-        token = c.cookies[SESSION_COOKIE]
-
-    new_hash = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash("another password")
-    new_app = create_app(make_settings(auth_password_hash=new_hash))
-    async with make_client(new_app) as c:
-        c.cookies.set(SESSION_COOKIE, token)
-        assert (await c.get("/api/auth/me")).status_code == 401
-
-
 async def test_expired_session_is_rejected(
     make_client: Callable[[FastAPI], httpx.AsyncClient],
+    db: aiosqlite.Connection,
 ) -> None:
     signer = URLSafeTimedSerializer(TEST_SESSION_SECRET, salt="txat-session", signer_kwargs=SHA256)
-    app = create_app(make_settings(session_ttl_hours=1))
+    app = await with_auth(create_app(make_settings(session_ttl_hours=1)), db)
     async with make_client(app) as c:
         await log_in(c)
         payload = signer.loads(c.cookies[SESSION_COOKIE])
@@ -153,9 +142,13 @@ async def test_expired_session_is_rejected(
 
 
 async def test_locks_out_after_repeated_failures(
-    fake_llm: FakeLLMProvider, make_client: Callable[[FastAPI], httpx.AsyncClient]
+    fake_llm: FakeLLMProvider,
+    make_client: Callable[[FastAPI], httpx.AsyncClient],
+    db: aiosqlite.Connection,
 ) -> None:
-    app = create_app(make_settings(login_max_failures=3, login_window_seconds=60))
+    app = await with_auth(
+        create_app(make_settings(login_max_failures=3, login_window_seconds=60)), db
+    )
     app.dependency_overrides[get_llm_provider] = lambda: fake_llm
     async with make_client(app) as c:
         for _ in range(3):
@@ -179,9 +172,11 @@ async def test_locks_out_after_repeated_failures(
     ],
 )
 async def test_fails_closed_when_not_configured(
-    make_client: Callable[[FastAPI], httpx.AsyncClient], overrides: dict[str, str]
+    make_client: Callable[[FastAPI], httpx.AsyncClient],
+    db: aiosqlite.Connection,
+    overrides: dict[str, str],
 ) -> None:
-    app = create_app(make_settings(**overrides))
+    app = await with_auth(create_app(make_settings(**overrides)), db)
     async with make_client(app) as c:
         login = await c.post("/api/auth/login", json=GOOD)
         models = await c.get("/api/models")
@@ -215,8 +210,11 @@ def test_rate_limiter_window_slides() -> None:
 
 async def test_concurrent_attempts_cannot_bypass_the_limit(
     make_client: Callable[[FastAPI], httpx.AsyncClient],
+    db: aiosqlite.Connection,
 ) -> None:
-    app = create_app(make_settings(login_max_failures=3, login_window_seconds=60))
+    app = await with_auth(
+        create_app(make_settings(login_max_failures=3, login_window_seconds=60)), db
+    )
     async with make_client(app) as c:
         responses = await asyncio.gather(*(c.post("/api/auth/login", json=BAD) for _ in range(20)))
 
@@ -227,8 +225,11 @@ async def test_concurrent_attempts_cannot_bypass_the_limit(
 
 async def test_success_resets_the_failure_count(
     make_client: Callable[[FastAPI], httpx.AsyncClient],
+    db: aiosqlite.Connection,
 ) -> None:
-    app = create_app(make_settings(login_max_failures=2, login_window_seconds=60))
+    app = await with_auth(
+        create_app(make_settings(login_max_failures=2, login_window_seconds=60)), db
+    )
     async with make_client(app) as c:
         assert (await c.post("/api/auth/login", json=BAD)).status_code == 401
         assert (await c.post("/api/auth/login", json=GOOD)).status_code == 204
@@ -251,12 +252,13 @@ async def test_logout_requires_a_session(anon_client: httpx.AsyncClient) -> None
 
 async def test_restart_closes_existing_sessions(
     make_client: Callable[[FastAPI], httpx.AsyncClient],
+    db: aiosqlite.Connection,
 ) -> None:
-    async with make_client(create_app(make_settings())) as c:
+    async with make_client(await with_auth(create_app(make_settings()), db)) as c:
         await log_in(c)
         token = c.cookies[SESSION_COOKIE]
 
-    async with make_client(create_app(make_settings())) as c:
+    async with make_client(await with_auth(create_app(make_settings()), db)) as c:
         c.cookies.set(SESSION_COOKIE, token)
         assert (await c.get("/api/auth/me")).status_code == 401
 

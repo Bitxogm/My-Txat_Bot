@@ -73,11 +73,11 @@ def get_auth_service(request: Request) -> AuthService:
     return service
 
 
-def require_session(
+async def require_session(
     auth: Annotated[AuthService, Depends(get_auth_service)],
     token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
 ) -> Session:
     """The session from the cookie, or 401 UNAUTHORIZED. Protects every router but auth and
     health.
     """
-    return auth.authenticate(token)
+    return await auth.authenticate(token)

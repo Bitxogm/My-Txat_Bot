@@ -7,6 +7,10 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Acceso y seguridad
+- Credenciales en la base de datos (migración v8): `AUTH_*` del `.env` se importan una vez y `SESSION_SECRET` se genera si falta; no quites `AUTH_*` del `.env` hasta estar seguro de no volver a v0.1.0 (#68).
+- `scripts/update.sh` guarda las copias con permisos 700/600 (#68).
+
 ### Documentación y proceso
 - Spec del login sin tocar ficheros y ADR-026 (#67).
 

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from app.adapters.files.local_storage import LocalFileStorage
 from app.adapters.sqlite.attachments import SqliteAttachmentRepository
+from app.adapters.sqlite.auth import SqliteAuthRepository
 from app.adapters.sqlite.conversations import SqliteConversationRepository
 from app.adapters.sqlite.database import connect
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
@@ -16,6 +17,7 @@ from app.adapters.sqlite.memories import SqliteAppSettingsRepository, SqliteMemo
 from app.adapters.sqlite.osint_sources import SqliteOsintSourceRepository
 from app.adapters.sqlite.personalities import SqlitePersonalityRepository
 from app.api.dependencies import get_llm_provider
+from app.core.auth import create_auth_service
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.domain.builtin_osint_sources import BUILTIN_OSINT_SOURCES
@@ -80,6 +82,14 @@ def make_settings(**overrides: object) -> Settings:
     return Settings(app_env="test", _env_file=None, **values)  # type: ignore[call-arg, arg-type]
 
 
+async def with_auth(application: FastAPI, db: aiosqlite.Connection) -> FastAPI:
+    """What the lifespan does for the login: import AUTH_* into `db` and build AuthService."""
+    application.state.auth_service = await create_auth_service(
+        application.state.settings, SqliteAuthRepository(db)
+    )
+    return application
+
+
 async def log_in(client: httpx.AsyncClient) -> None:
     response = await client.post(
         "/api/auth/login", json={"username": TEST_USERNAME, "password": TEST_PASSWORD}
@@ -119,7 +129,7 @@ async def osint_repo(db: aiosqlite.Connection) -> SqliteOsintSourceRepository:
 
 
 @pytest.fixture
-def app(
+async def app(
     fake_llm: FakeLLMProvider,
     repo: SqliteConversationRepository,
     personality_repo: SqlitePersonalityRepository,
@@ -138,7 +148,7 @@ def app(
     application.state.memories = SqliteMemoryRepository(db)
     application.state.app_settings = SqliteAppSettingsRepository(db)
     application.state.file_storage = LocalFileStorage(tmp_path / "uploads")
-    return application
+    return await with_auth(application, db)
 
 
 @pytest.fixture

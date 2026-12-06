@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.adapters.files.local_storage import LocalFileStorage, sweep_orphans
 from app.adapters.llm_factory import build_llm_provider
 from app.adapters.sqlite.attachments import SqliteAttachmentRepository
+from app.adapters.sqlite.auth import SqliteAuthRepository
 from app.adapters.sqlite.conversations import SqliteConversationRepository
 from app.adapters.sqlite.database import connect, sqlite_path
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
@@ -30,7 +31,7 @@ from app.api.routes import (
     osint_sources,
     personalities,
 )
-from app.core.auth import AuthService
+from app.core.auth import create_auth_service
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
@@ -43,8 +44,8 @@ logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build the app. Tests pass their own settings; the lifespan opens the database and the
-    providers.
+    """Build the app. Tests pass their own settings; the lifespan opens the database, the
+    providers and the login (AuthService).
     """
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -82,6 +83,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         osint_repo = SqliteOsintSourceRepository(db)
         await osint_repo.seed_builtins(BUILTIN_OSINT_SOURCES)
         app.state.osint_sources = osint_repo
+        # Before serving: import AUTH_* from .env and resolve the session secret (ADR-026).
+        app.state.auth_service = await create_auth_service(settings, SqliteAuthRepository(db))
         logger.info("Backend started (env=%s)", settings.app_env)
         try:
             yield
@@ -100,12 +103,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.state.settings = settings
-    app.state.auth_service = AuthService(settings)
-    if not app.state.auth_service.is_configured:
-        logger.warning(
-            "Login not configured (AUTH_USERNAME, a valid argon2id AUTH_PASSWORD_HASH in single"
-            " quotes, SESSION_SECRET >= 32 chars): protected endpoints will answer 503"
-        )
     register_exception_handlers(app)
 
     app.add_middleware(

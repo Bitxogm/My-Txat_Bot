@@ -177,8 +177,12 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/txatbot.db"
 
+    # Imported once into the database when it has no user yet; ignored after that (ADR-026).
     auth_username: str = ""
     auth_password_hash: SecretStr = SecretStr("")
+    # Written by `app.cli dev-login`: the imported user is marked as created by it.
+    dev_login: bool = False
+    # Empty = generated once and kept in the database (ADR-026).
     session_secret: SecretStr = SecretStr("")
     session_ttl_hours: int = Field(default=72, gt=0)
     # Only set to true when the app is served over HTTPS; browsers drop Secure cookies on HTTP.
@@ -301,15 +305,6 @@ class Settings(BaseSettings):
         if not sep:
             return None
         return next((p for p in self._providers if p.name == prefix), None)
-
-    @property
-    def auth_configured(self) -> bool:
-        """Whether user, password hash and a long enough session secret are set."""
-        return bool(
-            self.auth_username
-            and self.auth_password_hash.get_secret_value()
-            and len(self.session_secret.get_secret_value()) >= MIN_SESSION_SECRET_LENGTH
-        )
 
     @property
     def is_production(self) -> bool:
