@@ -11,6 +11,7 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 - Credenciales en la base de datos (migración v8): `AUTH_*` del `.env` se importan una vez y `SESSION_SECRET` se genera si falta; no quites `AUTH_*` del `.env` hasta estar seguro de no volver a v0.1.0 (#68).
 - `scripts/update.sh` guarda las copias con permisos 700/600 (#68).
 - Asistente de primer arranque en el backend: `GET /api/auth/status` y `POST /api/auth/setup` con código de un solo uso en el log (#69).
+- Pantalla "Crear usuario y contraseña" del primer arranque (#70).
 
 ### Documentación y proceso
 - Spec del login sin tocar ficheros y ADR-026 (#67).

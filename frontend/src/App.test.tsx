@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
+  getAuthStatus,
   getMe,
   listConversations,
   listModels,
@@ -27,6 +28,7 @@ vi.mock('@/pwa/caches', () => ({ clearRuntimeCaches: vi.fn(async () => undefined
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
+  getAuthStatus: vi.fn(),
   getMe: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
@@ -47,6 +49,7 @@ function apiError(kind: ApiErrorKind, status: number | null, code: string, messa
 const unauthorized = () => apiError('unauthorized', 401, 'UNAUTHORIZED', 'Sesión no válida');
 
 beforeEach(() => {
+  vi.mocked(getAuthStatus).mockResolvedValue({ needs_setup: false });
   vi.mocked(listModels).mockResolvedValue({ models: [], default_model: null });
   vi.mocked(listConversations).mockResolvedValue({ conversations: [] });
   vi.mocked(listPersonalities).mockResolvedValue({ personalities: [] });

@@ -16,7 +16,10 @@ import {
   sendMessage,
   streamChat,
   uploadAttachment,
+  getAuthStatus,
+  setup,
 } from './endpoints';
+import { setUnauthorizedHandler } from './client';
 import { ApiError } from './errors';
 import { jsonResponse, mockFetch, streamResponse } from './test-utils';
 
@@ -265,5 +268,59 @@ describe('memory endpoints', () => {
     await expect(setMemoryToRemote(true)).resolves.toBe(true);
     expect(fetchMock.mock.calls[0][0]).toBe('/api/memories/settings');
     expect(fetchMock.mock.calls[0][1]?.body).toBe('{"send_to_remote":true}');
+  });
+});
+
+describe('first-run setup', () => {
+  it('reads the auth status', async () => {
+    const fetchMock = mockFetch(jsonResponse(200, { needs_setup: true }));
+
+    await expect(getAuthStatus()).resolves.toEqual({ needs_setup: true });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/status');
+  });
+
+  it('posts the code and the credentials as JSON, never in the URL', async () => {
+    const fetchMock = mockFetch(new Response(null, { status: 204 }));
+    const credentials = { code: 'c', username: 'void', password: 'p' };
+
+    await expect(setup(credentials)).resolves.toBeUndefined();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/auth/setup');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual(credentials);
+  });
+
+  it('does not treat a wrong code (403) as an expired session', async () => {
+    const onUnauthorized = vi.fn();
+    const unsubscribe = setUnauthorizedHandler(onUnauthorized);
+    mockFetch(
+      jsonResponse(403, {
+        error: { code: 'INVALID_SETUP_CODE', message: 'Código incorrecto', request_id: 'r' },
+      }),
+    );
+
+    await expect(setup({ code: 'c', username: 'void', password: 'p' })).rejects.toMatchObject({
+      kind: 'forbidden',
+      status: 403,
+      code: 'INVALID_SETUP_CODE',
+      message: 'Código incorrecto',
+    });
+    unsubscribe();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('reads the wait of a lockout from Retry-After', async () => {
+    mockFetch(
+      jsonResponse(
+        429,
+        { error: { code: 'TOO_MANY_ATTEMPTS', message: 'Demasiados', request_id: 'r' } },
+        { 'Retry-After': '42' },
+      ),
+    );
+
+    await expect(setup({ code: 'c', username: 'void', password: 'p' })).rejects.toMatchObject({
+      kind: 'rate_limited',
+      retryAfter: 42,
+    });
   });
 });

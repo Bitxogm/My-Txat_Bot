@@ -19,6 +19,8 @@ import type {
   MemoryList,
   LoginRequest,
   MeResponse,
+  AuthStatusResponse,
+  SetupRequest,
   ModelsResponse,
   OsintCategory,
   OsintSource,
@@ -37,6 +39,20 @@ export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
 /** Log in; the server sets the httpOnly session cookie. */
 export async function login(credentials: LoginRequest): Promise<void> {
   await send('/auth/login', { method: 'POST', body: credentials });
+}
+
+/** Whether the first-run setup is needed (no session needed; says nothing about the user). */
+export function getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
+  return request<AuthStatusResponse>('/auth/status', { signal });
+}
+
+/**
+ * Create the first user with the one-time code from the backend logs; on success the server
+ * sets the httpOnly session cookie. Errors: 403 INVALID_SETUP_CODE (wrong or burnt code, never
+ * a 401, so it doesn't count as an expired session), 409 SETUP_ALREADY_DONE, 422 and 429.
+ */
+export async function setup(body: SetupRequest): Promise<void> {
+  await send('/auth/setup', { method: 'POST', body });
 }
 
 /** Log out; the server clears the session cookie. */

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
+  getAuthStatus,
   getMe,
   isAbortError,
   login as apiLogin,
   logout as apiLogout,
   setUnauthorizedHandler,
+  setup as apiSetup,
 } from '@/lib/api';
 import { notifyError } from '@/lib/notify-error';
 import { clearRuntimeCaches } from '@/pwa/caches';
@@ -14,6 +16,8 @@ import { toast } from 'sonner';
 export type AuthState =
   | { status: 'checking' }
   | { status: 'anonymous' }
+  /** No user yet: the first-run setup (ADR-026) instead of the login. */
+  | { status: 'setup' }
   | { status: 'authenticated'; username: string }
   /** The server can't be reached (no network, backend down): nothing stale is shown. */
   | { status: 'offline' };
@@ -21,6 +25,10 @@ export type AuthState =
 export interface UseAuth {
   state: AuthState;
   login: (username: string, password: string) => Promise<void>;
+  /** Creates the first user with the one-time code and enters the app. */
+  setup: (code: string, username: string, password: string) => Promise<void>;
+  /** Leaves the setup for the login (the user already exists). */
+  showLogin: () => void;
   logout: () => Promise<void>;
   /** Checks the session again (after being offline). */
   retry: () => void;
@@ -62,9 +70,17 @@ export function useAuth(): UseAuth {
 
   useEffect(() => {
     const controller = new AbortController();
-    getMe(controller.signal).then(
-      ({ username }) => setState({ status: 'authenticated', username }),
-      (error: unknown) => {
+    // The status goes first: without a user there is no session to check.
+    getAuthStatus(controller.signal)
+      .then(async ({ needs_setup }) => {
+        if (needs_setup) {
+          setState({ status: 'setup' });
+          return;
+        }
+        const { username } = await getMe(controller.signal);
+        setState({ status: 'authenticated', username });
+      })
+      .catch((error: unknown) => {
         if (isAbortError(error)) return;
         if (isUnreachable(error)) {
           setState({ status: 'offline' });
@@ -72,8 +88,7 @@ export function useAuth(): UseAuth {
         }
         notifyError(error);
         setState({ status: 'anonymous' });
-      },
-    );
+      });
     return () => controller.abort();
   }, [attempt]);
 
@@ -89,6 +104,14 @@ export function useAuth(): UseAuth {
     const me = await getMe();
     setState({ status: 'authenticated', username: me.username });
   }, []);
+
+  const setup = useCallback(async (code: string, username: string, password: string) => {
+    await apiSetup({ code, username, password });
+    const me = await getMe();
+    setState({ status: 'authenticated', username: me.username });
+  }, []);
+
+  const showLogin = useCallback(() => setState({ status: 'anonymous' }), []);
 
   const logout = useCallback(async () => {
     loggingOutRef.current = true;
@@ -108,5 +131,5 @@ export function useAuth(): UseAuth {
     setState({ status: 'anonymous' });
   }, []);
 
-  return { state, login, logout, retry };
+  return { state, login, setup, showLogin, logout, retry };
 }

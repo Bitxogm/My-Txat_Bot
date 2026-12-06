@@ -56,6 +56,18 @@ export interface LoginRequest {
   password: string;
 }
 
+/** GET /api/auth/status (public): whether the first-run setup is needed, nothing else. */
+export interface AuthStatusResponse {
+  needs_setup: boolean;
+}
+
+/** Body of POST /api/auth/setup: the one-time code from the backend logs and the first user. */
+export interface SetupRequest {
+  code: string;
+  username: string;
+  password: string;
+}
+
 /** GET /api/auth/me. */
 export interface MeResponse {
   username: string;
