@@ -69,14 +69,25 @@ export async function toApiError(response: Response): Promise<ApiError> {
     // Not JSON (e.g. a proxy error page): fall back to a generic message.
   }
   const error = isErrorBody(body) ? body.error : null;
+  const rateLimit = error ? rateLimitFields(error) : { provider: null, retryAfter: null };
+  // The login and setup lockouts only send the wait in the Retry-After header.
+  if (rateLimit.retryAfter === null) rateLimit.retryAfter = retryAfterHeader(response.headers);
   return new ApiError({
     kind,
     status: response.status,
     code: error?.code ?? `HTTP_${response.status}`,
     message: error?.message ?? fallbackMessage(kind),
     requestId: error?.request_id ?? response.headers.get(REQUEST_ID_HEADER),
-    ...(error ? rateLimitFields(error) : {}),
+    ...rateLimit,
   });
+}
+
+/** Retry-After in seconds (the HTTP-date form is not used by the backend). */
+function retryAfterHeader(headers: Headers): number | null {
+  const raw = headers.get('Retry-After');
+  if (raw === null || !/^\d+$/.test(raw.trim())) return null;
+  const seconds = Number(raw.trim());
+  return Number.isFinite(seconds) ? seconds : null;
 }
 
 /** The ApiError for a request that never got a response (network down, backend unreachable). */

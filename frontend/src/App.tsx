@@ -1,13 +1,14 @@
 import { Toaster } from '@/components/ui/sonner';
 import { LoginPage } from '@/features/auth/login-page';
 import { OfflineScreen } from '@/features/auth/offline-screen';
+import { SetupPage } from '@/features/auth/setup-page';
 import { useAuth } from '@/features/auth/use-auth';
 import { ChatPage } from '@/features/chat/chat-page';
 import { useTheme } from '@/lib/theme';
 import { PwaUpdater } from '@/pwa/pwa-updater';
 
 export default function App() {
-  const { state, login, logout, retry } = useAuth();
+  const { state, login, setup, showLogin, logout, retry } = useAuth();
   const { theme } = useTheme();
 
   return (
@@ -18,6 +19,8 @@ export default function App() {
         </main>
       ) : state.status === 'offline' ? (
         <OfflineScreen onRetry={retry} />
+      ) : state.status === 'setup' ? (
+        <SetupPage onSetup={setup} onAlreadyDone={showLogin} />
       ) : state.status === 'anonymous' ? (
         <LoginPage onLogin={login} />
       ) : (
