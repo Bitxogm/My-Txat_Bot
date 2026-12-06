@@ -1,13 +1,15 @@
-"""Login, logout and the current user (httpOnly session cookie, docs/security.md)."""
+"""Login, logout, the current user (httpOnly session cookie, docs/security.md) and the first-run
+setup (ADR-026)."""
 
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.api.dependencies import get_app_settings, get_auth_service, require_session
-from app.core.auth import SESSION_COOKIE, SESSION_COOKIE_PATH, AuthService, Session
+from app.core.auth import SESSION_COOKIE, SESSION_COOKIE_PATH, AuthService, AuthStatus, Session
 from app.core.config import Settings
+from app.domain.auth import USERNAME_MAX_LENGTH, normalize_username
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -22,15 +24,23 @@ class MeResponse(BaseModel):
     username: str
 
 
-@router.post("/login", status_code=204)
-async def login(
-    body: LoginRequest,
-    response: Response,
-    auth: Annotated[AuthService, Depends(get_auth_service)],
-    settings: Annotated[Settings, Depends(get_app_settings)],
+class StatusResponse(BaseModel):
+    needs_setup: bool
+
+
+class SetupRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    # max_length caps the payload before the character checks; the rule itself is in the domain.
+    username: Annotated[
+        str, Field(min_length=1, max_length=USERNAME_MAX_LENGTH), AfterValidator(normalize_username)
+    ]
+    # Not stripped, like the login: spaces are part of the password.
+    password: str = Field(min_length=12, max_length=1024)
+
+
+def _set_session_cookie(
+    response: Response, token: str, auth: AuthService, settings: Settings
 ) -> None:
-    """Check the credentials and set the httpOnly session cookie."""
-    token = await auth.login(body.username, body.password)
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -40,6 +50,36 @@ async def login(
         samesite="strict",
         secure=settings.cookie_secure,
     )
+
+
+@router.post("/login", status_code=204)
+async def login(
+    body: LoginRequest,
+    response: Response,
+    auth: Annotated[AuthService, Depends(get_auth_service)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Check the credentials and set the httpOnly session cookie."""
+    token = await auth.login(body.username, body.password)
+    _set_session_cookie(response, token, auth, settings)
+
+
+@router.get("/status")
+async def status(auth: Annotated[AuthService, Depends(get_auth_service)]) -> StatusResponse:
+    """Public: whether the first-run setup is needed. Never says anything about the user."""
+    return StatusResponse(needs_setup=await auth.status() is AuthStatus.NEEDS_SETUP)
+
+
+@router.post("/setup", status_code=204)
+async def setup(
+    body: SetupRequest,
+    response: Response,
+    auth: Annotated[AuthService, Depends(get_auth_service)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Public: create the first user with the one-time code and log in (sets the cookie)."""
+    token = await auth.setup(body.code, body.username, body.password)
+    _set_session_cookie(response, token, auth, settings)
 
 
 @router.post("/logout", status_code=204)

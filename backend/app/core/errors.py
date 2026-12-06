@@ -152,6 +152,19 @@ class AuthNotConfiguredError(AppError):
     message = "El login no está configurado en el servidor"
 
 
+class InvalidSetupCodeError(AppError):
+    # 403, not 401: the client treats any 401 as "session expired" and sends the user to login.
+    status_code = HTTPStatus.FORBIDDEN
+    code = "INVALID_SETUP_CODE"
+    message = "Código incorrecto"
+
+
+class SetupAlreadyDoneError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "SETUP_ALREADY_DONE"
+    message = "El usuario ya existe. Inicia sesión."
+
+
 class ModelUnavailableError(AppError):
     status_code = HTTPStatus.SERVICE_UNAVAILABLE
     code = "MODEL_UNAVAILABLE"

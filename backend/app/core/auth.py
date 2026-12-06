@@ -24,6 +24,8 @@ from app.core.config import MIN_SESSION_SECRET_LENGTH, Settings
 from app.core.errors import (
     AuthNotConfiguredError,
     InvalidCredentialsError,
+    InvalidSetupCodeError,
+    SetupAlreadyDoneError,
     TooManyLoginAttemptsError,
     UnauthorizedError,
 )
@@ -35,6 +37,10 @@ logger = logging.getLogger(__name__)
 SESSION_COOKIE = "txat_session"
 SESSION_COOKIE_PATH = "/api"
 _SESSION_SALT = "txat-session"
+# Failed attempts after which the first-run setup code stops working until a restart.
+SETUP_CODE_MAX_FAILURES = 5
+# Fixed prefix of the only log line that carries the setup code.
+SETUP_CODE_LOG_PREFIX = "SETUP CODE:"
 
 
 class LoginRateLimiter:
@@ -136,31 +142,43 @@ class AuthService:
         # Tokens issued before this instant are rejected. Logout moves it forward, and starting the
         # process sets it, so a restart also closes every session (there is no session store).
         self._sessions_valid_after = clock()
+        # In memory only, so it assumes a single uvicorn process: with several workers each one
+        # would have its own code (ADR-026).
+        self._setup_code: str | None = None
+        # Own counter, independent of the login limiter: a successful login doesn't reset it.
+        self._setup_code_failures = 0
 
     @property
     def session_max_age(self) -> int:
         """Lifetime of a session cookie, in seconds."""
         return self._settings.session_ttl_hours * 3600
 
-    async def _check(self) -> tuple[AuthStatus, StoredCredentials | None]:
+    async def _check(self, log: bool = True) -> tuple[AuthStatus, StoredCredentials | None]:
         if self._serializer is None:
             return AuthStatus.MISCONFIGURED, None
         try:
             credentials = await self._repository.get_credentials()
         except CorruptCredentialsError:
-            logger.error("The stored login user can't be read: protected endpoints answer 503")
+            if log:
+                logger.error("The stored login user can't be read: protected endpoints answer 503")
             return AuthStatus.MISCONFIGURED, None
         if credentials is None:
             status = AuthStatus.MISCONFIGURED if self._env_invalid else AuthStatus.NEEDS_SETUP
             return status, None
         if not is_valid_password_hash(credentials.password_hash):
-            logger.error("The stored password hash is not a valid argon2id hash: answering 503")
+            if log:
+                logger.error("The stored password hash is not a valid argon2id hash: answering 503")
             return AuthStatus.MISCONFIGURED, None
         return AuthStatus.CONFIGURED, credentials
 
-    async def status(self) -> AuthStatus:
-        """Whether login works now, needs the first-run setup or must be fixed by hand."""
-        status, _ = await self._check()
+    async def status(self, *, log: bool = False) -> AuthStatus:
+        """Whether login works now, needs the first-run setup or must be fixed by hand.
+
+        Args:
+            log: Log why it is misconfigured. Off by default because GET /api/auth/status is
+                public and could fill the logs; startup, login and authenticated requests log.
+        """
+        status, _ = await self._check(log=log)
         return status
 
     async def _load(self) -> tuple[URLSafeTimedSerializer, StoredCredentials]:
@@ -199,13 +217,84 @@ class AuthService:
 
         self._limiter.reset()
         logger.info("Successful login")
+        return self._issue_token(serializer, credentials.username, credentials.password_hash)
+
+    def open_setup(self) -> str:
+        """Generate the one-time code of the first-run setup (~128 bits) and return it.
+
+        Called once, at startup, only when status() is NEEDS_SETUP.
+        """
+        self._setup_code = secrets.token_urlsafe(16)
+        self._setup_code_failures = 0
+        return self._setup_code
+
+    def _issue_token(
+        self, serializer: URLSafeTimedSerializer, username: str, password_hash: str
+    ) -> str:
         return serializer.dumps(
-            {
-                "u": credentials.username,
-                "p": self._fingerprint(credentials.password_hash),
-                "iat": self._clock(),
-            }
+            {"u": username, "p": self._fingerprint(password_hash), "iat": self._clock()}
         )
+
+    async def _has_user(self) -> bool:
+        try:
+            return await self._repository.get_credentials() is not None
+        except CorruptCredentialsError:
+            return True  # there is a row, just unreadable: never create one over it
+
+    def _check_setup_code(self, candidate: str) -> bool:
+        """Compare the code and count a failure. Sync on purpose: no await between the two."""
+        expected = self._setup_code
+        if expected is None:  # burned, used, or never generated: nothing is compared
+            return False
+        # Digests of equal length, so the comparison doesn't leak the code's length.
+        if hmac.compare_digest(
+            hashlib.sha256(candidate.encode()).digest(),
+            hashlib.sha256(expected.encode()).digest(),
+        ):
+            return True
+        self._setup_code_failures += 1
+        if self._setup_code_failures >= SETUP_CODE_MAX_FAILURES:
+            self._setup_code = None
+            logger.warning(
+                "Setup code disabled after %d failed attempts: restart the backend to get a new"
+                " one",
+                SETUP_CODE_MAX_FAILURES,
+            )
+        return False
+
+    async def setup(self, code: str, username: str, password: str) -> str:
+        """Create the first user with the one-time code and return a signed session token.
+
+        Args:
+            code: The one-time code printed in the startup log.
+            username: The new username, already checked and normalized to NFC.
+            password: The new password (length already checked).
+
+        Returns:
+            A session token for the new user, like the one login() returns.
+
+        Raises:
+            TooManyLoginAttemptsError: The global attempt limiter is full.
+            SetupAlreadyDoneError: There is a user already (also if another setup won the race).
+            InvalidSetupCodeError: Wrong code, or no active code (burned, used, or not generated).
+        """
+        self._limiter.acquire()
+        if await self._has_user():
+            raise SetupAlreadyDoneError
+        if not self._check_setup_code(code):
+            logger.warning("Failed setup code attempt")
+            raise InvalidSetupCodeError
+        # Same slot as the login check: one argon2 computation at a time.
+        async with self._hash_slot:
+            password_hash = await asyncio.to_thread(self._hasher.hash, password)
+        if self._serializer is None:  # no code is generated without a secret; fail closed anyway
+            raise AuthNotConfiguredError
+        if not await self._repository.create_credentials(username, password_hash):
+            raise SetupAlreadyDoneError
+        self._setup_code = None
+        self._limiter.reset()
+        logger.warning("Login user created with the first-run setup")
+        return self._issue_token(self._serializer, username, password_hash)
 
     def logout(self) -> None:
         """Invalidate every session issued so far (single user: logout is global)."""
@@ -327,12 +416,15 @@ async def create_auth_service(
     env_invalid = await _import_env_credentials(settings, repository)
     secret = await _session_secret(settings, repository)
     service = AuthService(settings, repository, secret, env_invalid, limiter)
-    status = await service.status()
+    status = await service.status(log=True)
     if status is AuthStatus.NEEDS_SETUP:
+        code = service.open_setup()
         logger.warning(
-            "Login not configured: there is no user yet (set AUTH_USERNAME and a valid argon2id"
-            " AUTH_PASSWORD_HASH in single quotes): protected endpoints will answer 503"
+            "Login not configured: there is no user yet. Open the app and create it with the"
+            " setup code below; until then protected endpoints answer 503"
         )
+        # The only place the code is ever logged: one line, fixed prefix, once per startup.
+        logger.warning("%s %s", SETUP_CODE_LOG_PREFIX, code)
     elif status is AuthStatus.MISCONFIGURED:
         logger.warning("Login not configured: protected endpoints will answer 503")
     return service
