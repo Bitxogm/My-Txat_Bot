@@ -2,6 +2,7 @@ export { request, send, setUnauthorizedHandler } from './client';
 export type { RequestOptions } from './client';
 export {
   attachmentContentUrl,
+  changePassword,
   countConversationFeedback,
   createConversation,
   createMemory,

@@ -20,6 +20,7 @@ import type {
   LoginRequest,
   MeResponse,
   AuthStatusResponse,
+  ChangePasswordRequest,
   SetupRequest,
   ModelsResponse,
   OsintCategory,
@@ -53,6 +54,26 @@ export function getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse>
  */
 export async function setup(body: SetupRequest): Promise<void> {
   await send('/auth/setup', { method: 'POST', body });
+}
+
+/**
+ * Change the password of the logged-in user. On success (204) the server sends a new session
+ * cookie, so this session stays open, and closes every other one. Errors: 403
+ * INVALID_CURRENT_PASSWORD (a wrong current password, never a 401, so it doesn't count as an
+ * expired session), 422 VALIDATION_ERROR and 429 TOO_MANY_ATTEMPTS (wait in `retryAfter`).
+ */
+export async function changePassword({
+  currentPassword,
+  newPassword,
+}: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  const body: ChangePasswordRequest = {
+    current_password: currentPassword,
+    new_password: newPassword,
+  };
+  await send('/auth/password', { method: 'POST', body });
 }
 
 /** Log out; the server clears the session cookie. */

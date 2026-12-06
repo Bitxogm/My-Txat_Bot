@@ -1,5 +1,5 @@
-"""Login, logout, the current user (httpOnly session cookie, docs/security.md) and the first-run
-setup (ADR-026)."""
+"""Login, logout, the current user (httpOnly session cookie, docs/security.md), the first-run
+setup and the password change (ADR-026)."""
 
 from typing import Annotated
 
@@ -36,6 +36,12 @@ class SetupRequest(BaseModel):
     ]
     # Not stripped, like the login: spaces are part of the password.
     password: str = Field(min_length=12, max_length=1024)
+
+
+class ChangePasswordRequest(BaseModel):
+    # Not stripped, like the login and the setup: spaces are part of the password.
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=12, max_length=1024)
 
 
 def _set_session_cookie(
@@ -79,6 +85,19 @@ async def setup(
 ) -> None:
     """Public: create the first user with the one-time code and log in (sets the cookie)."""
     token = await auth.setup(body.code, body.username, body.password)
+    _set_session_cookie(response, token, auth, settings)
+
+
+@router.post("/password", status_code=204)
+async def change_password(
+    body: ChangePasswordRequest,
+    response: Response,
+    _session: Annotated[Session, Depends(require_session)],
+    auth: Annotated[AuthService, Depends(get_auth_service)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Change the password and renew this session's cookie; every other session is closed."""
+    token = await auth.change_password(body.current_password, body.new_password)
     _set_session_cookie(response, token, auth, settings)
 
 

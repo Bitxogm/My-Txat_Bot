@@ -24,7 +24,9 @@ from app.core.config import MIN_SESSION_SECRET_LENGTH, Settings
 from app.core.errors import (
     AuthNotConfiguredError,
     InvalidCredentialsError,
+    InvalidCurrentPasswordError,
     InvalidSetupCodeError,
+    PasswordChangedConcurrentlyError,
     SetupAlreadyDoneError,
     TooManyLoginAttemptsError,
     UnauthorizedError,
@@ -295,6 +297,52 @@ class AuthService:
         self._limiter.reset()
         logger.warning("Login user created with the first-run setup")
         return self._issue_token(self._serializer, username, password_hash)
+
+    async def change_password(self, current_password: str, new_password: str) -> str:
+        """Replace the password of the logged-in user and return a new session token.
+
+        Every other session stops working: the new hash has a new salt, so their fingerprint no
+        longer matches (ADR-026). The caller must already hold a valid session.
+
+        Args:
+            current_password: The password in use now; a wrong one counts as a failed login.
+            new_password: The new password (length already checked). It may equal the current one.
+
+        Returns:
+            A session token for the new hash, so the session making the change stays in.
+
+        Raises:
+            TooManyLoginAttemptsError: The global attempt limiter is full.
+            InvalidCurrentPasswordError: `current_password` is wrong.
+            PasswordChangedConcurrentlyError: The hash changed after it was verified.
+            AuthNotConfiguredError: There is no usable user (also if it was removed meanwhile).
+        """
+        self._limiter.acquire()
+        serializer, credentials = await self._load()
+        # Same slot as the login: one argon2 computation at a time.
+        async with self._hash_slot:
+            password_ok = await asyncio.to_thread(
+                self._verify_password, credentials.password_hash, current_password
+            )
+        if not password_ok:
+            logger.warning("Failed password change attempt: wrong current password")
+            raise InvalidCurrentPasswordError
+        async with self._hash_slot:
+            password_hash = await asyncio.to_thread(self._hasher.hash, new_password)
+        # Only if the hash is still the one just verified: a concurrent change (another request
+        # or the CLI) must not be overwritten nor answered with a cookie that no longer works.
+        if not await self._repository.update_credentials(
+            password_hash, expected_hash=credentials.password_hash
+        ):
+            _, current = await self._check()
+            if current is None:  # the user was removed (or broken) meanwhile
+                raise AuthNotConfiguredError
+            # The attempt stays counted: reset() is only for a completed change.
+            logger.warning("Password change rejected: the password changed meanwhile")
+            raise PasswordChangedConcurrentlyError
+        self._limiter.reset()
+        logger.warning("Password changed: every other session is closed")
+        return self._issue_token(serializer, credentials.username, password_hash)
 
     def logout(self) -> None:
         """Invalidate every session issued so far (single user: logout is global)."""

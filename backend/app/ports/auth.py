@@ -24,11 +24,14 @@ class AuthRepository(Protocol):
         """
         ...
 
-    async def update_credentials(self, password_hash: str, username: str | None = None) -> bool:
+    async def update_credentials(
+        self, password_hash: str, username: str | None = None, *, expected_hash: str | None = None
+    ) -> bool:
         """Replace the hash (and the username, if given) and renew the change date.
 
-        Never creates a user: False if there is none. Raises ValueError if `password_hash` is
-        not a valid argon2id hash.
+        Never creates a user: False if there is none. With `expected_hash`, only updates if the
+        stored hash is still that one (atomic), and returns False otherwise. Raises ValueError if
+        `password_hash` is not a valid argon2id hash.
         """
         ...
 

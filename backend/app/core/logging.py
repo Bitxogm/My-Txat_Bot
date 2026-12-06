@@ -32,3 +32,6 @@ def configure_logging(level: str) -> None:
     logging.getLogger("uvicorn.access").disabled = True
     # httpx logs every upstream request at INFO; keep only its warnings.
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # aiosqlite logs every SQL call with its parameters at DEBUG: password hashes and user content
+    # would end up in the logs with LOG_LEVEL=DEBUG (ADR-026).
+    logging.getLogger("aiosqlite").setLevel(logging.WARNING)
