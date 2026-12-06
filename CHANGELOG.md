@@ -14,6 +14,7 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 - Pantalla "Crear usuario y contraseña" del primer arranque (#70).
 - Página "Cuenta" para cambiar la contraseña: la sesión actual sigue dentro y las demás se cierran (#71).
 - Con `LOG_LEVEL=DEBUG`, aiosqlite ya no escribe en el log los parámetros SQL (hashes de contraseña) (#71).
+- `app.cli reset-password` como rescate (también con `docker compose exec backend`); `dev-login` guarda el usuario en la base de datos; `hash-password` y `session-secret` quedan obsoletos (#72).
 
 ### Documentación y proceso
 - Spec del login sin tocar ficheros y ADR-026 (#67).

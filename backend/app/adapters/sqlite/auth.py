@@ -59,14 +59,21 @@ class SqliteAuthRepository:
         return cursor.rowcount == 1
 
     async def update_credentials(
-        self, password_hash: str, username: str | None = None, *, expected_hash: str | None = None
+        self,
+        password_hash: str,
+        username: str | None = None,
+        *,
+        expected_hash: str | None = None,
+        created_by_dev_login: bool | None = None,
     ) -> bool:
         _require_valid_hash(password_hash)
         sql = (
             "UPDATE auth_user SET password_hash = ?, username = COALESCE(?, username),"
+            " created_by_dev_login = COALESCE(?, created_by_dev_login),"
             " password_changed_at = ? WHERE id = 1"
         )
-        params: tuple[str | None, ...] = (password_hash, username, _now())
+        dev_login = None if created_by_dev_login is None else int(created_by_dev_login)
+        params: tuple[str | int | None, ...] = (password_hash, username, dev_login, _now())
         if expected_hash is not None:
             # Compare-and-swap: a single statement, so nothing can change the row in between.
             sql += " AND password_hash = ?"
