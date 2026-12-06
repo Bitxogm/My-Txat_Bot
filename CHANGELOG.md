@@ -7,6 +7,9 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Documentación y proceso
+- Spec del login sin tocar ficheros y ADR-026 (#67).
+
 ## [v0.1.0] - 2026-11-30
 
 Primera versión etiquetada: el estado de `main` con este CHANGELOG y `scripts/update.sh`. Fases 0 a
