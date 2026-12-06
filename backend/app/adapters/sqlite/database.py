@@ -157,6 +157,18 @@ MIGRATIONS: list[str] = [
     ALTER TABLE messages ADD COLUMN memories TEXT;
     ALTER TABLE message_feedback ADD COLUMN memories TEXT;
     """,
+    # v8: the login user lives in the database (ADR-026). One row at most (id = 1), so two
+    # concurrent sign-ups can't create two users. The generated session secret, when
+    # SESSION_SECRET is not set, goes to app_settings under the key "session_secret".
+    """
+    CREATE TABLE auth_user (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        username TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_by_dev_login INTEGER NOT NULL DEFAULT 0 CHECK (created_by_dev_login IN (0, 1)),
+        password_changed_at TEXT NOT NULL
+    );
+    """,
 ]
 
 
