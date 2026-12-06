@@ -159,6 +159,20 @@ class InvalidSetupCodeError(AppError):
     message = "Código incorrecto"
 
 
+class InvalidCurrentPasswordError(AppError):
+    # 403, not 401, like INVALID_SETUP_CODE: a 401 would make the client drop the session that is
+    # changing the password and send the user to login.
+    status_code = HTTPStatus.FORBIDDEN
+    code = "INVALID_CURRENT_PASSWORD"
+    message = "Contraseña actual incorrecta"
+
+
+class PasswordChangedConcurrentlyError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "PASSWORD_CHANGED_CONCURRENTLY"
+    message = "La contraseña acaba de cambiar en otra sesión. Vuelve a intentarlo."
+
+
 class SetupAlreadyDoneError(AppError):
     status_code = HTTPStatus.CONFLICT
     code = "SETUP_ALREADY_DONE"

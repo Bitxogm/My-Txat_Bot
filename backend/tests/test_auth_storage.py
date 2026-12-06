@@ -551,3 +551,19 @@ async def test_half_set_env_credentials_are_misconfigured(
     assert await SqliteAuthRepository(db).get_credentials() is None
     assert await app.state.auth_service.status() is AuthStatus.MISCONFIGURED
     assert f"{missing} is missing" in caplog.text
+
+
+async def test_update_credentials_with_expected_hash_is_a_compare_and_swap(
+    db: aiosqlite.Connection,
+) -> None:
+    repo = SqliteAuthRepository(db)
+    assert await repo.update_credentials(NEW_HASH, expected_hash=NEW_HASH) is False
+    assert await repo.create_credentials(TEST_USERNAME, TEST_PASSWORD_HASH) is True
+
+    assert await repo.update_credentials(NEW_HASH, expected_hash=NEW_HASH) is False
+    stored = await repo.get_credentials()
+    assert stored is not None and stored.password_hash == TEST_PASSWORD_HASH
+
+    assert await repo.update_credentials(NEW_HASH, expected_hash=TEST_PASSWORD_HASH) is True
+    stored = await repo.get_credentials()
+    assert stored is not None and stored.password_hash == NEW_HASH
