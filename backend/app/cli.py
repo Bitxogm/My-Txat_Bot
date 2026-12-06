@@ -1,25 +1,44 @@
-"""Helpers to fill backend/.env.
+"""Command line tools of the backend.
 
-uv run python -m app.cli hash-password   # asks for the password, prints AUTH_PASSWORD_HASH
-uv run python -m app.cli session-secret  # prints a random SESSION_SECRET
-uv run python -m app.cli dev-login       # local dev only: random password + quick-login card
+uv run python -m app.cli reset-password [--username NOMBRE]
+                                         # rescue: new password (and username) for the database
+                                         # user; in Docker: docker compose exec backend python
+                                         # -m app.cli reset-password
+uv run python -m app.cli dev-login       # local dev only: random password for the local database
+                                         # user + quick-login card (frontend/.env.local)
 uv run python -m app.cli eval --models qwen3.5:9b groq/openai/gpt-oss-120b [--think on|off]
                                          # answer battery (evals/questions.yaml) -> evals/reports/
 uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md
                                          # re-grade saved answers with the current checks
+uv run python -m app.cli hash-password   # DEPRECATED: prints AUTH_PASSWORD_HASH
+uv run python -m app.cli session-secret  # DEPRECATED: prints a random SESSION_SECRET
 """
 
 import argparse
+import asyncio
 import getpass
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import tempfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from argon2 import PasswordHasher
+from pydantic import ValidationError
+
+from app.adapters.sqlite.auth import SqliteAuthRepository
+from app.adapters.sqlite.database import (
+    AUTH_USER_SCHEMA_VERSION,
+    connect,
+    schema_version,
+    sqlite_path,
+)
+from app.core.config import Settings, get_settings
+from app.domain.auth import CorruptCredentialsError, StoredCredentials, normalize_username
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -27,19 +46,43 @@ if TYPE_CHECKING:
     from app.evals.runner import Result, RunInfo
 
 MIN_PASSWORD_LENGTH = 12
-MIN_SESSION_SECRET_LENGTH = 32
+MAX_PASSWORD_LENGTH = 1024
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEV_USERNAME = "void"
+_DEPRECATED = (
+    "Aviso: {command} está obsoleto y ya no hace falta: crea el usuario con el asistente de la"
+    " app y usa reset-password como rescate. Se eliminará en la próxima versión.\n"
+)
+# The pydantic message could echo values from .env (keys included): never print it.
+_INVALID_SETTINGS = "La configuración (.env) no es válida: arranca el backend para ver qué falla.\n"
+
+
+def _ask_new_password() -> str | None:
+    """Ask for a new password twice without echo; None (after saying why) if it is not valid.
+
+    The password is never written anywhere: only the messages below go to stderr.
+    """
+    try:
+        password = getpass.getpass("Contraseña nueva: ")
+        if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
+            sys.stderr.write(
+                f"Usa entre {MIN_PASSWORD_LENGTH} y {MAX_PASSWORD_LENGTH} caracteres.\n"
+            )
+            return None
+        if getpass.getpass("Repite la contraseña: ") != password:
+            sys.stderr.write("Las contraseñas no coinciden.\n")
+            return None
+    except (EOFError, KeyboardInterrupt):
+        sys.stderr.write("\nCancelado.\n")
+        return None
+    return password
 
 
 def hash_password() -> int:
-    """Ask for a password and print AUTH_PASSWORD_HASH (argon2id) for backend/.env."""
-    password = getpass.getpass("Contraseña: ")
-    if len(password) < MIN_PASSWORD_LENGTH:
-        sys.stderr.write(f"Usa al menos {MIN_PASSWORD_LENGTH} caracteres.\n")
-        return 1
-    if getpass.getpass("Repite la contraseña: ") != password:
-        sys.stderr.write("Las contraseñas no coinciden.\n")
+    """Deprecated: ask for a password and print AUTH_PASSWORD_HASH (argon2id) for backend/.env."""
+    sys.stderr.write(_DEPRECATED.format(command="hash-password"))
+    password = _ask_new_password()
+    if password is None:
         return 1
     # Single quotes keep the "$" in the hash literal when Compose reads the .env file.
     sys.stdout.write(f"AUTH_PASSWORD_HASH='{PasswordHasher().hash(password)}'\n")
@@ -47,25 +90,109 @@ def hash_password() -> int:
 
 
 def session_secret() -> int:
-    """Print a random SESSION_SECRET for backend/.env."""
+    """Deprecated: print a random SESSION_SECRET for backend/.env."""
+    sys.stderr.write(_DEPRECATED.format(command="session-secret"))
     sys.stdout.write(f"SESSION_SECRET={secrets.token_urlsafe(48)}\n")
     return 0
 
 
-_ENV_LINE = r"^\s*(?:export\s+)?{key}\s*="
-_SAFE_USERNAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-DEV_LOGIN_MARKER = "DEV_LOGIN"
+def _database_file(settings: Settings, base_dir: Path | None = None) -> Path:
+    """DATABASE_URL as a path; a relative one is taken from `base_dir` (default: the cwd)."""
+    path = Path(sqlite_path(settings.database_url))
+    if base_dir is not None and not path.is_absolute():
+        path = base_dir / path
+    return path
 
 
-def _read_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            key, sep, value = line.partition("=")
-            key = key.strip().removeprefix("export ").strip()
-            if sep and not key.startswith("#"):
-                values[key] = value.strip().strip("'\"")
-    return values
+def _with_repository[T](path: Path, action: Callable[[SqliteAuthRepository], Awaitable[T]]) -> T:
+    """Run `action` on the auth repository of the database at `path` (migrated on open)."""
+
+    async def run() -> T:
+        db = await connect(str(path))
+        try:
+            return await action(SqliteAuthRepository(db))
+        finally:
+            await db.close()
+
+    return asyncio.run(run())
+
+
+async def _has_user(repository: SqliteAuthRepository) -> bool:
+    try:
+        return await repository.get_credentials() is not None
+    except CorruptCredentialsError:
+        return True  # a row that can't be read is still a user: the rescue repairs it
+
+
+def _database_has_user(path: Path) -> bool:
+    """Whether the database at `path` has a login user, without creating or migrating anything
+    that has no user: a missing, empty or non-regular file, or a schema before auth_user, has
+    none. Only a database that can have one is opened normally (and migrated, as the backend
+    would).
+    """
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    if asyncio.run(schema_version(str(path))) < AUTH_USER_SCHEMA_VERSION:
+        return False
+    return _with_repository(path, _has_user)
+
+
+def reset_password(username: str | None = None, settings: Settings | None = None) -> int:
+    """Rescue: replace the password (and the username, if given) of the database user.
+
+    Interactive (getpass), so the password never shows up in ps or the shell history. Never
+    creates a user: without one it fails and points to the first-run setup. Clears the dev-login
+    mark, so `dev-login` can't replace the rescued password without --force. The running backend
+    reads the user on every request, so the change applies at once and closes every session
+    (ADR-026). Only writes to the database: it works in the read-only container.
+
+    Args:
+        username: New username, checked and normalized like in the first-run setup.
+        settings: Where DATABASE_URL comes from (default: get_settings()).
+
+    Returns:
+        The process exit code: 0 if the password was changed, 1 otherwise.
+    """
+    new_username = None
+    if username is not None:
+        try:
+            new_username = normalize_username(username)
+        except ValueError as exc:
+            sys.stderr.write(f"Nombre de usuario no válido: {exc}.\n")
+            return 1
+    if settings is None:
+        try:
+            settings = get_settings()
+        except ValidationError:
+            sys.stderr.write(_INVALID_SETTINGS)
+            return 1
+    path = _database_file(settings)
+    try:
+        has_user = _database_has_user(path)
+    except sqlite3.Error:
+        sys.stderr.write(f"No se puede leer la base de datos {path}.\n")
+        return 1
+    if not has_user:
+        sys.stderr.write("No hay usuario: créalo con el asistente de la app.\n")
+        return 1
+
+    password = _ask_new_password()
+    if password is None:
+        return 1
+    password_hash = PasswordHasher().hash(password)
+
+    async def update(repository: SqliteAuthRepository) -> bool:
+        # After a rescue the password is a real one: dev-login needs --force to replace it.
+        return await repository.update_credentials(
+            password_hash, new_username, created_by_dev_login=False
+        )
+
+    if not _with_repository(path, update):  # removed meanwhile
+        sys.stderr.write("No hay usuario: créalo con el asistente de la app.\n")
+        return 1
+    changed = "Contraseña y usuario cambiados" if new_username else "Contraseña cambiada"
+    sys.stdout.write(f"{changed} en {path}. Todas las sesiones abiertas se han cerrado.\n")
+    return 0
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -80,11 +207,13 @@ def _write_private(path: Path, text: str) -> None:
         raise
 
 
-def _set_env(path: Path, updates: dict[str, str], base: str | None = None) -> None:
-    if base is not None:
-        text = base
-    else:
-        text = path.read_text(encoding="utf-8") if path.exists() else ""
+_ENV_LINE = r"^\s*(?:export\s+)?{key}\s*="
+
+
+def _set_env(path: Path, updates: dict[str, str]) -> None:
+    """Set KEY=value lines in a .env file, keeping the rest, with _write_private()."""
+    # A symlink is replaced, never followed: its target is not read either.
+    text = path.read_text(encoding="utf-8") if path.exists() and not path.is_symlink() else ""
     for key, value in updates.items():
         line = f"{key}={value}"
         text, count = re.subn(
@@ -98,51 +227,92 @@ def _set_env(path: Path, updates: dict[str, str], base: str | None = None) -> No
     _write_private(path, text)
 
 
+async def _get_user(repository: SqliteAuthRepository) -> StoredCredentials | bool | None:
+    """The user, None without one, or False when the stored row can't be read."""
+    try:
+        return await repository.get_credentials()
+    except CorruptCredentialsError:
+        return False
+
+
 def dev_login(root: Path = REPO_ROOT, force: bool = False) -> int:
-    """Create throwaway local credentials and the quick-login card values.
+    """Create or rotate a throwaway local user and the quick-login card values.
 
-    Writes the password hash to backend/.env (marked with DEV_LOGIN=1) and the plain password
-    to frontend/.env.local, both git-ignored and 0600. The card only exists in `npm run dev`;
-    production builds drop it. Refuses with APP_ENV=production, and refuses to replace a
-    password not created by dev-login unless `force` is set.
+    Writes the user (marked as created by dev-login) to the database backend/.env points to
+    (a relative DATABASE_URL is taken from backend/, like `uvicorn` run there), and the plain
+    password to frontend/.env.local (git-ignored, 0600). The card only exists in `npm run dev`.
+    Host only: in the container there is no frontend/ to write to.
+
+    Refuses with APP_ENV=production, and refuses to replace a user it didn't create (or
+    AUTH_* in .env still waiting to be imported) unless `force` is set: on the Acer, ./data
+    is the database in use.
+
+    Args:
+        root: Repository root (backend/ and frontend/).
+        force: Replace a user that dev-login didn't create.
+
+    Returns:
+        The process exit code.
     """
-    backend_env = root / "backend" / ".env"
-    base = None
-    if not backend_env.exists():
-        base = (root / "backend" / ".env.example").read_text(encoding="utf-8")
-
-    current = _read_env(backend_env)
-    if current.get("APP_ENV") == "production":
-        sys.stderr.write("dev-login no se usa con APP_ENV=production. Usa hash-password.\n")
+    try:
+        settings = Settings(_env_file=root / "backend" / ".env")  # type: ignore[call-arg]
+    except ValidationError:
+        sys.stderr.write(_INVALID_SETTINGS)
         return 1
-    if current.get("AUTH_PASSWORD_HASH") and current.get(DEV_LOGIN_MARKER) != "1" and not force:
+    if settings.is_production:
         sys.stderr.write(
-            "backend/.env ya tiene una contraseña que no creó dev-login (es la que usa"
-            " docker compose). No la sustituyo; usa --force si de verdad quieres.\n"
+            "dev-login no se usa con APP_ENV=production: crea el usuario con el asistente de la"
+            " app y usa reset-password como rescate.\n"
+        )
+        return 1
+    frontend = root / "frontend"
+    if not frontend.is_dir() or not os.access(frontend, os.W_OK):
+        sys.stderr.write(
+            "dev-login es solo para el host: no puedo escribir en frontend/ (¿estás en el"
+            " contenedor?). No he tocado la base de datos.\n"
         )
         return 1
 
-    username = current.get("AUTH_USERNAME") or DEV_USERNAME
-    if not _SAFE_USERNAME.fullmatch(username):
-        sys.stderr.write("AUTH_USERNAME solo puede tener letras, números, '.', '_' y '-'.\n")
-        return 1
+    path = _database_file(settings, root / "backend")
+    current = _with_repository(path, _get_user)
+    pending_env = bool(settings.auth_password_hash.get_secret_value()) and not settings.dev_login
+    owned = isinstance(current, StoredCredentials) and current.created_by_dev_login
+    if (current is not None and not owned) or (current is None and pending_env):
+        if not force:
+            sys.stderr.write(
+                "La base de datos ya tiene un usuario que no creó dev-login (o backend/.env tiene"
+                " AUTH_* pendientes de importar). En el Acer, ./data es la base de datos de uso:"
+                " no lo sustituyo. Usa --force solo si es una base de datos de pruebas.\n"
+            )
+            return 1
 
     password = secrets.token_urlsafe(18)
-    updates = {
-        "AUTH_USERNAME": username,
-        "AUTH_PASSWORD_HASH": f"'{PasswordHasher().hash(password)}'",
-        DEV_LOGIN_MARKER: "1",
-    }
-    if len(current.get("SESSION_SECRET", "")) < MIN_SESSION_SECRET_LENGTH:
-        updates["SESSION_SECRET"] = secrets.token_urlsafe(48)
-    _set_env(backend_env, updates, base=base)
+    password_hash = PasswordHasher().hash(password)
+
+    async def save(repository: SqliteAuthRepository) -> bool:
+        if current is None:
+            return await repository.create_credentials(
+                DEV_USERNAME, password_hash, created_by_dev_login=True
+            )
+        # Only over the hash just read: a reset-password run meanwhile must not be overwritten.
+        # A row that can't be read (taken with --force) has no hash to compare.
+        expected = current.password_hash if isinstance(current, StoredCredentials) else None
+        return await repository.update_credentials(
+            password_hash, DEV_USERNAME, expected_hash=expected, created_by_dev_login=True
+        )
+
+    if not _with_repository(path, save):
+        sys.stderr.write(
+            "El usuario ha cambiado mientras tanto (¿asistente o reset-password?)."
+            " Vuelve a probar.\n"
+        )
+        return 1
     _set_env(
-        root / "frontend" / ".env.local",
-        {"DEV_LOGIN_USER": username, "DEV_LOGIN_PASSWORD": password},
+        frontend / ".env.local", {"DEV_LOGIN_USER": DEV_USERNAME, "DEV_LOGIN_PASSWORD": password}
     )
     sys.stdout.write(
-        f"Credenciales de desarrollo listas para '{username}'.\n"
-        "Reinicia el backend y recarga el frontend: la tarjeta de acceso rápido las rellena.\n"
+        f"Usuario de desarrollo '{DEV_USERNAME}' guardado en {path}. Las sesiones abiertas se"
+        " han cerrado; recarga el frontend: la tarjeta de acceso rápido lo rellena.\n"
     )
     return 0
 
@@ -326,10 +496,16 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point of `python -m app.cli`; returns the process exit code."""
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("hash-password", help="Genera AUTH_PASSWORD_HASH")
-    sub.add_parser("session-secret", help="Genera SESSION_SECRET")
-    dev = sub.add_parser("dev-login", help="Credenciales locales de desarrollo + tarjeta de acceso")
-    dev.add_argument("--force", action="store_true", help="Sustituir una contraseña existente")
+    reset = sub.add_parser(
+        "reset-password", help="Rescate: contraseña nueva (y usuario) del usuario de la app"
+    )
+    reset.add_argument("--username", help="Cambia también el nombre de usuario")
+    sub.add_parser("hash-password", help="Obsoleto: genera AUTH_PASSWORD_HASH")
+    sub.add_parser("session-secret", help="Obsoleto: genera SESSION_SECRET")
+    dev = sub.add_parser("dev-login", help="Solo desarrollo: usuario local + tarjeta de acceso")
+    dev.add_argument(
+        "--force", action="store_true", help="Sustituir un usuario que no creó dev-login"
+    )
     ev = sub.add_parser("eval", help="Batería de evaluación de respuestas (evals/questions.yaml)")
     ev.add_argument(
         "--models", nargs="+", help="Modelos, p. ej. qwen3.5:9b lmstudio/<id> groq/<id>"
@@ -375,6 +551,8 @@ def main(argv: list[str] | None = None) -> int:
             args.only,
             None if args.memory == "off" else args.memory_file,
         )
+    if args.command == "reset-password":
+        return reset_password(args.username)
     if args.command == "hash-password":
         return hash_password()
     if args.command == "session-secret":

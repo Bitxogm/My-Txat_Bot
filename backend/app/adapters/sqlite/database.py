@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+from urllib.parse import quote
 
 import aiosqlite
 
@@ -172,6 +173,10 @@ MIGRATIONS: list[str] = [
 ]
 
 
+# Schema version that creates auth_user (MIGRATIONS[7]): an older database has no login user.
+AUTH_USER_SCHEMA_VERSION = 8
+
+
 def sqlite_path(database_url: str) -> str:
     """sqlite:///relative/path.db or sqlite:////absolute/path.db -> filesystem path."""
     prefix = "sqlite:///"
@@ -193,6 +198,21 @@ async def connect(path: str) -> aiosqlite.Connection:
     await db.execute("PRAGMA journal_mode = WAL")
     await migrate(db)
     return db
+
+
+async def schema_version(path: str) -> int:
+    """PRAGMA user_version of an existing database file, opened read-only.
+
+    Nothing is created or migrated. Raises sqlite3.Error if it can't be opened or isn't SQLite.
+    """
+    # Percent-encoded so "?" or "#" in the path can't add URI parameters.
+    db = await aiosqlite.connect(f"file:{quote(path)}?mode=ro", uri=True)
+    try:
+        async with db.execute("PRAGMA user_version") as cursor:
+            row = await cursor.fetchone()
+    finally:
+        await db.close()
+    return int(row[0]) if row else 0
 
 
 async def migrate(db: aiosqlite.Connection) -> None:
