@@ -7,7 +7,7 @@ Estado: aprobada
 Hoy, para poder entrar hay que generar el hash de la contraseña y el secreto de sesión con la CLI y
 pegarlos en `backend/.env`. Un error con las comillas simples basta para que el login no funcione.
 Con esta funcionalidad, la primera vez que se abre la app se crean el usuario y la contraseña desde
-el navegador. La contraseña se cambia desde "Configuración", y si se pierde hay un comando de
+el navegador. La contraseña se cambia desde la página "Cuenta", y si se pierde hay un comando de
 rescate. Las instalaciones que ya funcionan (Kali, X570) siguen igual sin tocar nada.
 
 ## Fuera de alcance
@@ -19,7 +19,7 @@ rescate. Las instalaciones que ya funcionan (Kali, X570) siguen igual sin tocar 
   global y un reinicio sigue cerrando las sesiones.
 - Política de contraseñas más allá de la longitud mínima: sin comprobar contra listas de
   contraseñas filtradas.
-- Más ajustes en la página "Configuración": por ahora solo cambiar la contraseña.
+- Más ajustes en la página "Cuenta": por ahora solo cambiar la contraseña.
 
 ## Criterios de aceptación
 
@@ -37,7 +37,7 @@ rescate. Las instalaciones que ya funcionan (Kali, X570) siguen igual sin tocar 
    - Con un código erróneo, la respuesta es un error genérico. Tras 5 fallos el código deja de valer
      y hay que reiniciar el backend para que salga otro.
 2. **Cambiar contraseña.**
-   - **Dado** una sesión abierta, **cuando** en "Configuración" cambio la contraseña dando la actual
+   - **Dado** una sesión abierta, **cuando** en "Cuenta" cambio la contraseña dando la actual
      y la nueva (repetida, de al menos 12 caracteres), **entonces** la nueva queda guardada y mi
      sesión sigue abierta.
    - Las demás sesiones (otro navegador, el móvil) quedan cerradas.
@@ -157,9 +157,10 @@ rescate. Las instalaciones que ya funcionan (Kali, X570) siguen igual sin tocar 
   - Cada hash argon2 lleva una sal nueva, así que cualquier cambio (desde la app o la CLI, aunque la
     contraseña sea la misma, y también `--username`) cierra todas las sesiones.
   - La sesión que hizo el cambio recibe una cookie nueva en la misma respuesta.
-- **Página "Configuración"** en la barra lateral, junto a Memoria y Correcciones. Por ahora solo
+- **Página "Cuenta"**, una entrada del grupo "Configuración" de la barra lateral, junto a Memoria y
+  Correcciones (Void eligió "Cuenta" para no repetir el nombre del grupo). Por ahora solo
   tiene "Cambiar contraseña".
-- **Formularios del asistente y de "Configuración"**: campos con `autocomplete` `one-time-code`
+- **Formularios del asistente y de "Cuenta"**: campos con `autocomplete` `one-time-code`
   (código), `username`, `new-password` y `current-password`. Ni el código ni las contraseñas van a
   estado persistente, a la URL ni a `localStorage`, y el formulario se limpia al terminar o al
   fallar.
@@ -200,7 +201,7 @@ rescate. Las instalaciones que ya funcionan (Kali, X570) siguen igual sin tocar 
    sesión y lectura desde la base de datos. Sin cambios de API.
 3. Asistente (backend): `GET /api/auth/status`, `POST /api/auth/setup` y el código de un solo uso.
 4. Asistente (frontend): pantalla "Crear usuario y contraseña".
-5. Cambio de contraseña: endpoint y página "Configuración".
+5. Cambio de contraseña: endpoint y página "Cuenta".
 6. CLI: `reset-password`, `dev-login` sobre la base de datos y aviso de obsoletos.
 7. Documentación: `docs/deploy-acer.md` (desaparecen `hash-password` y `session-secret`; primer
    acceso por el asistente), `docs/security.md`, `.env.example`, README y CLAUDE.md.
@@ -227,7 +228,7 @@ sesiones (logout, cambio de contraseña desde la app o la CLI, reinicio); `/api/
    bueno. `docker compose restart backend` saca uno nuevo.
 3. **Cambio de contraseña.**
    - Abrir sesión en dos navegadores.
-   - En uno, "Configuración" > cambiar la contraseña con la actual mal (error genérico) y luego
+   - En uno, "Cuenta" > cambiar la contraseña con la actual mal (error genérico) y luego
      bien: ese navegador sigue dentro y el otro vuelve al login.
    - La contraseña nueva funciona y la vieja no.
 4. **Rescate.** Con el backend en marcha, `docker compose exec backend python -m app.cli reset-password`:

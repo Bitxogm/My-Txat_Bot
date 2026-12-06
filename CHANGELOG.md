@@ -12,6 +12,8 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 - `scripts/update.sh` guarda las copias con permisos 700/600 (#68).
 - Asistente de primer arranque en el backend: `GET /api/auth/status` y `POST /api/auth/setup` con código de un solo uso en el log (#69).
 - Pantalla "Crear usuario y contraseña" del primer arranque (#70).
+- Página "Cuenta" para cambiar la contraseña: la sesión actual sigue dentro y las demás se cierran (#71).
+- Con `LOG_LEVEL=DEBUG`, aiosqlite ya no escribe en el log los parámetros SQL (hashes de contraseña) (#71).
 
 ### Documentación y proceso
 - Spec del login sin tocar ficheros y ADR-026 (#67).

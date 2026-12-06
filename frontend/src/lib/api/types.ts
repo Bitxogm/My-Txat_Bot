@@ -68,6 +68,12 @@ export interface SetupRequest {
   password: string;
 }
 
+/** Body of POST /api/auth/password: the current password and the new one (12-1024 characters). */
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
 /** GET /api/auth/me. */
 export interface MeResponse {
   username: string;

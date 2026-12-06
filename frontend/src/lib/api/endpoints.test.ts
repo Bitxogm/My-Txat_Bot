@@ -18,6 +18,7 @@ import {
   uploadAttachment,
   getAuthStatus,
   setup,
+  changePassword,
 } from './endpoints';
 import { setUnauthorizedHandler } from './client';
 import { ApiError } from './errors';
@@ -322,5 +323,61 @@ describe('first-run setup', () => {
       kind: 'rate_limited',
       retryAfter: 42,
     });
+  });
+});
+
+describe('changePassword', () => {
+  // Built at runtime so secret scanners don't flag a test fixture as a hardcoded password.
+  const current = ['old', 'secret', 'value'].join('-');
+  const next = ['new', 'secret', 'value'].join('-');
+
+  it('posts both passwords as JSON in snake_case, never in the URL', async () => {
+    const fetchMock = mockFetch(new Response(null, { status: 204 }));
+
+    await expect(
+      changePassword({ currentPassword: current, newPassword: next }),
+    ).resolves.toBeUndefined();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/auth/password');
+    expect(init?.method).toBe('POST');
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      current_password: current,
+      new_password: next,
+    });
+  });
+
+  it('does not treat a wrong current password (403) as an expired session', async () => {
+    const onUnauthorized = vi.fn();
+    const unsubscribe = setUnauthorizedHandler(onUnauthorized);
+    mockFetch(
+      jsonResponse(403, {
+        error: {
+          code: 'INVALID_CURRENT_PASSWORD',
+          message: 'Contraseña actual incorrecta',
+          request_id: 'r',
+        },
+      }),
+    );
+
+    await expect(
+      changePassword({ currentPassword: current, newPassword: next }),
+    ).rejects.toMatchObject({ kind: 'forbidden', status: 403, code: 'INVALID_CURRENT_PASSWORD' });
+    unsubscribe();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('reads the wait of a lockout from Retry-After', async () => {
+    mockFetch(
+      jsonResponse(
+        429,
+        { error: { code: 'TOO_MANY_ATTEMPTS', message: 'Demasiados', request_id: 'r' } },
+        { 'Retry-After': '90' },
+      ),
+    );
+
+    await expect(
+      changePassword({ currentPassword: current, newPassword: next }),
+    ).rejects.toMatchObject({ kind: 'rate_limited', retryAfter: 90 });
   });
 });

@@ -4,6 +4,7 @@ import { LogOutIcon, MenuIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from 'luc
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { AccountPage } from '@/features/auth/account-page';
 import {
   ConversationSidebar,
   type SettingsPage,
@@ -343,6 +344,8 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
           <MemoryPage />
         ) : page === 'osint' ? (
           <OsintSourcesPage />
+        ) : page === 'account' ? (
+          <AccountPage username={username} />
         ) : page === 'corrections' ? (
           <CorrectionsPage
             models={models.map((m) => m.name)}
