@@ -37,6 +37,8 @@ Objetivo: un modelo que "aprende" de Void con el uso. Orden acordado: memoria �
 - [x] *(mejora)* Valoraciones 👍/👎 por respuesta; en 👎, motivos y la corrección escrita, con la página "Correcciones" y el export JSONL ([formato](feedback-export.md), ADR-024). Se guardan desde ya; se aprovechan en la Fase 4
 - [ ] Exportación del dataset (respuestas buenas y corregidas) para el fine-tuning: el formato de entrenamiento (pares instrucción/respuesta) se derivará del JSONL de las valoraciones
 
+- [ ] Login sin tocar ficheros ([spec](specs/first-run-auth.md), ADR-026): asistente de primer arranque con código de un solo uso, cambio de contraseña en "Configuración", `app.cli reset-password` como rescate e importación de las credenciales del `.env`
+
 ### Pendientes de UX
 Spec: [ux-sidebar-contrast](specs/ux-sidebar-contrast.md).
 - [x] Barra lateral colapsable (botón y Ctrl+B en escritorio, se recuerda; panel superpuesto en móvil)
