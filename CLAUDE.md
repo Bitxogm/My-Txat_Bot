@@ -29,9 +29,8 @@ uv sync --extra dev                     # entorno en backend/.venv desde uv.lock
 uv run uvicorn app.main:app --reload    # desarrollo local (reiniciar cierra las sesiones)
 uv run ruff check . && uv run ruff format --check .
 uv run pytest
-uv run python -m app.cli hash-password  # AUTH_PASSWORD_HASH para backend/.env
-uv run python -m app.cli session-secret # SESSION_SECRET
-uv run python -m app.cli dev-login      # solo local: credenciales aleatorias + tarjeta de acceso rápido
+uv run python -m app.cli reset-password [--username X]  # rescate de la contraseña (en Docker: docker compose exec backend ..., sin -T)
+uv run python -m app.cli dev-login      # solo local: usuario aleatorio en la BD + tarjeta de acceso rápido
 uv run python -m app.cli eval --models qwen3.5:9b [--think on|off] [--personality Pentester] [--memory fixed|off]  # batería evals/questions.yaml (+ memoria fija evals/memory.yaml) -> evals/reports/ (no va en CI)
 uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md   # re-corrige sin llamar al modelo
 uv run python -m app.cli eval --list-models                            # ids de modelos de todos los proveedores
@@ -113,7 +112,7 @@ Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; 
 - Ollama y LM Studio no tienen auth: escuchan solo en `127.0.0.1` (Docker Desktop los alcanza por `host.docker.internal`); nunca en `0.0.0.0` ni con "Serve on Local Network".
 - Con un modelo `groq/...` el contenido (mensajes, ficheros, imágenes) sale a un tercero: nada de datos reales ni de clientes; para eso, modelos locales.
 - PWA (ADR-017): el service worker nunca maneja `/api` (sin `runtimeCaching`, `/api` fuera del `navigateFallback`). Solo funciona con HTTPS (p. ej. `tailscale serve` si se adopta Tailscale; nunca `funnel`). La API responde `Cache-Control: no-store` por defecto.
-- Login de un usuario: hash argon2/bcrypt, cookie `httpOnly` + `SameSite=Strict`, nada en `localStorage`.
+- Login de un usuario (ADR-026): credenciales en la BD (tabla `auth_user`), alta por el asistente con el código `SETUP CODE` del log, hash argon2id, cookie `httpOnly` + `SameSite=Strict`, nada en `localStorage`. La huella del hash se recalcula en cada petición: no cachear credenciales en memoria. Los errores de auth que el usuario debe ver en un formulario son 403/409, nunca 401 (el cliente trata 401 como sesión caducada).
 - Asistente Kali: sugiere comandos, **nunca ejecuta sin confirmación explícita**. Uso solo en entornos propios o autorizados.
 - Ficheros subidos: límite de tamaño, tipo por contenido (no por el MIME del cliente), nombre generado en el servidor. PDF e imágenes se parsean solo en el proceso aislado (`adapters/files/isolated.py`); las imágenes se recodifican sin metadatos. Su contenido va al modelo como datos en el mensaje del usuario, nunca en el system prompt.
 - Contenedores `read_only`, sin capacidades y con `mem_limit` (`docker-compose.yml`): si algo necesita escribir fuera de `/app/data` y `/tmp`, se añade un tmpfs concreto, nunca se quita `read_only`.

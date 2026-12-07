@@ -53,9 +53,6 @@ cp backend/.env.example backend/.env
 ```
 
 Rellena `backend/.env`:
-- `AUTH_USERNAME`.
-- `AUTH_PASSWORD_HASH`, entre comillas simples. Se genera con `uv run python -m app.cli hash-password` desde `backend/`.
-- `SESSION_SECRET`, que se genera con `uv run python -m app.cli session-secret`.
 - `OLLAMA_BASE_URL`.
 - `PROVIDERS` y `PROVIDER_<NOMBRE>_*`, solo si quieres Groq, LM Studio u otros proveedores (ver `backend/.env.example`).
 
@@ -64,6 +61,8 @@ Después:
 ```bash
 docker compose up -d
 ```
+
+La primera vez, la app pide crear el usuario y la contraseña con un código de un solo uso que el backend escribe en su log: `docker compose logs backend | grep "SETUP CODE" | tail -n 1` (tras un reinicio vale el último). Si se olvida la contraseña: `docker compose exec backend python -m app.cli reset-password`.
 
 Todo corre en la misma máquina. Si Ollama ya está instalado en el host, el backend en Docker lo alcanza por `host.docker.internal` (`OLLAMA_BASE_URL=http://host.docker.internal:11434`). Para levantarlo con el Compose:
 

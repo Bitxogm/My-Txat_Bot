@@ -1,6 +1,6 @@
 # Spec: login sin tocar ficheros
 
-Estado: aprobada
+Estado: implementada (#67-#73)
 
 ## Objetivo
 

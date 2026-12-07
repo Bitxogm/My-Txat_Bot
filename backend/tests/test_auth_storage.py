@@ -132,7 +132,7 @@ async def test_imports_valid_env_credentials(
     assert (stored.username, stored.password_hash) == (TEST_USERNAME, TEST_PASSWORD_HASH)
     assert stored.created_by_dev_login is False
     assert "can now be removed from .env" in caplog.text
-    assert "version before v8" in caplog.text
+    assert "v0.1.0 or earlier" in caplog.text
     assert await app.state.auth_service.status() is AuthStatus.CONFIGURED
     async with make_client(app) as c:
         await log_in(c)

@@ -18,6 +18,7 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ### Documentación y proceso
 - Spec del login sin tocar ficheros y ADR-026 (#67).
+- Guía del Acer, `security.md`, README y `.env.example` para el login sin ficheros: primer acceso por el asistente, `reset-password`, datos traídos de la X570 y copias diarias con `umask 077` (#73).
 
 ## [v0.1.0] - 2026-11-30
 

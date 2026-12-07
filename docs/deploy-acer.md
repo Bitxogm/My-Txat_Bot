@@ -53,8 +53,9 @@ Los comandos con `sudo` los ejecuta Void en el Acer. Se dan desde la carpeta del
 
 ## 3. Configuración
 
-Secretos **nuevos** en el Acer: no se copian el hash de la contraseña ni el `SESSION_SECRET` de la X570.
-La clave de Groq sí puede ser la misma.
+El usuario y la contraseña no van en ningún fichero: se crean desde la app en el primer arranque
+(sección 4) y el secreto de sesión se genera solo (ADR-026). La clave de Groq sí puede ser la de la
+X570.
 
 1. Variables de Compose:
    ```bash
@@ -75,28 +76,12 @@ La clave de Groq sí puede ser la misma.
    ```bash
    mkdir -p data
    ```
-5. Construir la imagen del backend (la usan los dos comandos siguientes):
-   ```bash
-   docker compose build backend
-   ```
-6. Hash de la contraseña (pide la contraseña dos veces, mínimo 12 caracteres). Copiar la salida a
-   `AUTH_PASSWORD_HASH` en `backend/.env`, entre comillas simples:
-   ```bash
-   docker compose run --rm --no-deps backend python -m app.cli hash-password
-   ```
-7. Secreto de sesión. Copiar la salida a `SESSION_SECRET`:
-   ```bash
-   docker compose run --rm --no-deps backend python -m app.cli session-secret
-   ```
-8. Editar `backend/.env` y dejar al menos esto:
+5. Editar `backend/.env` y dejar al menos esto:
    ```bash
    nano backend/.env
    ```
    ```ini
    APP_ENV=production
-   AUTH_USERNAME=void
-   AUTH_PASSWORD_HASH='$argon2id$…'          # paso 6
-   SESSION_SECRET=…                           # paso 7
    OLLAMA_BASE_URL=http://ollama:11434        # Ollama del Compose
    DEFAULT_MODEL=qwen3.5:9b
    OLLAMA_KEEP_ALIVE=30m                       # el modelo sigue cargado 30 min tras responder
@@ -108,6 +93,7 @@ La clave de Groq sí puede ser la misma.
    PROVIDER_GROQ_API_KEY=gsk_…
    PROVIDER_GROQ_CONTEXT_TOKENS=6000
    ```
+   `AUTH_USERNAME`, `AUTH_PASSWORD_HASH` y `SESSION_SECRET` se dejan vacíos.
    `APP_ENV=production` desactiva `/api/docs` y la tarjeta de acceso rápido de desarrollo (en Docker,
    el Compose lo fuerza de todas formas). `CORS_ORIGINS` no hace falta tocarlo: el navegador habla
    con el nginx del frontend, que pasa `/api` al backend en el mismo origen.
@@ -135,10 +121,23 @@ La clave de Groq sí puede ser la misma.
    docker compose --profile ollama ps
    ```
    En el primer arranque, el backend crea la base de datos y aplica todas las migraciones
-   (`Applying database migration 1` … `7` en `docker compose logs backend`). Entre ellas, la que crea
+   (`Applying database migration 1` … `8` en `docker compose logs backend`). Entre ellas, la que crea
    la memoria con una entrada de Entorno por defecto ("Uso Kali Linux / Ubuntu con zsh…"), que se
    puede editar desde la página "Memoria".
-5. Desde otro equipo de casa (portátil, móvil en la misma Wi-Fi), abrir `http://<IP de LAN>:5173`.
+5. Crear el usuario **en cuanto arranque**. Mientras no exista, cualquiera de la LAN podría
+   gastar el código de un solo uso (5 intentos fallidos lo anulan, ver "Problemas habituales").
+   Para evitarlo del todo, este primer arranque se puede hacer con `BIND_ADDR=127.0.0.1` y pasar a
+   la IP de LAN después.
+   1. Copiar el código del log del backend:
+      ```bash
+      docker compose logs backend | grep "SETUP CODE" | tail -n 1
+      ```
+   2. Abrir la app (`http://<IP de LAN>:5173`, o `http://127.0.0.1:5173` en el propio Acer). Sale
+      "Crear usuario y contraseña": pegar el código y elegir usuario y contraseña (mínimo 12
+      caracteres). Al crearlo, entra directamente.
+   3. A partir de aquí, la app pide el login normal. La contraseña se cambia en la página "Cuenta"
+      (grupo "Configuración" de la barra lateral).
+6. Desde otro equipo de casa (portátil, móvil en la misma Wi-Fi), abrir `http://<IP de LAN>:5173`.
    Desde un terminal de otro equipo:
    ```bash
    curl -sI http://<IP de LAN>:5173 | head -1
@@ -207,6 +206,29 @@ el Acer empieza limpio. Después de esto, la X570 vuelve a datos de prueba.
    era anterior a la memoria, el Acer le aplica aquí las migraciones que falten (crea la entrada de
    Entorno por defecto); las respuestas anteriores quedan con la memoria "desconocida" en el
    dataset, como en la X570.
+6. **Justo después del paso 5**: la base de la X570 trae su usuario de desarrollo (el de
+   `dev-login`, cuya contraseña está en claro en el `frontend/.env.local` de la X570) y sustituye al
+   que se creó en la sección 4. Hasta cambiarla, el Acer acepta en la LAN esa contraseña. Poner una
+   nueva solo del Acer (sin `-T`, para que no se vea al escribirla):
+   ```bash
+   docker compose exec backend python -m app.cli reset-password --username <usuario>
+   ```
+   Esto quita además la marca de `dev-login` y cierra todas las sesiones. Si en cambio la app muestra
+   "Crear usuario y contraseña" (la base de la X570 no tenía usuario), `reset-password` responde "No
+   hay usuario": repetir el paso 5 de la sección 4 con el código nuevo del log.
+
+   Secreto de sesión: si la X570 no tenía `SESSION_SECRET` en su `.env`, la base trae también su
+   secreto generado. Para no compartirlo, antes del paso 5 (con el backend parado) poner un
+   `SESSION_SECRET` propio en el `backend/.env` del Acer (32 caracteres o más, p. ej. `openssl rand
+   -base64 48`), que tiene prioridad sobre el guardado. Si se pone con el backend ya levantado, hay
+   que recrearlo para que lo lea (`docker compose --profile ollama up -d backend`, cierra todas las
+   sesiones). No quitarlo después: sin él, el backend vuelve a usar el de la X570 que sigue en la
+   base.
+7. Los permisos de `data/` vienen de la X570 con el `rsync -a`, y guarda el hash de la contraseña y
+   quizá el secreto: dejarla solo para el usuario del Acer (el contenedor corre con su mismo UID):
+   ```bash
+   chmod 700 data
+   ```
 
 ## 7. Copias de seguridad de `data/`
 
@@ -226,6 +248,7 @@ copia directa puede salir incompleta). Las copias van fuera del repo y, mejor, a
    #!/usr/bin/env bash
    # Copia diaria de Txat: base SQLite consistente (.backup) + uploads; guarda las 14 últimas.
    set -euo pipefail
+   umask 077   # la base guarda el hash de la contraseña y puede guardar el secreto de sesión
    repo="$HOME/My-Txat_Bot"
    dest="$HOME/txat-backups/$(date +%F)"
    mkdir -p "$dest"
@@ -234,9 +257,10 @@ copia directa puede salir incompleta). Las copias van fuera del repo y, mejor, a
    if [ -d "$repo/data/uploads" ]; then tar -C "$repo/data" -czf "$dest/uploads.tar.gz" uploads; fi
    ls -1d "$HOME"/txat-backups/????-??-?? | head -n -14 | xargs -r rm -r
    ```
-3. Hacerlo ejecutable:
+3. Hacerlo ejecutable y cerrar los permisos de la carpeta de copias (el `umask 077` del script solo
+   protege las copias nuevas):
    ```bash
-   chmod +x ~/bin/txat-backup.sh
+   chmod +x ~/bin/txat-backup.sh && chmod 700 ~/txat-backups && chmod -R go-rwx ~/txat-backups
    ```
 4. Probarlo una vez a mano y ver que crea la carpeta del día con `txatbot.db` (y `uploads.tar.gz` si
    ya hay ficheros subidos):
@@ -249,7 +273,9 @@ copia directa puede salir incompleta). Las copias van fuera del repo y, mejor, a
    crontab -e
    ```
 6. Llevar `~/txat-backups` a otro disco o equipo de vez en cuando (un disco USB, la X570): una copia en
-   el mismo disco no sirve si el disco falla.
+   el mismo disco no sirve si el disco falla. Las copias llevan el hash de la contraseña y quizá el
+   secreto de sesión: en un disco FAT/exFAT pierden los permisos 600, así que mejor ext4 o un disco
+   cifrado.
 
 **Restaurar una copia** (p. ej. la del 2026-12-01):
 
@@ -292,7 +318,11 @@ Las crea Void cuando quiere llevar una versión al Acer.
    ```bash
    git diff <etiqueta anterior> -- .env.example backend/.env.example
    ```
-5. De vez en cuando, actualizar la imagen de Ollama:
+5. Instalaciones de antes de v0.2.0 (credenciales en `backend/.env`): al actualizar, el backend
+   importa `AUTH_USERNAME` y `AUTH_PASSWORD_HASH` a la base de datos y el log avisa de que ya se pueden
+   quitar. Se entra con la contraseña de siempre. No quitarlas hasta estar seguro de no volver a
+   v0.1.0, que solo las lee del `.env` (y no conoce una contraseña cambiada desde la app).
+6. De vez en cuando, actualizar la imagen de Ollama:
    ```bash
    docker compose --profile ollama pull ollama && docker compose --profile ollama up -d ollama
    ```
@@ -301,7 +331,12 @@ Las crea Void cuando quiere llevar una versión al Acer.
 
 Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
 
-- [ ] Login con el usuario y la contraseña nuevos (no aparece la tarjeta de acceso rápido).
+- [ ] Al recargar, la app pide login (no el asistente), y entra con el usuario y la contraseña
+  creados en la sección 4 (no aparece la tarjeta de acceso rápido).
+- [ ] "Cuenta": cambiar la contraseña con la actual mal (error genérico) y luego bien; otro navegador
+  con sesión abierta vuelve al login.
+- [ ] Rescate: `docker compose exec backend python -m app.cli reset-password` cambia la contraseña sin
+  reiniciar y cierra la sesión del navegador.
 - [ ] Chat con `qwen3.5:9b`: la primera respuesta tarda un poco (carga en GPU) y la segunda no.
 - [ ] Chat con un modelo `groq/...`: responde y avisa de que el contenido sale de la red.
 - [ ] Subir una imagen a un modelo con visión (o comprobar que con uno sin visión se bloquea el envío).
@@ -338,6 +373,16 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
   cambió (fijarla en el router) o hay un cortafuegos en el Acer (`sudo ufw status` si se usa ufw).
 - **El login funciona pero vuelve a pedirlo enseguida.** `COOKIE_SECURE=true` con HTTP: el navegador
   descarta la cookie. Dejarlo en `false` mientras no haya HTTPS.
+- **Olvidé la contraseña.** Desde el Acer, sin `-T` (con `-T` la contraseña se vería al escribirla):
+  `docker compose exec backend python -m app.cli reset-password`. Cierra todas las sesiones.
+- **"Código incorrecto" con el código bueno, o no recuerdo el código.** Tras 5 fallos el código deja
+  de valer. Reiniciar el backend saca uno nuevo: `docker compose restart backend` y
+  `docker compose logs backend | grep "SETUP CODE" | tail -n 1` (el log conserva los códigos de
+  arranques anteriores: vale el último). Si no sale ningún código y la app pide login, ya
+  hay usuario: usar `reset-password`.
+- **La API responde 503 `AUTH_NOT_CONFIGURED` y no sale el asistente.** El log del backend dice por
+  qué: un `AUTH_PASSWORD_HASH` roto o sin `AUTH_USERNAME` en `backend/.env` (dejar los dos vacíos para
+  usar el asistente) o un `SESSION_SECRET` de menos de 32 caracteres.
 - **Groq responde `MODEL_RATE_LIMITED`.** Es el límite del plan gratuito; la app ofrece seguir con el
   modelo local. No es un fallo del despliegue.
 - **El modelo no tiene en cuenta la memoria.** En "Memoria", que la entrada esté activa y no

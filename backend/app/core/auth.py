@@ -416,8 +416,8 @@ async def _import_env_credentials(settings: Settings, repository: AuthRepository
         if username or password_hash:
             logger.warning(
                 "AUTH_USERNAME/AUTH_PASSWORD_HASH are ignored: the user in the database is used"
-                " (ADR-026). They can be removed from .env once you won't go back to a version"
-                " before v8"
+                " (ADR-026). They can be removed from .env once you won't go back to v0.1.0 or"
+                " earlier (before database migration 8)"
             )
         return False
     if not (username or password_hash):
@@ -443,7 +443,7 @@ async def _import_env_credentials(settings: Settings, repository: AuthRepository
         logger.warning(
             "Login user imported from .env into the database (ADR-026). AUTH_USERNAME and"
             " AUTH_PASSWORD_HASH can now be removed from .env, but not until you are sure you"
-            " won't go back to a version before v8"
+            " won't go back to v0.1.0 or earlier (before database migration 8)"
         )
     return False
 

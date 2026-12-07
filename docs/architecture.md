@@ -33,7 +33,7 @@ Arquitectura hexagonal ligera:
 ```
 backend/app/
   main.py            app FastAPI, middlewares, handlers, wiring (lifespan)
-  cli.py             hash-password, session-secret, dev-login
+  cli.py             reset-password, dev-login (hash-password y session-secret, obsoletos)
   core/              config (pydantic-settings), logging, errores, request id
   api/routes/        health, auth, chat, models, conversations, attachments,
                      personalities, osint_sources
