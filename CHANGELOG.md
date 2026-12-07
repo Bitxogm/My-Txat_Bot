@@ -7,6 +7,17 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+## [v0.2.0] - 2026-12-07
+
+Login sin tocar ficheros (spec `first-run-auth`, ADR-026): el usuario y la contraseña viven en la base
+de datos, se crean desde la app en el primer arranque y se cambian en la página "Cuenta". Incluye la
+migración v8.
+
+**Al actualizar desde v0.1.0** (`docs/deploy-acer.md`, sección 8): `AUTH_USERNAME` y
+`AUTH_PASSWORD_HASH` se importan solos en el primer arranque y se entra con la contraseña de siempre.
+No los quites del `.env` hasta estar seguro de no volver a v0.1.0, que solo lee el `.env` y no conoce
+una contraseña cambiada desde la app. Todas las sesiones se cierran al actualizar.
+
 ### Acceso y seguridad
 - Credenciales en la base de datos (migración v8): `AUTH_*` del `.env` se importan una vez y `SESSION_SECRET` se genera si falta; no quites `AUTH_*` del `.env` hasta estar seguro de no volver a v0.1.0 (#68).
 - `scripts/update.sh` guarda las copias con permisos 700/600 (#68).
