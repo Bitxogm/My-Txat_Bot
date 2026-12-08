@@ -5,6 +5,7 @@ families (ADR-019).
 import ipaddress
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -24,6 +25,12 @@ PROVIDER_NAME = re.compile(r"^[a-z0-9]{1,20}$")
 RESERVED_PROVIDER_NAMES = frozenset({"ollama"})
 DEFAULT_PROVIDER_CONTEXT_TOKENS = 6000
 _PROVIDER_PREFIX = "provider_"
+
+# RAG sources (ADR-027): RAG_SOURCES=hacktricks and RAG_SOURCE_<NAME>_PATH/_VISIBILITY/_URL.
+_RAG_SOURCE_PREFIX = "rag_source_"
+# Built-in source names: the corrections live in the database, never in a folder.
+RESERVED_RAG_SOURCE_NAMES = frozenset({"corrections"})
+RagVisibility = Literal["public", "private"]
 
 
 def _csv(value: str) -> list[str]:
@@ -101,9 +108,36 @@ class ProviderConfig(BaseModel):
     key_variable: str = ""
 
 
+class RagSourceConfig(BaseModel):
+    """One folder of markdown indexed for the RAG (ADR-027), declared in RAG_SOURCE_<NAME>_*.
+
+    The path is only checked lexically here; adapters/rag/files.py resolves it and refuses
+    anything outside RAG_SOURCES_DIR when reading.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    path: str
+    # Private by default: a mistake keeps the source on local models instead of sending it out.
+    visibility: RagVisibility = "private"
+    # Public URL template with {path} (relative path without .md, README -> index); "" = none.
+    url_template: str = ""
+
+
+def _checked_url_template(variable: str, template: str) -> str:
+    parts = urlsplit(template.replace("{path}", "x"))
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError(f"{variable} debe ser una URL https con host")
+    if template.count("{path}") != 1:
+        raise ValueError(f"{variable} debe llevar {{path}} una vez")
+    return template
+
+
 class _ProviderVariables(PydanticBaseSettingsSource):
-    """Collects every PROVIDER_<NAME>_<FIELD> variable (environment over .env file), which can't
-    be declared as fixed fields because the names are chosen by the user."""
+    """Collects every PROVIDER_<NAME>_<FIELD> and RAG_SOURCE_<NAME>_<FIELD> variable
+    (environment over .env file), which can't be declared as fixed fields because the names are
+    chosen by the user."""
 
     def __init__(
         self,
@@ -119,13 +153,18 @@ class _ProviderVariables(PydanticBaseSettingsSource):
         return None, field_name, False
 
     def __call__(self) -> dict[str, Any]:
-        found: dict[str, str] = {}
+        providers: dict[str, str] = {}
+        rag_sources: dict[str, str] = {}
         for source in (self._dotenv, self._env):  # later wins: the environment
             if isinstance(source, EnvSettingsSource | DotEnvSettingsSource):
                 for key, value in source.env_vars.items():
-                    if key.lower().startswith(_PROVIDER_PREFIX) and value is not None:
-                        found[key.lower()] = value
-        return {"provider_variables": found}
+                    if value is None:
+                        continue
+                    if key.lower().startswith(_PROVIDER_PREFIX):
+                        providers[key.lower()] = value
+                    elif key.lower().startswith(_RAG_SOURCE_PREFIX):
+                        rag_sources[key.lower()] = value
+        return {"provider_variables": providers, "rag_source_variables": rag_sources}
 
 
 class Settings(BaseSettings):
@@ -192,6 +231,17 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173"
 
+    # RAG (ADR-027, docs/specs/rag.md). Sources are folders of markdown inside rag_sources_dir.
+    rag_sources: str = ""
+    rag_source_variables: dict[str, str] = Field(default_factory=dict, exclude=True, repr=False)
+    rag_sources_dir: str = "./data/rag/sources"
+    rag_embed_model: str = "embeddinggemma:300m"
+    # Cosine similarity a fragment needs to be sent (ADR-027: relevant >= 0.37, off-topic <= 0.23
+    # with embeddinggemma). Tuned with the eval battery (Phase 4.3).
+    rag_min_score: float = Field(default=0.30, ge=0, le=1)
+    rag_max_tokens: int = Field(default=2000, ge=0, le=16000)
+    rag_top_k: int = Field(default=5, ge=1, le=20)
+
     upload_max_mb: int = Field(default=20, gt=0)
     # Where uploaded files are stored (a Docker volume in production: ./data -> /app/data).
     upload_dir: str = "./data/uploads"
@@ -207,6 +257,7 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
     _providers: list[ProviderConfig] = PrivateAttr(default_factory=list)
+    _rag_sources: list[RagSourceConfig] = PrivateAttr(default_factory=list)
     _config_warnings: list[str] = PrivateAttr(default_factory=list)
 
     @classmethod
@@ -260,6 +311,60 @@ class Settings(BaseSettings):
         object.__setattr__(self, "provider_variables", {})
         return self
 
+    @model_validator(mode="after")
+    def _build_rag_sources(self) -> "Settings":
+        # A broken RAG source must not stop the app (the chat works without RAG): it is left
+        # out and the reason logged at startup, like the other config warnings.
+        names = _csv(self.rag_sources.lower())
+        if names and not self._rag_sources_dir_is_inside_data():
+            self._config_warnings.append(
+                "RAG disabled: RAG_SOURCES_DIR must be a folder inside the database's folder"
+                " (data/), or the source paths would not be confined"
+            )
+            names = []
+        seen: set[str] = set()
+        for name in names:
+            try:
+                if name in seen:
+                    raise ValueError("está repetida en RAG_SOURCES")
+                seen.add(name)
+                self._rag_sources.append(self._rag_source(name))
+            except ValueError as exc:
+                self._config_warnings.append(f"RAG source {name!r} disabled: {exc}")
+        object.__setattr__(self, "rag_source_variables", {})
+        return self
+
+    def _rag_sources_dir_is_inside_data(self) -> bool:
+        database = self.database_url.removeprefix("sqlite:///")
+        if not database or database == ":memory:":
+            return False
+        data_dir = Path(database).parent.resolve()
+        sources_dir = Path(self.rag_sources_dir).resolve()
+        return sources_dir != data_dir and sources_dir.is_relative_to(data_dir)
+
+    def _rag_source(self, name: str) -> RagSourceConfig:
+        if not PROVIDER_NAME.fullmatch(name) or name in RESERVED_RAG_SOURCE_NAMES:
+            raise ValueError("nombre no válido (letras minúsculas y números, no 'corrections')")
+        prefix = f"{_RAG_SOURCE_PREFIX}{name}_"
+        upper = f"RAG_SOURCE_{name.upper()}_"
+
+        def var(field: str) -> str:
+            return self.rag_source_variables.get(prefix + field, "").strip()
+
+        path = var("path")
+        if not path:
+            raise ValueError(f"falta {upper}PATH")
+        visibility = var("visibility").lower() or "private"
+        if visibility not in ("public", "private"):
+            raise ValueError(f"{upper}VISIBILITY debe ser public o private")
+        template = var("url")
+        return RagSourceConfig(
+            name=name,
+            path=path,
+            visibility="public" if visibility == "public" else "private",
+            url_template=_checked_url_template(upper + "URL", template) if template else "",
+        )
+
     def _provider(self, name: str) -> ProviderConfig:
         if not PROVIDER_NAME.fullmatch(name) or name in RESERVED_PROVIDER_NAMES:
             raise ValueError(
@@ -293,6 +398,11 @@ class Settings(BaseSettings):
     def provider_list(self) -> list[ProviderConfig]:
         """Configured OpenAI-compatible providers (the legacy CLOUD_* slot included)."""
         return list(self._providers)
+
+    @property
+    def rag_source_list(self) -> list[RagSourceConfig]:
+        """Valid RAG folder sources from RAG_SOURCES (the broken ones are in config_warnings)."""
+        return list(self._rag_sources)
 
     @property
     def config_warnings(self) -> list[str]:

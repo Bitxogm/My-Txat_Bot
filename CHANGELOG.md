@@ -7,6 +7,9 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Conocimiento (RAG)
+- Configuración de las fuentes del RAG (`RAG_*`, `RAG_SOURCE_<NOMBRE>_*`, privadas por defecto), troceado del markdown por encabezados y lectura de las carpetas confinada a `data/rag/sources/`, sin seguir enlaces simbólicos (#78).
+
 ### Documentación y proceso
 - Fase 4 (Conocimiento): spec del RAG base (`docs/specs/rag.md`), ADR-027 (ChromaDB embebido, `embeddinggemma:300m` en Ollama, comparativa de modelos) y plan 4.1-4.5 en el roadmap (#77).
 
