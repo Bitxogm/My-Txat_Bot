@@ -45,10 +45,15 @@ Spec: [ux-sidebar-contrast](specs/ux-sidebar-contrast.md).
 - [x] Revisión de contraste de colores WCAG AA, en modo claro y oscuro (comprobada en CI por `theme-contrast.test.ts`)
 
 ## Fase 4: Conocimiento
-- [ ] *(mejora)* RAG con ChromaDB y el modelo de embeddings local: HackTricks, OWASP MASTG/WSTG, man pages, writeups y notas propias. Las respuestas citan el fragmento usado
-- [ ] *(mejora)* Las correcciones de la Fase 3 entran en el RAG como notas del usuario y se convierten en preguntas candidatas para la batería de evaluación
+Objetivo: respuestas basadas en documentación real, con citas de los fragmentos usados (ADR-023, ADR-027).
+
+- [ ] **4.1 Base** ([spec](specs/rag.md)): embeddings locales con `embeddinggemma:300m` en Ollama, ChromaDB embebido en `data/rag/`, RAG automático en cada mensaje por encima de un umbral (con interruptor por conversación en el compositor), como mucho ~2000 tokens de fragmentos descontados del historial, fragmentos como datos en el mensaje del usuario, fuentes públicas/privadas (las privadas solo a modelos locales salvo interruptor), citas [n] con lista de fuentes desplegable, fragmentos usados guardados en cada respuesta, su valoración y el export, y `eval --rag on|off` con la P9 como pregunta testigo. Fuentes: *(mejora)* las correcciones de los 👎 (privadas) y HackTricks (pública, fijada a un commit). Comandos `app.cli rag-index` y `rag-update`
+- [ ] **4.2 Más fuentes**: GTFOBins, OWASP WSTG/MASTG, man pages y writeups propios (rutas en el Kali, no en el repo)
+- [ ] **4.3 Búsqueda híbrida**: semántica + palabras exactas (flags, puertos, CVE), medida con la batería
+- [ ] **4.4 Búsqueda web** (opcional): SearXNG como servicio propio en el Compose
+- [ ] **4.5 Compactar resumiendo**: al recortar el historial (ADR-018), resumir lo antiguo en lugar de descartarlo
+- [ ] *(mejora)* Las correcciones se convierten en preguntas candidatas para la batería de evaluación
 - [ ] Indexar conversaciones marcadas como útiles
-- [ ] Búsqueda web con SearXNG (servicio propio en Compose)
 
 ## Fase 5: Asistente Kali
 - [ ] Sugerencia de comandos con explicación

@@ -210,3 +210,30 @@ Registro corto de decisiones de arquitectura. Formato: contexto, decisión, cons
   - El limitador global de intentos cubre login, código y contraseña actual. Los errores son genéricos y nada sin sesión revela el nombre de usuario.
   - Cambio de contraseña desde la app (pidiendo la actual) y `app.cli reset-password` como rescate, que no crea usuarios. `hash-password` y `session-secret` quedan obsoletos.
 - **Consecuencias**: instalar ya no exige editar `.env` para el login. Una copia de `data/` basta para firmar sesiones si el secreto se generó solo, igual que ya bastaba para leer el hash y los datos. El código vive en memoria y supone un solo proceso de uvicorn. Volver a una versión anterior a v8 usa otra vez el `.env`, así que `AUTH_*` no debe quitarse de él hasta estar seguro de no volver atrás.
+
+## ADR-027: RAG local con ChromaDB embebido y embeddings multilingües en Ollama
+- **Contexto**: los fallos de conocimiento de la batería (P9: vsftpd 2.3.4 y el puerto 6200) no se arreglan con el prompt ni con la memoria (ADR-023). Void pregunta en español y las fuentes (HackTricks, OWASP…) están en inglés, así que la búsqueda tiene que cruzar idiomas. Todo debe seguir siendo local, en la única GPU (ADR-020), sin servicios nuevos. Spec: `docs/specs/rag.md`.
+- **Decisión**:
+  - **Modelo de embeddings: `embeddinggemma:300m` en Ollama** (`RAG_EMBED_MODEL`), con sus prefijos de consulta y de documento. Comparativa en la X570 (GTX 1070), 10 preguntas en español contra ~3200 fragmentos reales de HackTricks (el fragmento correcto más ~3000 distractores):
+
+    | Modelo | Tamaño | Velocidad | Prueba fácil (con términos en inglés en la pregunta): top-1 / top-5 / MRR | Prueba difícil (parafraseada, sin términos en inglés): top-1 / top-5 / MRR | Similitud mínima de un relevante / máxima de 5 mensajes fuera de tema |
+    | --- | --- | --- | --- | --- | --- |
+    | `embeddinggemma:300m` | 593 MB, 768 dim. | ~25 frag./s | 7 / 10 / 0,85 | 4 / 8 / 0,55 | 0,37 / 0,23 |
+    | `qwen3-embedding:0.6b` | 609 MB, 1024 dim. | ~11 frag./s | 7 / 10 / 0,85 | 5 / 7 / 0,62 | 0,50 / 0,65 |
+    | `bge-m3` | 1,1 GB, 1024 dim. | ~11 frag./s | 8 / 10 / 0,88 | sin medir | sin medir |
+    | `nomic-embed-text` (solo inglés, control) | 261 MB, 768 dim. | ~30 frag./s | 8 / 10 / 0,90 | sin medir | sin medir |
+
+    La prueba fácil no distingue (hasta el modelo solo inglés acierta, por los términos técnicos compartidos). En la difícil, `qwen3-embedding` ordena algo mejor, pero da 0,65 a "hola, ¿qué tal?", por encima de varios fragmentos relevantes: con él no hay umbral que separe "no hay nada útil" de "sí lo hay", y el RAG automático metería ruido en cada saludo. `embeddinggemma` deja un hueco claro (relevantes desde 0,37, fuera de tema hasta 0,23), es el doble de rápido al indexar y ocupa poco en VRAM junto al modelo de chat.
+  - **Umbral inicial `RAG_MIN_SCORE=0.30`** (similitud coseno), entre ambos valores. Se ajustará con la batería.
+  - **ChromaDB embebido** en el proceso del backend (`PersistentClient`), en `data/rag/chroma/`, una colección por fuente con el modelo de embeddings anotado. Sin contenedor nuevo. Su API es síncrona: se llama con `asyncio.to_thread` (regla de todo async). Telemetría desactivada (`anonymized_telemetry=False`); la PR que lo integra comprueba que no abre conexiones salientes. Los embeddings los calcula el backend vía Ollama: las colecciones se crean con `embedding_function=None` y siempre con los vectores ya calculados (la función por defecto de Chroma descargaría un modelo ONNX de internet). La comprobación de que no hay conexiones salientes se hace también al indexar.
+  - Las rutas de las fuentes quedan dentro de `data/rag/sources/`, sin seguir enlaces simbólicos, y los fragmentos nunca se guardan en el mensaje del usuario ni viajan en el historial.
+  - **Fragmentos como datos** en el mensaje del usuario, delimitados y numerados (patrón de ADR-015), con una regla nueva en la capa base; nunca en el system prompt.
+  - **Fuentes públicas y privadas**: las privadas solo a modelos locales salvo el interruptor `rag_private_to_remote` (patrón de ADR-025).
+  - **Presupuesto**: hasta `RAG_MAX_TOKENS=2000` y `RAG_TOP_K=5`, descontados del historial (ADR-018).
+  - Cada respuesta guarda los fragmentos usados (sin texto), y su valoración y el export los copian (patrón de ADR-024/025).
+- **Consecuencias**:
+  - La comparativa es corta (10 preguntas, una tarjeta de 8 GB, dos modelos sin la prueba difícil): es una elección razonable, no definitiva. La validación de verdad va en la 4.3 con la batería (`--rag on|off`). Cambiar de modelo es cambiar `RAG_EMBED_MODEL` y reindexar (`rag-index`, ~12 minutos); el índice guarda con qué modelo se hizo y no mezcla vectores de modelos distintos.
+  - El modelo de embeddings comparte la GPU con el de chat (ADR-020). Con 593 MB cabe junto a `qwen3.5:9b` o `gemma4:12b` en los 12 GB del Acer; si no cupiera, Ollama los alterna y cada mensaje tarda más.
+  - `chromadb` arrastra muchas dependencias (onnxruntime, grpcio, opentelemetry, kubernetes…): la imagen del backend crece. Es el precio de usar una base vectorial conocida en vez de una a medida; se fija una versión con al menos dos semanas.
+  - Los fragmentos pueden traer payloads y texto imperativo (HackTricks): es una barrera de prompt, como la de los adjuntos y la memoria. Un fragmento no puede cerrar su bloque, pero puede intentar instrucciones.
+  - HackTricks está bajo CC BY-NC 4.0: uso personal y no comercial, contenido fuera del repo y cada cita enlaza a la página original.
