@@ -10,8 +10,9 @@ en Docker y no instalado en el host porque, con Docker Engine nativo (no Docker 
 backend lo alcanza por la red interna (`http://ollama:11434`) y Ollama solo se publica en
 `127.0.0.1`.
 
-Los comandos con `sudo` los ejecuta Void en el Acer. Se dan desde la carpeta del repo
-(`~/My-Txat_Bot`) salvo que se diga otra cosa.
+Los comandos con `sudo` los ejecuta Void en el Acer. Se dan desde la carpeta del repo salvo que se
+diga otra cosa. La carpeta puede estar donde se quiera: los ejemplos usan `~/My-Txat_Bot`, pero ni la
+guía ni los scripts (`scripts/update.sh`, `scripts/backup.sh`) dependen de esa ruta.
 
 ## 1. Comprobaciones previas
 
@@ -39,14 +40,22 @@ Los comandos con `sudo` los ejecuta Void en el Acer. Se dan desde la carpeta del
    Si da `could not select device driver "nvidia"`, instalar el toolkit siguiendo la guía oficial de
    NVIDIA ("Installing the NVIDIA Container Toolkit", repositorio apt), configurarlo para Docker con
    `sudo nvidia-ctk runtime configure --runtime=docker`, reiniciar Docker y repetir la prueba.
-5. Espacio en disco. Hacen falta unos 25 GB libres (imágenes ~3 GB, modelos ~15 GB, datos y copias):
+5. Espacio en disco. Hacen falta unos 25 GB libres, pero no todo va al mismo sitio: las imágenes
+   (~3 GB) y los modelos de Ollama (~15 GB, en un volumen de Docker) van al almacén de Docker
+   (`/var/lib/docker`), y los datos y las copias, al home. Si Docker usa el almacén de imágenes de
+   containerd (`docker info -f '{{.Driver}}'` dice `overlayfs` en vez de `overlay2`), las imágenes
+   van además a `/var/lib/containerd`. Comprobar los tres:
    ```bash
-   df -h ~
+   df -h ~ "$(docker info -f '{{.DockerRootDir}}')" /var/lib/containerd
    ```
+   Si `/var/lib/containerd` no existe, `df` lo dice y muestra los otros dos: se puede ignorar.
+   Si `/` es una partición pequeña y `/home` otra con espacio (habitual en Kali), mover el almacén
+   de Docker a `/home` **antes** de seguir: ver
+   [Anexo: mover el almacén de Docker a /home](#anexo-mover-el-almacén-de-docker-a-home).
 
 ## 2. Clonar el repo
 
-1. Clonar en el home del usuario:
+1. Clonar donde se quiera (aquí, en el home) y entrar en la carpeta:
    ```bash
    git clone https://github.com/Bitxogm/My-Txat_Bot.git ~/My-Txat_Bot && cd ~/My-Txat_Bot
    ```
@@ -92,6 +101,7 @@ X570.
    PROVIDER_GROQ_BASE_URL=https://api.groq.com/openai/v1
    PROVIDER_GROQ_API_KEY=gsk_…
    PROVIDER_GROQ_CONTEXT_TOKENS=6000
+   # PROVIDER_GROQ_MODELS=…                    # lista blanca opcional (ejemplo en backend/.env.example)
    ```
    `AUTH_USERNAME`, `AUTH_PASSWORD_HASH` y `SESSION_SECRET` se dejan vacíos.
    `APP_ENV=production` desactiva `/api/docs` y la tarjeta de acceso rápido de desarrollo (en Docker,
@@ -103,6 +113,15 @@ X570.
    modelo responde sin tu memoria, y el chat lo avisa. Encenderlo manda tu memoria a Groq en cada
    mensaje.
 
+**Cambios posteriores en `backend/.env` o `.env`**: `docker compose restart` **no** vuelve a leer
+el `env_file` ni el `.env` del Compose; el contenedor sigue con las variables de cuando se creó. Hay
+que recrearlo:
+```bash
+docker compose --profile ollama up -d backend
+```
+(con `.env`, p. ej. al cambiar `BIND_ADDR`, `docker compose --profile ollama up -d` sin nombrar el
+servicio). Si lo que cambia es `SESSION_SECRET`, se cierran todas las sesiones.
+
 ## 4. Publicar en la LAN
 
 1. IP de LAN del Acer (la de la interfaz con `UP`, p. ej. `192.168.1.x`):
@@ -112,9 +131,11 @@ X570.
 2. Ponerla en `.env` como `BIND_ADDR=<IP de LAN>`. Nunca `0.0.0.0` sin decidirlo: publicaría la app
    en todas las interfaces (incluidas VPN o Docker). El backend y Ollama siguen solo en `127.0.0.1`.
    Conviene fijar esa IP en el router (reserva DHCP), si no puede cambiar.
-3. Levantar todo, Ollama incluido:
+3. Bajar la imagen de Ollama más reciente y levantar todo, Ollama incluido. El `pull` explícito
+   importa si el Acer ya tenía una imagen `ollama/ollama` antigua en caché: `up` la reutilizaría y
+   los modelos nuevos fallarían al descargarse (ver "Problemas habituales", error 412):
    ```bash
-   docker compose --profile ollama up -d --build
+   docker compose --profile ollama pull ollama && docker compose --profile ollama up -d --build
    ```
 4. Estado de los servicios: `backend` y `frontend` deben salir `healthy` al cabo de unos segundos:
    ```bash
@@ -151,7 +172,9 @@ Con 12 GB de VRAM caben enteros `qwen3.5:9b` (~6,6 GB) y `gemma4:12b` (~8 GB), u
 El Qwen3.6 MoE (`qwen3.6:35b-a3b`, 22 GB) deja los expertos en la RAM: con 16 GB no cabe con holgura
 junto al sistema y Docker. Solo tras ampliar a 32 GB (`docs/roadmap.md`, "Despliegue en el Acer").
 
-1. Descargar el modelo por defecto:
+1. Descargar el modelo por defecto (si da `412` / "requires a newer version of Ollama", la imagen
+   de Ollama es antigua: repetir el `pull ollama` de la sección 4.3 y recrear con
+   `docker compose --profile ollama up -d ollama`):
    ```bash
    docker compose --profile ollama exec ollama ollama pull qwen3.5:9b
    ```
@@ -184,10 +207,11 @@ el Acer empieza limpio. Después de esto, la X570 vuelve a datos de prueba.
    docker compose --profile ollama stop backend
    ```
 3. Desde la **X570**, copiar `data/` al Acer. Es la carpeta `data/` de la raíz del repo; si el
-   `backend/.env` de la X570 apunta `DATABASE_URL` a otra ruta, usar esa (`acer` = nombre o IP del Acer en la LAN, usuario el del
-   Acer):
+   `backend/.env` de la X570 apunta `DATABASE_URL` a otra ruta, usar esa (`acer` = nombre o IP del
+   Acer en la LAN, usuario el del Acer; las rutas, las de cada repo, p. ej.
+   `~/Desktop/My-Txat_Bot` y `~/My-Txat_Bot`):
    ```bash
-   rsync -av --delete ~/Desktop/My-Txat_Bot/data/ <usuario>@<acer>:~/My-Txat_Bot/data/
+   rsync -av --delete <repo en la X570>/data/ <usuario>@<acer>:<repo en el Acer>/data/
    ```
    `--delete` deja `data/` del Acer igual que el de la X570: solo sirve si el Acer no tiene datos
    propios todavía.
@@ -236,43 +260,60 @@ el Acer empieza limpio. Después de esto, la X570 vuelve a datos de prueba.
 estarlo. La base se copia con `.backup` de SQLite, nunca copiando el fichero en caliente (con WAL, una
 copia directa puede salir incompleta). Las copias van fuera del repo y, mejor, a otro disco.
 
-1. Instalar el cliente de SQLite en el host:
+El script `scripts/backup.sh` del repo hace la copia diaria: base de datos con `.backup` y
+comprobación de integridad, `data/uploads` empaquetado, todo en `~/txat-backups/<AAAA-MM-DD>/`, y
+borra las copias diarias más antiguas conservando las 14 últimas (`TXAT_BACKUP_KEEP`). Las copias de
+`scripts/update.sh` (`<fecha>-antes-de-<etiqueta>`) no las toca. Encuentra el repo por su propia
+ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron incluido).
+
+1. Instalar el cliente de SQLite en el host (sin él usa `python3`, que Kali ya trae):
    ```bash
    sudo apt install -y sqlite3
    ```
-2. Crear el script de copia en `~/bin/txat-backup.sh`:
+2. Crear la carpeta de copias solo para el usuario (el script ya crea las copias nuevas con permisos
+   600/700; esto cierra también la carpeta y lo que hubiera de antes):
    ```bash
-   mkdir -p ~/bin ~/txat-backups && nano ~/bin/txat-backup.sh
+   mkdir -p ~/txat-backups && chmod 700 ~/txat-backups && chmod -R go-rwx ~/txat-backups
    ```
+3. Probarlo una vez a mano, desde la carpeta del repo. Debe terminar con `OK: copia en …` y crear la
+   carpeta del día con `txatbot.db` (y `uploads.tar.gz` si ya hay ficheros subidos):
    ```bash
-   #!/usr/bin/env bash
-   # Copia diaria de Txat: base SQLite consistente (.backup) + uploads; guarda las 14 últimas.
-   set -euo pipefail
-   umask 077   # la base guarda el hash de la contraseña y puede guardar el secreto de sesión
-   repo="$HOME/My-Txat_Bot"
-   dest="$HOME/txat-backups/$(date +%F)"
-   mkdir -p "$dest"
-   sqlite3 "$repo/data/txatbot.db" ".backup '$dest/txatbot.db'"
-   sqlite3 "$dest/txatbot.db" "PRAGMA integrity_check;" | grep -qx ok
-   if [ -d "$repo/data/uploads" ]; then tar -C "$repo/data" -czf "$dest/uploads.tar.gz" uploads; fi
-   ls -1d "$HOME"/txat-backups/????-??-?? | head -n -14 | xargs -r rm -r
+   scripts/backup.sh && ls -l ~/txat-backups/$(date +%F)
    ```
-3. Hacerlo ejecutable y cerrar los permisos de la carpeta de copias (el `umask 077` del script solo
-   protege las copias nuevas):
+   Repetirlo el mismo día sustituye la copia de ese día.
+4. Comprobar que cron está instalado y activo (en Kali no siempre viene activado). Debe decir
+   `active`:
    ```bash
-   chmod +x ~/bin/txat-backup.sh && chmod 700 ~/txat-backups && chmod -R go-rwx ~/txat-backups
+   systemctl is-active cron
    ```
-4. Probarlo una vez a mano y ver que crea la carpeta del día con `txatbot.db` (y `uploads.tar.gz` si
-   ya hay ficheros subidos):
+   Si no: `sudo apt install -y cron && sudo systemctl enable --now cron`.
+5. Programarlo cada día a las 04:00. La ruta del script es absoluta (cron no arranca en el repo):
+   sacarla con este comando, desde la carpeta del repo:
    ```bash
-   ~/bin/txat-backup.sh && ls -l ~/txat-backups/$(date +%F)
+   echo "0 4 * * * $PWD/scripts/backup.sh >> $HOME/txat-backups/backup.log 2>&1"
    ```
-5. Programarlo cada día a las 04:00 (añadir la línea `0 4 * * * $HOME/bin/txat-backup.sh` al editor
-   que se abre):
+   Y pegar la línea que imprime al final del editor que abre:
    ```bash
    crontab -e
    ```
-6. Llevar `~/txat-backups` a otro disco o equipo de vez en cuando (un disco USB, la X570): una copia en
+   Comprobar que ha quedado guardada:
+   ```bash
+   crontab -l | grep backup.sh
+   ```
+   Si el Acer está apagado a las 04:00, ese día no hay copia (cron no recupera las que se pierden):
+   elegir una hora a la que esté encendido.
+6. Comprobar que cron la ejecuta. Antes de esperar a la noche, probarlo con el entorno mínimo que
+   usa cron (sin el `PATH` ni la carpeta de la sesión), desde la carpeta del repo:
+   ```bash
+   env -i HOME="$HOME" PATH=/usr/bin:/bin "$PWD/scripts/backup.sh"
+   ```
+   Al día siguiente, el log debe tener una línea `OK` con la fecha de hoy y existir la carpeta del día:
+   ```bash
+   tail -n 3 ~/txat-backups/backup.log && ls ~/txat-backups
+   ```
+   Si no hay línea nueva, ver si cron la lanzó: `journalctl -u cron --since yesterday | grep backup`
+   (sale `CMD (…backup.sh…)` si la lanzó; entonces el error está en `backup.log`).
+7. Llevar `~/txat-backups` a otro disco o equipo de vez en cuando (un disco USB, la X570): una copia en
    el mismo disco no sirve si el disco falla. Las copias llevan el hash de la contraseña y quizá el
    secreto de sesión: en un disco FAT/exFAT pierden los permisos 600, así que mejor ext4 o un disco
    cifrado.
@@ -349,7 +390,8 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
 - [ ] "Exportar JSONL" en "Correcciones" descarga el fichero, y cada línea lleva `memories` con las
   memorias que tenía esa respuesta.
 - [ ] `docker compose --profile ollama ps`: los tres servicios `Up`, backend y frontend `healthy`.
-- [ ] La primera copia de seguridad existe en `~/txat-backups/`.
+- [ ] La primera copia de seguridad existe en `~/txat-backups/`, `crontab -l` tiene la línea de
+  `scripts/backup.sh` y, al día siguiente, `backup.log` tiene una línea `OK`.
 
 ## Problemas habituales
 
@@ -383,6 +425,14 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
 - **La API responde 503 `AUTH_NOT_CONFIGURED` y no sale el asistente.** El log del backend dice por
   qué: un `AUTH_PASSWORD_HASH` roto o sin `AUTH_USERNAME` en `backend/.env` (dejar los dos vacíos para
   usar el asistente) o un `SESSION_SECRET` de menos de 32 caracteres.
+- **Cambié `backend/.env` y el backend sigue igual.** `docker compose restart backend` no relee el
+  `env_file`: recrear con `docker compose --profile ollama up -d backend` (sección 3).
+- **`ollama pull` falla con `412` / "requires a newer version of Ollama".** La imagen de Ollama es
+  más antigua que el modelo (pasa si había una en caché de antes). Actualizarla y recrear el
+  contenedor; los modelos ya descargados se conservan (están en el volumen):
+  `docker compose --profile ollama pull ollama && docker compose --profile ollama up -d ollama`.
+- **Sin espacio (`no space left on device`) al construir o al bajar modelos.** El almacén de Docker
+  está en `/` y no en `/home`: ver el anexo siguiente.
 - **Groq responde `MODEL_RATE_LIMITED`.** Es el límite del plan gratuito; la app ofrece seguir con el
   modelo local. No es un fallo del despliegue.
 - **El modelo no tiene en cuenta la memoria.** En "Memoria", que la entrada esté activa y no
@@ -390,3 +440,60 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
   `groq/...`, el interruptor de la nube está apagado por defecto: responde sin memoria a propósito.
   Si es un modelo local, los modelos pequeños a veces la ignoran: probar con otra pregunta o con
   `gemma4:12b`.
+
+## Anexo: mover el almacén de Docker a /home
+
+Para cuando `/` se queda corta y `/home` tiene espacio (sección 1.5). Mueve imágenes, volúmenes
+(los modelos de Ollama) y contenedores; no toca el repo ni `data/`. Conviene hacerlo antes del primer
+`up`, cuando aún hay poco que copiar. Hace falta `rsync` (`sudo apt install -y rsync`).
+
+1. Parar Docker y containerd:
+   ```bash
+   sudo systemctl stop docker docker.socket containerd
+   ```
+2. Copiar el almacén de Docker a `/home` (con `-aHAX` se conservan dueños, enlaces y atributos):
+   ```bash
+   sudo rsync -aHAX /var/lib/docker/ /home/docker-data/
+   ```
+3. Indicar la nueva ruta en `/etc/docker/daemon.json`:
+   ```bash
+   sudo nano /etc/docker/daemon.json
+   ```
+   Añadir `"data-root"` **sin quitar** el bloque `runtimes.nvidia` que escribió `nvidia-ctk` en la
+   sección 1.4: sin él, Ollama pierde la GPU. Debe quedar así (el JSON no admite comas finales):
+   ```json
+   {
+     "data-root": "/home/docker-data",
+     "runtimes": {
+       "nvidia": {
+         "args": [],
+         "path": "nvidia-container-runtime"
+       }
+     }
+   }
+   ```
+4. Solo si Docker usa el almacén de containerd (`overlayfs` en la sección 1.5), mover también
+   `/var/lib/containerd`:
+   ```bash
+   sudo rsync -aHAX /var/lib/containerd/ /home/containerd/
+   ```
+   ```bash
+   sudo nano /etc/containerd/config.toml
+   ```
+   Poner `root = "/home/containerd"` en el nivel superior del fichero (antes de cualquier sección
+   `[...]`; si ya hay una línea `root =`, cambiarla). Si el fichero no existe, crearlo solo con esa
+   línea.
+5. Arrancar y comprobar la ruta, que las imágenes siguen y que la GPU funciona:
+   ```bash
+   sudo systemctl start containerd docker
+   ```
+   ```bash
+   docker info -f '{{.DockerRootDir}}' && docker images && docker run --rm --gpus all ubuntu nvidia-smi
+   ```
+   Debe decir `/home/docker-data`, listar las imágenes de antes y mostrar la RTX 3060.
+6. Solo cuando todo funcione (también `docker compose --profile ollama up -d` y la app), liberar
+   `/`. Es irreversible: borra la copia antigua.
+   ```bash
+   sudo rm -rf /var/lib/docker
+   ```
+   Y, si se hizo el paso 4, `sudo rm -rf /var/lib/containerd`.
