@@ -32,8 +32,12 @@ if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   die "uso: scripts/update.sh vX.Y.Z (la instancia de uso solo se actualiza a etiquetas)"
 fi
 
-REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || die "ejecútalo dentro del repositorio"
+# The repo is wherever this script lives: no fixed path like ~/My-Txat_Bot.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$REPO"
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$REPO no es un repositorio git"
+# shellcheck source=SCRIPTDIR/lib/sqlite.sh
+source "$REPO/scripts/lib/sqlite.sh"
 
 for cmd in git docker curl tar; do
   command -v "$cmd" >/dev/null || die "falta '$cmd'"
@@ -54,25 +58,6 @@ fi
 HEALTH_URL="http://127.0.0.1:${BACKEND_PORT:-8000}/api/health"
 DB="data/txatbot.db"
 DEST="$BACKUP_ROOT/$(date +%Y-%m-%d-%H%M%S)-antes-de-$TAG"
-
-sqlite_backup() {
-  if command -v sqlite3 >/dev/null; then
-    sqlite3 "$1" ".backup '$2'"
-  else
-    python3 -I -c 'import sqlite3, sys
-src, dst = sqlite3.connect(sys.argv[1]), sqlite3.connect(sys.argv[2])
-src.backup(dst); dst.close(); src.close()' "$1" "$2"
-  fi
-}
-
-sqlite_check() {
-  if command -v sqlite3 >/dev/null; then
-    sqlite3 "$1" "PRAGMA integrity_check;"
-  else
-    python3 -I -c 'import sqlite3, sys
-print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[0])' "$1"
-  fi
-}
 
 how_to_go_back() {
   cat >&2 <<HELP

@@ -7,6 +7,9 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Despliegue y documentación
+- `scripts/backup.sh` para la copia diaria de `data/` con cron; `scripts/update.sh` ya no depende de la ruta del repo. La guía del Acer comprueba el espacio del almacén de Docker (y cómo moverlo a `/home`), actualiza la imagen de Ollama antes de bajar modelos y explica que tras cambiar `backend/.env` hay que recrear con `up -d` (#75).
+
 ## [v0.2.0] - 2026-12-07
 
 Login sin tocar ficheros (spec `first-run-auth`, ADR-026): el usuario y la contraseña viven en la base
