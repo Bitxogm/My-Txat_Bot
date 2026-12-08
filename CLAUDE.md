@@ -82,8 +82,12 @@ Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; 
 
 ### Versiones
 - Etiquetas semánticas `vMAJOR.MINOR.PATCH` en `main`. Antes de 1.0: MINOR para funcionalidades o migraciones de base de datos, PATCH para fixes y documentación. La instancia de uso (Acer) solo se actualiza a etiquetas, con `scripts/update.sh <etiqueta>` (`docs/deploy-acer.md`).
-- **La etiqueta la crea Void**, nunca Claude: cuando quiere llevar al Acer lo que hay en `main`. Comando: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
-- Cada PR añade su línea en `CHANGELOG.md`, sección `[Sin publicar]`, con su número. Antes de etiquetar, Claude abre `chore(release): vX.Y.Z`, que pasa `[Sin publicar]` a `[vX.Y.Z] - fecha` y propone el número según lo que contiene.
+- Cada PR añade su línea en `CHANGELOG.md`, sección `[Sin publicar]`, con su número.
+- **Las releases las hace Claude enteras** cuando Void pide una versión:
+  1. PR `chore(release): vX.Y.Z` (rama `chore/release-vX.Y.Z`) que pasa `[Sin publicar]` a `[vX.Y.Z] - fecha`; el número sale de lo que contiene.
+  2. Avisar a Void y esperar a que la mergee (Claude nunca mergea).
+  3. Tras el merge, comprobar que la PR está en `MERGED` y: `git switch main && git pull && git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`. La etiqueta va sobre el commit de la release en `main`; nunca se mueve ni se borra una ya publicada.
+  4. Dar a Void el resumen para actualizar el Acer: `scripts/update.sh vX.Y.Z` y lo propio de la versión (variables nuevas, pasos manuales, cómo comprobarlo).
 
 `main` está protegida en GitHub (PR obligatoria, checks "Secret scan" y "Backend (Ruff + pytest)", historial lineal, solo squash merge).
 
