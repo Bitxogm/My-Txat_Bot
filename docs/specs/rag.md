@@ -1,6 +1,6 @@
 # Spec: RAG, base (Fase 4.1)
 
-Estado: borrador
+Estado: aprobada
 
 ## Objetivo
 
