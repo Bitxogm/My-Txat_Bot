@@ -7,8 +7,18 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+## [v0.2.1] - 2026-12-08
+
+Documentación y scripts del despliegue en el Acer, a partir del primer despliegue en el Kali. Sin
+cambios en la app ni migraciones.
+
+**Al actualizar desde v0.2.0** (`docs/deploy-acer.md`, sección 8): nada obligatorio. Recomendado:
+sustituir el `~/bin/txat-backup.sh` pegado a mano por `scripts/backup.sh` en el `crontab`
+(sección 7).
+
 ### Despliegue y documentación
 - `scripts/backup.sh` para la copia diaria de `data/` con cron; `scripts/update.sh` ya no depende de la ruta del repo. La guía del Acer comprueba el espacio del almacén de Docker (y cómo moverlo a `/home`), actualiza la imagen de Ollama antes de bajar modelos y explica que tras cambiar `backend/.env` hay que recrear con `up -d` (#75).
+- Las releases las hace Claude enteras, etiqueta incluida (#76).
 
 ## [v0.2.0] - 2026-12-07
 

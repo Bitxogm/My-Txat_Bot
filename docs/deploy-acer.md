@@ -340,7 +340,7 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
 ## 8. Actualizar
 
 El Acer solo se actualiza a **etiquetas de versión** (`vX.Y.Z`, ver `CHANGELOG.md`), nunca a `main`.
-Las crea Void cuando quiere llevar una versión al Acer.
+Las crea Claude al cerrar cada release, cuando Void la pide (`CLAUDE.md`, "Versiones").
 
 1. Ver qué cambia en la versión nueva:
    ```bash
