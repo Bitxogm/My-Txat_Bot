@@ -5,6 +5,7 @@ families (ADR-019).
 import ipaddress
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -314,8 +315,15 @@ class Settings(BaseSettings):
     def _build_rag_sources(self) -> "Settings":
         # A broken RAG source must not stop the app (the chat works without RAG): it is left
         # out and the reason logged at startup, like the other config warnings.
+        names = _csv(self.rag_sources.lower())
+        if names and not self._rag_sources_dir_is_inside_data():
+            self._config_warnings.append(
+                "RAG disabled: RAG_SOURCES_DIR must be a folder inside the database's folder"
+                " (data/), or the source paths would not be confined"
+            )
+            names = []
         seen: set[str] = set()
-        for name in _csv(self.rag_sources.lower()):
+        for name in names:
             try:
                 if name in seen:
                     raise ValueError("está repetida en RAG_SOURCES")
@@ -325,6 +333,14 @@ class Settings(BaseSettings):
                 self._config_warnings.append(f"RAG source {name!r} disabled: {exc}")
         object.__setattr__(self, "rag_source_variables", {})
         return self
+
+    def _rag_sources_dir_is_inside_data(self) -> bool:
+        database = self.database_url.removeprefix("sqlite:///")
+        if not database or database == ":memory:":
+            return False
+        data_dir = Path(database).parent.resolve()
+        sources_dir = Path(self.rag_sources_dir).resolve()
+        return sources_dir != data_dir and sources_dir.is_relative_to(data_dir)
 
     def _rag_source(self, name: str) -> RagSourceConfig:
         if not PROVIDER_NAME.fullmatch(name) or name in RESERVED_RAG_SOURCE_NAMES:

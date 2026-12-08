@@ -17,14 +17,14 @@ MIN_CHUNK_CHARS = 80
 HEADING_SEPARATOR = " > "
 
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
-_HEADING = re.compile(r"^(#{1,3})\s+(.+?)\s*#*\s*$")
-# mdbook directives: {{#ref}}...{{#endref}} blocks (link lists) and {{#include ...}} banners.
-_MDBOOK_REF = re.compile(r"\{\{#ref\}\}.*?\{\{#endref\}\}", re.DOTALL)
-_MDBOOK_DIRECTIVE = re.compile(r"\{\{#[^}]*\}\}")
-_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_HTML_IMAGE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
-_HEADING_ANCHOR = re.compile(r"\s*\{#[^}]*\}\s*$")
+# Source text is untrusted (a cloned repo): every pattern here is linear or bounded, never
+# nested or open-ended quantifiers that backtrack on hostile input (ReDoS). The heading's
+# trailing "#"s and the paired blocks are handled in Python instead of in the regex.
+_HEADING = re.compile(r"^(#{1,3})[ \t]+(.*)$")
+_MDBOOK_DIRECTIVE = re.compile(r"\{\{#[^}\n]{0,200}\}\}")
+_MARKDOWN_IMAGE = re.compile(r"!\[[^\]\n]{0,300}\]\([^)\n]{0,2000}\)")
+_HTML_IMAGE = re.compile(r"<img\b[^>]{0,2000}>", re.IGNORECASE)
+_HEADING_ANCHOR = re.compile(r"\{#[^}\n]{0,200}\}$")
 _BLANK_RUNS = re.compile(r"\n{3,}")
 
 
@@ -49,6 +49,23 @@ class Chunk:
     ordinal: int
 
 
+def _remove_between(text: str, start: str, end: str) -> str:
+    """Remove every start...end span with plain searches (linear); an unclosed start stays."""
+    parts: list[str] = []
+    position = 0
+    while True:
+        opening = text.find(start, position)
+        if opening == -1:
+            break
+        closing = text.find(end, opening + len(start))
+        if closing == -1:
+            break
+        parts.append(text[position:opening])
+        position = closing + len(end)
+    parts.append(text[position:])
+    return "".join(parts)
+
+
 def clean_markdown(text: str) -> str:
     """Remove what is not content: mdbook directives, HTML comments and images.
 
@@ -59,9 +76,9 @@ def clean_markdown(text: str) -> str:
         The markdown without those parts and with at most one blank line in a row.
     """
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = _MDBOOK_REF.sub("", text)
+    text = _remove_between(text, "{{#ref}}", "{{#endref}}")
     text = _MDBOOK_DIRECTIVE.sub("", text)
-    text = _HTML_COMMENT.sub("", text)
+    text = _remove_between(text, "<!--", "-->")
     text = _MARKDOWN_IMAGE.sub("", text)
     text = _HTML_IMAGE.sub("", text)
     return _BLANK_RUNS.sub("\n\n", text)
@@ -86,7 +103,9 @@ def _next_fence(fence: str | None, line: str) -> str | None:
 
 
 def _heading_text(raw: str) -> str:
-    return _HEADING_ANCHOR.sub("", raw).replace("*", "").replace("`", "").strip()
+    text = raw.strip().rstrip("#").strip()
+    text = _HEADING_ANCHOR.sub("", text)
+    return text.replace("*", "").replace("`", "").strip()
 
 
 def _sections(text: str) -> list[tuple[str, str]]:

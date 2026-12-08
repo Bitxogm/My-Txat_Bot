@@ -121,3 +121,26 @@ def test_public_url_follows_mdbook_paths() -> None:
         "https://book.hacktricks.wiki/en/linux/nfs%20no_root.html"
     )
     assert public_url("", "a.md") is None
+
+
+def test_hostile_input_is_chunked_quickly() -> None:
+    import time
+
+    hostile = [
+        "# a" + " " * 3000 + "x",
+        "{{#ref}}" + "x" * 240_000,
+        "<!--" + "y" * 240_000,
+        "![" + "z" * 200_000,
+        "![a](" + "z" * 200_000,
+        "<img " + "w" * 200_000,
+        "{{#" + "v" * 200_000,
+        "# " + "#" * 100_000 + " " * 100_000 + "x",
+    ]
+    for text in hostile:
+        started = time.perf_counter()
+        chunk(text)
+        assert time.perf_counter() - started < 1.0, text[:12]
+
+
+def test_trailing_hashes_are_removed_from_headings() -> None:
+    assert chunk(f"## Redis ##\n{FILLER}")[0].heading == "Redis"

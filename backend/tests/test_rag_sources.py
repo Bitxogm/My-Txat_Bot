@@ -135,6 +135,27 @@ def test_walk_reads_only_regular_markdown(sources: Path, tmp_path: Path) -> None
     assert len(files[0].sha256) == 64
 
 
+def test_walk_skips_hard_links(sources: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.md"
+    outside.write_text("FUERA")
+    os.link(outside, sources / "ht" / "hard.md")
+
+    assert list(iter_markdown_files(resolve_source_dir(sources, sources / "ht"))) == []
+
+
+@pytest.mark.parametrize("sources_dir", [".", "/", "./data"])
+def test_sources_dir_outside_data_disables_rag(
+    monkeypatch: pytest.MonkeyPatch, sources_dir: str
+) -> None:
+    monkeypatch.setenv("RAG_SOURCES", "notes")
+    monkeypatch.setenv("RAG_SOURCE_NOTES_PATH", "data/rag/sources/notes")
+
+    loaded = settings(rag_sources_dir=sources_dir)
+
+    assert loaded.rag_source_list == []
+    assert any("RAG_SOURCES_DIR" in w for w in loaded.config_warnings)
+
+
 def test_walk_decodes_invalid_utf8(sources: Path) -> None:
     (sources / "ht" / "bad.md").write_bytes(b"# T\n\xff\xfe texto")
 

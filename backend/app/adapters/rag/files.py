@@ -67,17 +67,18 @@ def resolve_source_dir(sources_dir: str | Path, source_path: str | Path) -> Path
     return folder
 
 
-def _read_regular(path: Path) -> bytes | None:
-    """Bytes of a regular file opened without following links; None if it isn't one or is
-    too big."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+def _read_regular(name: str, dir_fd: int) -> bytes | None:
+    """Bytes of a regular file of an open folder, opened without following links; None if it
+    isn't one, has other hard links (it could be a file from outside the folder) or is too big.
+    """
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
-        fd = os.open(path, flags)
+        fd = os.open(name, flags, dir_fd=dir_fd)
     except OSError:
         return None  # a link (ELOOP), a vanished file, no permission...
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1 or info.st_size > MAX_FILE_BYTES:
             return None
         with os.fdopen(fd, "rb") as handle:
             fd = -1
@@ -91,8 +92,11 @@ def _read_regular(path: Path) -> bytes | None:
 def iter_markdown_files(folder: Path) -> Iterator[MarkdownFile]:
     """Every readable markdown file of a resolved source folder, in path order.
 
+    Walks with directory file descriptors (``os.fwalk``) and opens each file relative to its
+    folder's descriptor, so a folder swapped for a link during the walk is not followed.
     Hidden entries (``.git``…) and symbolic links are skipped, files and folders alike; so are
-    files that aren't regular or are over ``MAX_FILE_BYTES`` (logged, without content).
+    files that aren't regular, have other hard links or are over ``MAX_FILE_BYTES`` (logged,
+    without content).
 
     Args:
         folder: The folder returned by :func:`resolve_source_dir`.
@@ -101,29 +105,24 @@ def iter_markdown_files(folder: Path) -> Iterator[MarkdownFile]:
         The markdown files.
     """
     skipped = 0
-    for current, dirnames, filenames in os.walk(folder, followlinks=False):
-        base = Path(current)
-        # In place, so os.walk doesn't descend: hidden folders and links to folders.
-        dirnames[:] = sorted(
-            d for d in dirnames if not d.startswith(".") and not (base / d).is_symlink()
-        )
+    for current, dirnames, filenames, dir_fd in os.fwalk(folder, follow_symlinks=False):
+        # In place, so fwalk doesn't descend into hidden folders (fwalk never follows links).
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        relative = Path(current).relative_to(folder)
         for name in sorted(filenames):
             if name.startswith(".") or not name.lower().endswith(".md"):
                 continue
-            path = base / name
-            if path.is_symlink():
-                skipped += 1
-                continue
-            data = _read_regular(path)
+            data = _read_regular(name, dir_fd)
             if data is None:
                 skipped += 1
                 continue
             yield MarkdownFile(
-                path=path.relative_to(folder).as_posix(),
+                path=(relative / name).as_posix(),
                 text=data.decode("utf-8", errors="replace"),
                 sha256=hashlib.sha256(data).hexdigest(),
             )
     if skipped:
         logger.warning(
-            "RAG source: %d markdown entries skipped (links, not regular or > 1 MB)", skipped
+            "RAG source: %d markdown entries skipped (links, not regular, hard links or > 1 MB)",
+            skipped,
         )
