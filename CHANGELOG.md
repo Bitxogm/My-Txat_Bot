@@ -7,6 +7,9 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Documentación y proceso
+- Fase 4 (Conocimiento): spec del RAG base (`docs/specs/rag.md`), ADR-027 (ChromaDB embebido, `embeddinggemma:300m` en Ollama, comparativa de modelos) y plan 4.1-4.5 en el roadmap (#77).
+
 ## [v0.2.1] - 2026-12-08
 
 Documentación y scripts del despliegue en el Acer, a partir del primer despliegue en el Kali. Sin

@@ -3,7 +3,7 @@
 Chatbot personal sobre Ollama (local), con proveedores compatibles con OpenAI opcionales (Groq en la nube, LM Studio en local; ADR-012, ADR-019), personalidad configurable y orientado a ayudar en labs/CTF autorizados. App de navegador (PWA), totalmente dockerizada.
 
 ## Fase actual
-**Fase 3 (personalización)**: memoria persistente aprobada por el usuario, valoraciones 👍/👎 y exportación del dataset para el fine-tuning. Fases 0-2 cerradas (chat, login, conversaciones, personalidades, catálogo OSINT, adjuntos de texto/PDF/imágenes y PWA). Después: Conocimiento (RAG), Kali y modelo propio. Detalle en `docs/roadmap.md`. Actualiza esta línea al cambiar de fase.
+**Fase 4 (conocimiento)**: RAG con citas, empezando por la 4.1 (spec `docs/specs/rag.md`, ADR-027): correcciones y HackTricks, embeddings en Ollama, ChromaDB embebido. Fases 0-3 cerradas salvo pendientes anotados en el roadmap (exportación para el fine-tuning, memoria propuesta por el modelo). Después: Kali y modelo propio. Detalle en `docs/roadmap.md`. Actualiza esta línea al cambiar de fase.
 
 ## Stack
 - **Backend**: Python 3.12, FastAPI (async), pydantic-settings, Ruff, pytest. SQLite (aiosqlite); ChromaDB solo con RAG. pypdf y Pillow para adjuntos, siempre en el proceso aislado.
