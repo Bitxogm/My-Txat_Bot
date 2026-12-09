@@ -9,6 +9,7 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ### Conocimiento (RAG)
 - Configuración de las fuentes del RAG (`RAG_*`, `RAG_SOURCE_<NOMBRE>_*`, privadas por defecto), troceado del markdown por encabezados y lectura de las carpetas confinada a `data/rag/sources/`, sin seguir enlaces simbólicos (#78).
+- Puerto de embeddings y adaptador sobre `/api/embed` de Ollama, con los prefijos de consulta y documento de cada familia de modelos y vectores validados y normalizados (#79).
 
 ### Documentación y proceso
 - Fase 4 (Conocimiento): spec del RAG base (`docs/specs/rag.md`), ADR-027 (ChromaDB embebido, `embeddinggemma:300m` en Ollama, comparativa de modelos) y plan 4.1-4.5 en el roadmap (#77).
