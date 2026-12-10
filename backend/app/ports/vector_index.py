@@ -1,0 +1,121 @@
+"""Port for the RAG vector index (ADR-027): one collection of fragments per source."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+Visibility = Literal["public", "private"]
+
+
+class IndexModelMismatchError(Exception):
+    """A source was indexed with another embeddings model: it must be rebuilt (rag-index)."""
+
+
+@dataclass(frozen=True)
+class IndexedFragment:
+    """A fragment stored in the index, with its vector.
+
+    Attributes:
+        id: Unique within its source (e.g. ``"net/ftp.md#3"``).
+        text: Fragment text.
+        vector: Normalized embedding of the text.
+        path: Relative path of its file (or the correction id) inside the source.
+        heading: Heading path.
+        url: Public URL, or "" if none.
+        visibility: Visibility when indexed. Retrieval also checks the current configuration
+            and keeps the most restrictive of both.
+        file_sha256: Hash of the file it came from, for incremental updates.
+        source_version: Commit of the source, or ``updated_at`` of a correction.
+    """
+
+    id: str
+    text: str
+    vector: list[float]
+    path: str
+    heading: str
+    url: str
+    visibility: Visibility
+    file_sha256: str
+    source_version: str
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    """A fragment found by a search.
+
+    Attributes:
+        source: Source name.
+        fragment_id: Its id in the source.
+        text: Fragment text.
+        path: Relative path of its file.
+        heading: Heading path.
+        url: Public URL, or "".
+        visibility: Visibility stored in the index.
+        source_version: Commit or ``updated_at`` it was indexed from.
+        score: Cosine similarity with the question, from -1 to 1.
+    """
+
+    source: str
+    fragment_id: str
+    text: str
+    path: str
+    heading: str
+    url: str
+    visibility: Visibility
+    source_version: str
+    score: float
+
+
+@dataclass(frozen=True)
+class SourceIndexInfo:
+    """What the index holds for a source.
+
+    Attributes:
+        source: Source name.
+        embed_model: Embeddings model its vectors were made with.
+        fragments: Number of fragments.
+    """
+
+    source: str
+    embed_model: str
+    fragments: int
+
+
+class VectorIndex(Protocol):
+    """Contract of the vector store. One collection per source, tagged with the embeddings
+    model: a source indexed with another model is never searched (its vectors aren't
+    comparable) until it is indexed again.
+    """
+
+    async def sources(self) -> list[SourceIndexInfo]:
+        """Sources in the index, with their model and size."""
+        ...
+
+    async def replace_source(
+        self, source: str, embed_model: str, fragments: Sequence[IndexedFragment]
+    ) -> None:
+        """Rebuild a source from scratch. Written aside and swapped in at the end, so a
+        failure leaves the previous collection as it was."""
+        ...
+
+    async def upsert(
+        self, source: str, embed_model: str, fragments: Sequence[IndexedFragment]
+    ) -> None:
+        """Add or replace fragments of a source (created if missing). Refuses a source
+        indexed with another model (raise IndexModelMismatchError)."""
+        ...
+
+    async def delete_paths(self, source: str, paths: Sequence[str]) -> None:
+        """Remove every fragment of these paths from a source; unknown paths are ignored."""
+        ...
+
+    async def file_hashes(self, source: str) -> dict[str, str]:
+        """``{path: file_sha256}`` of a source, to find what changed; empty if missing."""
+        ...
+
+    async def search(
+        self, sources: Sequence[str], embed_model: str, vector: Sequence[float], limit: int
+    ) -> list[SearchHit]:
+        """Most similar fragments across sources, best first, up to `limit`. Sources missing
+        or indexed with another model are skipped."""
+        ...
