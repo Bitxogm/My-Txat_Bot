@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import textwrap
@@ -153,8 +154,11 @@ def test_chroma_opens_no_network_connections(tmp_path: Path) -> None:
         print("ok")
         """
     )
+    # Would make Chroma export traces over OTLP/gRPC if its settings read the environment.
+    env = {**os.environ, "CHROMA_OTEL_COLLECTION_ENDPOINT": "http://192.0.2.1:4317"}
     done = subprocess.run(  # noqa: S603 - fixed script, current interpreter
         [sys.executable, "-c", script],
+        env=env,
         capture_output=True,
         text=True,
         timeout=120,
@@ -163,3 +167,17 @@ def test_chroma_opens_no_network_connections(tmp_path: Path) -> None:
 
     assert done.returncode == 0, done.stderr[-2000:]
     assert done.stdout.strip().endswith("ok")
+
+
+@pytest.mark.parametrize("name", ["x-rebuild", "Mayus", "", "a/b", "x" * 41])
+async def test_invalid_source_names_are_refused(index: ChromaVectorIndex, name: str) -> None:
+    with pytest.raises(ValueError):
+        await index.replace_source(name, MODEL, [])
+
+
+async def test_leftover_rebuilds_are_dropped(index: ChromaVectorIndex) -> None:
+    await index.replace_source("a", MODEL, [fragment("1.md", 0, [1.0, 0.0])])
+    index._client.create_collection("rag-gone-rebuild", embedding_function=None)
+
+    assert await index.drop_leftovers() == ["gone"]
+    assert [i.source for i in await index.sources()] == ["a"]

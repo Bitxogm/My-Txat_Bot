@@ -11,6 +11,7 @@ Ollama; Chroma's default embedding function would download an ONNX model.
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -38,8 +39,15 @@ _WRITE_BATCH = 1000
 
 T = TypeVar("T")
 
+# Same rule as RAG_SOURCES names (letters and digits): no "-", so a source can never be named
+# like another one's temporary collection ("rag-x-rebuild").
+_SOURCE_NAME = re.compile(r"^[a-z0-9]{1,40}$")
+_POSTHOG = "chromadb.telemetry.product.posthog.Posthog"
+
 
 def _collection_name(source: str) -> str:
+    if not _SOURCE_NAME.fullmatch(source):
+        raise ValueError(f"Nombre de fuente no válido para el índice: {source!r}")
     return f"{_PREFIX}{source}"
 
 
@@ -66,7 +74,18 @@ class ChromaVectorIndex:
         Path(path).mkdir(parents=True, exist_ok=True)
         self._client: ClientAPI = chromadb.PersistentClient(
             path=str(path),
-            settings=ChromaSettings(anonymized_telemetry=False, allow_reset=False),
+            # Chroma's settings also read CHROMA_* variables and a .env in the working directory
+            # (backend/.env here): fixed explicitly, so nothing there can turn on the OTLP
+            # exporter or load another telemetry class.
+            settings=ChromaSettings(
+                _env_file=None,  # type: ignore[call-arg]
+                anonymized_telemetry=False,
+                allow_reset=False,
+                chroma_otel_collection_endpoint="",
+                chroma_otel_collection_headers={},
+                chroma_product_telemetry_impl=_POSTHOG,
+                chroma_telemetry_impl=_POSTHOG,
+            ),
         )
         self._lock = asyncio.Lock()
 
@@ -142,6 +161,21 @@ class ChromaVectorIndex:
 
         await self._run(work)
         logger.info("RAG index: source %s rebuilt (%d fragments)", source, len(fragments))
+
+    async def drop_leftovers(self) -> list[str]:
+        def work() -> list[str]:
+            dropped: list[str] = []
+            for collection in self._client.list_collections():
+                name = collection.name
+                if name.startswith(_PREFIX) and name.endswith(_TEMPORARY_SUFFIX):
+                    self._client.delete_collection(name)
+                    dropped.append(name.removeprefix(_PREFIX).removesuffix(_TEMPORARY_SUFFIX))
+            return dropped
+
+        dropped = await self._run(work)
+        if dropped:
+            logger.warning("RAG index: dropped unfinished rebuilds of %s", ", ".join(dropped))
+        return dropped
 
     async def upsert(
         self, source: str, embed_model: str, fragments: Sequence[IndexedFragment]

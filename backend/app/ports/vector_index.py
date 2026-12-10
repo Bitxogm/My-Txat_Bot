@@ -98,6 +98,11 @@ class VectorIndex(Protocol):
         failure leaves the previous collection as it was."""
         ...
 
+    async def drop_leftovers(self) -> list[str]:
+        """Delete the temporary collections of rebuilds that died halfway (they may hold
+        private fragments of a source no longer configured). Returns their source names."""
+        ...
+
     async def upsert(
         self, source: str, embed_model: str, fragments: Sequence[IndexedFragment]
     ) -> None:
