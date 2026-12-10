@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "aiosqlite>=0.22.1",
     "argon2-cffi>=25.1.0",
+    "chromadb==1.5.9",
     "fastapi>=0.165.0",
     "httpx>=0.28.1",
     "itsdangerous>=2.2.0",
@@ -23,6 +24,11 @@ dev = [
     "pytest",
     "pytest-asyncio",
 ]
+
+[tool.uv]
+# Only versions published at least two weeks before (project rule for pinned dependencies).
+# Move the date forward on purpose when adding or upgrading a dependency.
+exclude-newer = "2026-11-25T00:00:00Z"
 
 [tool.ruff]
 line-length = 100
