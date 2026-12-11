@@ -3,6 +3,7 @@ attachments).
 """
 
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -21,6 +22,7 @@ from app.api.dependencies import (
     get_memory_repository,
     get_osint_source_repository,
     get_personality_repository,
+    get_rag,
     schedule_corrections_sync,
 )
 from app.api.generation import context_for
@@ -31,6 +33,7 @@ from app.core.config import Settings
 from app.core.errors import (
     AttachmentNotFoundError,
     BadRequestError,
+    ContextTooLongError,
     ConversationNotFoundError,
     ModelWithoutVisionError,
     PersonalityLockedError,
@@ -57,6 +60,12 @@ from app.domain.memory import MemorySnapshot, format_memory_block, sent_memories
 from app.domain.osint import format_osint_catalog, needs_osint_catalog
 from app.domain.personality import DEFAULT_PERSONALITY_ID, Personality
 from app.domain.prompts import BASE_PROMPT_VERSION, compose_system_prompt
+from app.domain.rag import (
+    PRIVATE_REPLY_OMITTED,
+    RagChunk,
+    format_fragments_block,
+    used_private_sources,
+)
 from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.feedback import FeedbackRepository
@@ -65,6 +74,8 @@ from app.ports.llm import LLMProvider
 from app.ports.memories import AppSettingsRepository, MemoryRepository
 from app.ports.osint_sources import OsintSourceRepository
 from app.ports.personalities import PersonalityRepository
+from app.rag.retrieval import retrieve
+from app.rag.runtime import RagRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +103,7 @@ class ConversationOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     personality: PersonalityRef | None
+    rag_enabled: bool
 
     @classmethod
     def of(cls, c: Conversation) -> "ConversationOut":
@@ -102,6 +114,7 @@ class ConversationOut(BaseModel):
             model=c.model,
             created_at=c.created_at,
             updated_at=c.updated_at,
+            rag_enabled=c.rag_enabled,
             # Conversations from before personalities existed have no snapshot name.
             personality=(
                 PersonalityRef(id=snap.id, name=snap.name, icon=snap.icon) if snap.name else None
@@ -129,6 +142,29 @@ class MessageFeedback(BaseModel):
         return cls(rating=f.rating, reasons=list(f.reasons), correction=f.correction)
 
 
+class RagSourceOut(BaseModel):
+    """A fragment a reply was sent, for its [n] citations (docs/specs/rag.md). No text: a
+    correction links to its rating by message id (``path``)."""
+
+    n: int
+    source: str
+    visibility: str
+    path: str
+    heading: str
+    url: str
+
+    @classmethod
+    def of(cls, c: RagChunk) -> "RagSourceOut":
+        return cls(
+            n=c.n,
+            source=c.source,
+            visibility=c.visibility,
+            path=c.path,
+            heading=c.heading,
+            url=c.url,
+        )
+
+
 class MessageOut(BaseModel):
     id: int
     role: Role
@@ -137,6 +173,8 @@ class MessageOut(BaseModel):
     created_at: datetime
     attachments: list[MessageAttachment] = []
     feedback: MessageFeedback | None = None
+    # The RAG fragments the reply was sent; None for user messages and older replies.
+    sources: list["RagSourceOut"] | None = None
 
     @classmethod
     def of(
@@ -152,6 +190,11 @@ class MessageOut(BaseModel):
             status=m.status,
             created_at=m.created_at,
             feedback=MessageFeedback.of(feedback) if feedback else None,
+            sources=(
+                [RagSourceOut.of(c) for c in m.generation.rag_chunks]
+                if m.generation and m.generation.rag_chunks is not None
+                else None
+            ),
             attachments=[
                 MessageAttachment(
                     id=a.id,
@@ -186,11 +229,13 @@ class ConversationPatch(BaseModel):
         | None
     ) = None
     personality_id: str | None = Field(default=None, pattern=PERSONALITY_ID_PATTERN)
+    # The composer's "Conocimiento" switch (RAG), always editable.
+    rag_enabled: bool | None = None
 
     @model_validator(mode="after")
     def _something_to_change(self) -> "ConversationPatch":
-        if self.title is None and self.personality_id is None:
-            raise ValueError("Indica title o personality_id")
+        if self.title is None and self.personality_id is None and self.rag_enabled is None:
+            raise ValueError("Indica title, personality_id o rag_enabled")
         return self
 
 
@@ -307,14 +352,15 @@ async def update_conversation(
     repo: Repo,
     personalities: Annotated[PersonalityRepository, Depends(get_personality_repository)],
 ) -> ConversationOut:
-    """Rename it, or change the personality of a draft (409 once it has a message)."""
+    """Rename it, turn its RAG on or off, or change the personality of a draft (409 once it
+    has a message)."""
     await _require(repo, conversation_id)
     if body.personality_id is not None:
         snapshot = await _snapshot(personalities, body.personality_id)
         if not await repo.set_personality_if_draft(conversation_id, snapshot):
             await _require(repo, conversation_id)  # deleted meanwhile -> 404, not 409
             raise PersonalityLockedError
-    updated = await repo.update(conversation_id, title=body.title)
+    updated = await repo.update(conversation_id, title=body.title, rag_enabled=body.rag_enabled)
     if updated is None:
         raise ConversationNotFoundError
     return ConversationOut.of(updated)
@@ -357,6 +403,8 @@ async def send_message(
     settings: Annotated[Settings, Depends(get_app_settings)],
     memories: Annotated[MemoryRepository, Depends(get_memory_repository)],
     app_settings: Annotated[AppSettingsRepository, Depends(get_app_settings_repository)],
+    feedback: Annotated[FeedbackRepository, Depends(get_feedback_repository)],
+    rag: Annotated[RagRuntime | None, Depends(get_rag)],
 ) -> StreamingResponse:
     """Save the user message, stream the reply (same SSE events as /api/chat) and save it.
 
@@ -403,6 +451,12 @@ async def send_message(
     system_prompt = compose_system_prompt(
         snapshot.system_prompt, reference, format_memory_block(injected)
     )
+    # RAG fragments (docs/specs/rag.md): private sources follow the same rule as the memory,
+    # with their own switch. They only go into what is sent, never into the stored message.
+    chunks: list[RagChunk] = []
+    allow_private = not remote or await app_settings.rag_private_to_remote()
+    if conversation.rag_enabled and rag is not None:
+        chunks = await retrieve(rag, body.content, settings, feedback, allow_private=allow_private)
 
     # File contents go inside the user's message as delimited DATA, never in the system prompt.
     by_message = _by_message(await attachments.list_for_conversation(conversation_id))
@@ -430,13 +484,33 @@ async def send_message(
         return tuple(loaded)
 
     turns: list[Turn] = []
+    # A reply written with private fragments may quote them: it doesn't go to a model that may
+    # not see them (a cloud model with the switch off), even as history.
+    hide_private = not allow_private
     for m in earlier:
         files = by_message.get(m.id, []) if m.role == "user" else []
-        turns.append(Turn(role=m.role, text=m.content, files=files, images=await images_of(files)))
-    current = Turn(role="user", text=body.content, files=sending, images=await images_of(sending))
+        text = m.content
+        if hide_private and m.generation and used_private_sources(m.generation.rag_chunks):
+            text = PRIVATE_REPLY_OMITTED
+        turns.append(Turn(role=m.role, text=text, files=files, images=await images_of(files)))
+    sending_images = await images_of(sending)
     # Shaped to the model's window BEFORE anything is stored: a message that can't fit is
-    # refused (400 CONTEXT_TOO_LONG) instead of failing at the model.
-    fitted = fit_history(system_prompt, turns, current, budget)
+    # refused (400 CONTEXT_TOO_LONG) instead of failing at the model. Fragments go before the
+    # history; if even the message doesn't fit with them, the least relevant go first.
+    while True:
+        current = Turn(
+            role="user",
+            text=format_fragments_block(chunks, body.content),
+            files=sending,
+            images=sending_images,
+        )
+        try:
+            fitted = fit_history(system_prompt, turns, current, budget)
+            break
+        except ContextTooLongError:
+            if not chunks:
+                raise
+            chunks = chunks[:-1]
     if fitted.dropped_turns or fitted.dropped_images or fitted.omitted_files:
         logger.info(
             "History fitted to %d tokens: %d turns dropped, %d images and %d files left out",
@@ -472,6 +546,7 @@ async def send_message(
         base_prompt_version=BASE_PROMPT_VERSION,
         # The same list that went into the prompt, not one read again later.
         memories=tuple(injected),
+        rag_chunks=tuple(replace(c, text="") for c in chunks),
     )
 
     async def save_reply(content: str, status: MessageStatus) -> int:
@@ -491,6 +566,7 @@ async def send_message(
         on_finish=save_reply,
         params=params,
         on_early_error=undo_turn,
+        sources=[RagSourceOut.of(c).model_dump() for c in chunks],
     )
     # Only once the model has started answering does the conversation take its model and title.
     await repo.update(

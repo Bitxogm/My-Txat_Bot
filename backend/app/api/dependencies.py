@@ -16,6 +16,7 @@ from app.ports.llm import LLMProvider
 from app.ports.memories import AppSettingsRepository, MemoryRepository
 from app.ports.osint_sources import OsintSourceRepository
 from app.ports.personalities import PersonalityRepository
+from app.rag.runtime import RagRuntime
 
 
 def get_llm_provider(request: Request) -> LLMProvider:
@@ -36,6 +37,12 @@ def get_conversation_repository(request: Request) -> ConversationRepository:
 def get_feedback_repository(request: Request) -> FeedbackRepository:
     repository: FeedbackRepository = request.app.state.feedback
     return repository
+
+
+def get_rag(request: Request) -> RagRuntime | None:
+    """The backend's RAG runtime, or None when the RAG is off (ADR-027)."""
+    rag: RagRuntime | None = getattr(request.app.state, "rag", None)
+    return rag
 
 
 def schedule_corrections_sync(request: Request) -> None:
