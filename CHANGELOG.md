@@ -12,6 +12,7 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 - Puerto de embeddings y adaptador sobre `/api/embed` de Ollama, con los prefijos de consulta y documento de cada familia de modelos y vectores validados y normalizados (#79).
 - Índice vectorial con ChromaDB 1.5.9 embebido en `data/rag/chroma` (una colección por fuente, reconstrucción con cambio al final, sin mezclar modelos de embeddings, sin telemetría ni conexiones salientes). La imagen del backend pasa de 191 MB a 617 MB (#80).
 - `app.cli rag-index` (desde cero, con cambio de colección al final) y `rag-update` (solo los ficheros cambiados o borrados), con progreso, tiempo y tamaño del índice; `scripts/rag-fetch-hacktricks.sh` clona solo el markdown de HackTricks al commit fijado (#81).
+- RAG: las correcciones de los 👎 son una fuente privada que el backend indexa en segundo plano al valorar, al borrar una conversación y al arrancar; el índice solo guarda su vector, nunca el texto. Cerrojo del índice entre el backend y `rag-index`/`rag-update`, que ahora se lanzan con el backend parado (#82).
 
 ### Documentación y proceso
 - Fase 4 (Conocimiento): spec del RAG base (`docs/specs/rag.md`), ADR-027 (ChromaDB embebido, `embeddinggemma:300m` en Ollama, comparativa de modelos) y plan 4.1-4.5 en el roadmap (#77).

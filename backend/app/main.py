@@ -39,6 +39,7 @@ from app.core.middleware import RequestContextMiddleware
 from app.domain.builtin_osint_sources import BUILTIN_OSINT_SOURCES
 from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
 from app.maintenance import sweep_stale_drafts
+from app.rag.runtime import start_rag
 
 logger = logging.getLogger(__name__)
 
@@ -85,10 +86,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.osint_sources = osint_repo
         # Before serving: import AUTH_* from .env and resolve the session secret (ADR-026).
         app.state.auth_service = await create_auth_service(settings, SqliteAuthRepository(db))
+        app.state.rag = await start_rag(settings, app.state.feedback)
         logger.info("Backend started (env=%s)", settings.app_env)
         try:
             yield
         finally:
+            if app.state.rag is not None:
+                await app.state.rag.close()
             await db.close()
             for http_client in clients:
                 await http_client.aclose()

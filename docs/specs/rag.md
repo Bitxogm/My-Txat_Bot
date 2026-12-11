@@ -30,7 +30,7 @@ ADR-027.
 
 | Fuente | Visibilidad | Qué se indexa | Cuándo se actualiza |
 | --- | --- | --- | --- |
-| Correcciones | Privada | Las valoraciones 👎 con texto de corrección: pregunta original + corrección (nunca la respuesta mala sola, para no recuperar lo que estaba mal) | Al guardar, editar o borrar la valoración, y al borrar su conversación |
+| Correcciones | Privada | Las valoraciones 👎 con texto de corrección: pregunta original + corrección (nunca la respuesta mala sola, para no recuperar lo que estaba mal). En el índice solo va su vector y el id del mensaje, nunca el texto (ver "Copias de seguridad") | En segundo plano, al guardar, editar o borrar la valoración, al borrar su conversación y al arrancar el backend |
 | HackTricks | Pública | El markdown de `src/` del repo oficial (`HackTricks-wiki/hacktricks`), fijado a un commit | Con `app.cli rag-update` tras subir el commit fijado en una PR |
 
 **HackTricks: licencia.** El texto original está bajo CC BY-NC 4.0 (página "HackTricks Values &
@@ -91,10 +91,21 @@ será otra entrada `RAG_SOURCE_<NOMBRE>_*` apuntando a su carpeta, sin tocar có
 ### Comandos
 
 ```bash
-scripts/rag-fetch-hacktricks.sh                         # en el host: clona o mueve el clon al commit fijado
-docker compose exec backend python -m app.cli rag-index [--source hacktricks]   # desde cero
-docker compose exec backend python -m app.cli rag-update [--source hacktricks]  # incremental
+scripts/rag-fetch-hacktricks.sh                         # en el host: clona de cero al commit fijado
+docker compose stop backend
+docker compose run --rm backend python -m app.cli rag-index [--source hacktricks]   # desde cero
+docker compose run --rm backend python -m app.cli rag-update [--source hacktricks]  # incremental
+docker compose up -d backend
 ```
+
+- Con el backend parado: Chroma no admite dos procesos escribiendo el mismo índice, y un proceso
+  con el cliente abierto no ve las colecciones que cambia otro. El backend toma un cerrojo
+  (`data/rag/chroma.lock`) al arrancar y lo mantiene; los comandos se niegan si está cogido y dicen
+  cómo lanzarlos. Si el backend arranca mientras un `rag-index` tiene el cerrojo, sigue sin RAG y lo
+  dice en el log. Las correcciones las indexa el backend solo; los comandos también las incluyen
+  (`--source corrections`). El cerrojo es un `flock`: con Docker Desktop el host y los contenedores
+  no se lo ven, así que los comandos van siempre con `docker compose run`, no con `uv run` en el host
+  mientras el backend del contenedor está en marcha (`docs/security.md`).
 
 - `rag-index` borra la colección y la rehace. `rag-update` compara la huella de cada fichero (o el
   `updated_at` de cada corrección) con la guardada y solo trocea y embebe lo que cambió; borra lo que
@@ -191,9 +202,13 @@ coinciden (se cambió `_VISIBILITY` sin reindexar), gana la más restrictiva.
 
 `data/rag/chroma/` está en `data/` y entra en las copias (`scripts/backup.sh` y
 `scripts/update.sh` lo empaquetan como `rag-index.tar.gz`). El SQLite interno de Chroma se copia
-con `.backup`, como la base de la app, no en caliente. Al borrar una corrección, su texto puede
-quedar en páginas libres de ese SQLite: `rag-update` lo compacta (`VACUUM`) tras borrar
-correcciones, para que la copia no se lleve restos. El clon de HackTricks no entra: se
+con `.backup`, como la base de la app, no en caliente. Chroma guarda cada escritura en un registro
+(`embeddings_queue`) que no purga al borrar, y ni `VACUUM` ni el `vacuum` de Chroma lo limpian
+(comprobado con 1.5.9): una corrección borrada se quedaría en el disco y en las copias. Por eso el
+índice de las correcciones no guarda su texto, solo el vector y el id del mensaje, y el texto se lee
+de la base de datos al recuperarlas (punto 4 de "En cada mensaje"). Cuando se borra alguna, la
+colección de correcciones se reconstruye (eso sí purga su registro) y se compacta el SQLite, así que
+tampoco queda su vector. El clon de HackTricks no entra: se
 recupera al commit fijado con `scripts/rag-fetch-hacktricks.sh`. Si una copia del índice saliera
 incompleta (se copia en caliente), `rag-index` lo rehace.
 
@@ -228,7 +243,8 @@ incompleta (se copia en caliente), `rag-index` lo rehace.
 ## Cómo probarlo a mano
 
 1. En el host: `scripts/rag-fetch-hacktricks.sh`. Después,
-   `docker compose exec backend python -m app.cli rag-index`. Anotar el tiempo y lo que ocupa
+   con el backend parado, `docker compose run --rm backend python -m app.cli rag-index` (ver
+   "Comandos"). Anotar el tiempo y lo que ocupa
    `data/rag/`.
 2. Nueva conversación con `qwen3.5:9b`, la pregunta de la P9: comprobar la respuesta, los [n] y la
    lista "Fuentes" con el enlace.

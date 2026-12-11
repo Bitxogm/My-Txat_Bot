@@ -6,7 +6,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -21,6 +21,7 @@ from app.api.dependencies import (
     get_memory_repository,
     get_osint_source_repository,
     get_personality_repository,
+    schedule_corrections_sync,
 )
 from app.api.generation import context_for
 from app.api.routes.chat import MAX_CONTENT_CHARS
@@ -321,6 +322,7 @@ async def update_conversation(
 
 @router.delete("/{conversation_id}", status_code=204)
 async def delete_conversation(
+    request: Request,
     conversation_id: ConversationId,
     repo: Repo,
     attachments: Attachments,
@@ -331,6 +333,7 @@ async def delete_conversation(
     keys = await attachments.storage_keys(conversation_id)
     if not await repo.delete(conversation_id):
         raise ConversationNotFoundError
+    schedule_corrections_sync(request)  # its ratings went with it
     for key in keys:
         try:
             await storage.delete(key)

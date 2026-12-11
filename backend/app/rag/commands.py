@@ -3,9 +3,11 @@
 Lives apart from app/cli.py so Chroma (a heavy import) only loads for these commands.
 """
 
+import asyncio
 import logging
 import os
 import sys
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TextIO
 
@@ -15,12 +17,24 @@ from app.adapters.ollama.embeddings import OllamaEmbedder
 from app.adapters.ollama.provider import build_chat_timeout
 from app.adapters.rag.chroma import ChromaVectorIndex
 from app.adapters.rag.files import RagSourceError
-from app.core.config import Settings
+from app.adapters.rag.lock import IndexBusyError, IndexLock
+from app.adapters.sqlite.database import connect, sqlite_path
+from app.adapters.sqlite.feedback import SqliteFeedbackRepository
+from app.core.config import RagSourceConfig, Settings
 from app.core.errors import ModelNotFoundError, ModelUnavailableError
 from app.ports.vector_index import IndexModelMismatchError
+from app.rag.corrections import CORRECTIONS, sync_corrections
 from app.rag.indexing import IndexReport, index_source
 
 logger = logging.getLogger(__name__)
+
+_BUSY = (
+    "El índice lo está usando otro proceso (el backend, o otro rag-index). Para el backend y"
+    " lánzalo aparte:\n"
+    "  docker compose stop backend\n"
+    "  docker compose run --rm backend python -m app.cli rag-index\n"
+    "  docker compose up -d backend"
+)
 
 
 def _duration(seconds: float) -> str:
@@ -46,10 +60,31 @@ def _megabytes(size: int) -> str:
     return f"{size / 1024 / 1024:.1f} MB"
 
 
+async def _report(
+    name: str, work: Coroutine[object, object, IndexReport], say: Callable[[str], None]
+) -> bool:
+    try:
+        report = await work
+    except RagSourceError as exc:
+        say(f"{name}: carpeta no válida ({exc}). Revisa RAG_SOURCE_*_PATH.")
+    except IndexModelMismatchError:
+        say(
+            f"{name}: está indexada con otro modelo de embeddings; reconstrúyela"
+            f" con rag-index --source {name}"
+        )
+    except (ModelNotFoundError, ModelUnavailableError) as exc:
+        say(f"{name}: {exc.message}. El índice anterior queda como estaba.")
+    else:
+        say(_summary(report))
+        return True
+    return False
+
+
 def _summary(report: IndexReport) -> str:
     kind = "desde cero" if report.full else "incremental"
     version = f", commit {report.source_version[:12]}" if report.source_version else ""
-    parts = [f"{report.files} ficheros"]
+    unit = "correcciones" if report.source == CORRECTIONS else "ficheros"
+    parts = [f"{report.files} {unit}"]
     if not report.full:
         parts.append(f"{report.changed} cambiados, {report.removed} borrados")
     parts.append(f"{report.fragments} fragmentos escritos")
@@ -59,12 +94,12 @@ def _summary(report: IndexReport) -> str:
 async def run(
     settings: Settings, *, full: bool, only: str | None = None, out: TextIO = sys.stdout
 ) -> int:
-    """Index the configured folder sources (all, or `only`) and print progress and a summary.
+    """Index the configured folder sources and the corrections (all, or `only`), with progress.
 
     Args:
         settings: Configuration (RAG_* and Ollama).
         full: True for rag-index (rebuild), False for rag-update (incremental).
-        only: Name of a single source, or None for all of RAG_SOURCES.
+        only: Name of a single source ("corrections" or one of RAG_SOURCES), or None for all.
         out: Where progress and results go.
 
     Returns:
@@ -80,17 +115,34 @@ async def run(
     if not settings.rag_index_dir_is_valid:
         say("RAG_INDEX_DIR debe ser una carpeta dentro de data/: no se indexa nada.")
         return 1
-    sources = settings.rag_source_list
+    folders = settings.rag_source_list
+    with_corrections = only in (None, CORRECTIONS)
     if only is not None:
-        sources = [s for s in sources if s.name == only]
-        if not sources:
-            names = ", ".join(s.name for s in settings.rag_source_list) or "ninguna"
-            say(f"La fuente {only!r} no está en RAG_SOURCES (configuradas: {names}).")
+        folders = [s for s in folders if s.name == only]
+        if not folders and not with_corrections:
+            names = ", ".join([CORRECTIONS] + [s.name for s in settings.rag_source_list])
+            say(f"La fuente {only!r} no existe (fuentes: {names}).")
             return 1
-    if not sources:
-        say("No hay fuentes en RAG_SOURCES (ver backend/.env.example, sección RAG).")
-        return 1
 
+    lock = IndexLock(settings.rag_index_dir)
+    try:
+        lock.acquire()
+    except IndexBusyError:
+        say(_BUSY)
+        return 1
+    try:
+        return await _index_all(settings, folders, with_corrections, full, say)
+    finally:
+        lock.release()
+
+
+async def _index_all(
+    settings: Settings,
+    folders: list[RagSourceConfig],
+    with_corrections: bool,
+    full: bool,
+    say: Callable[[str], None],
+) -> int:
     index = ChromaVectorIndex(settings.rag_index_dir)
     await index.drop_leftovers()
     status = 0
@@ -103,26 +155,31 @@ async def run(
         embedder = OllamaEmbedder(
             client, settings.rag_embed_model, keep_alive=settings.ollama_keep_alive
         )
-        for source in sources:
+        for source in folders:
             say(f"==> {source.name} ({source.visibility}) con {embedder.model}")
-            try:
-                report = await index_source(
+            if not await _report(
+                source.name,
+                index_source(
                     source, settings.rag_sources_dir, embedder, index, full=full, progress=say
-                )
-            except RagSourceError as exc:
-                say(f"{source.name}: carpeta no válida ({exc}). Revisa RAG_SOURCE_*_PATH.")
+                ),
+                say,
+            ):
                 status = 1
-            except IndexModelMismatchError:
-                say(
-                    f"{source.name}: está indexada con otro modelo de embeddings; reconstrúyela"
-                    f" con rag-index --source {source.name}"
-                )
-                status = 1
-            except (ModelNotFoundError, ModelUnavailableError) as exc:
-                say(f"{source.name}: {exc.message}. El índice anterior queda como estaba.")
-                status = 1
+        if with_corrections:
+            say(f"==> {CORRECTIONS} (private) con {embedder.model}")
+            database = Path(sqlite_path(settings.database_url))
+            if not await asyncio.to_thread(database.is_file):
+                say(f"{CORRECTIONS}: todavía no hay base de datos ({database}), nada que indexar.")
             else:
-                say(_summary(report))
+                db = await connect(str(database))
+                try:
+                    feedback = SqliteFeedbackRepository(db)
+                    if not await _report(
+                        CORRECTIONS, sync_corrections(feedback, embedder, index, full=full), say
+                    ):
+                        status = 1
+                finally:
+                    await db.close()
     size = folder_size(Path(settings.rag_index_dir))
     say(f"Índice: {_megabytes(size)} en {settings.rag_index_dir}")
     return status
