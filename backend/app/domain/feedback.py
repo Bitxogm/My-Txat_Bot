@@ -10,6 +10,7 @@ from datetime import date, datetime
 from typing import Literal, get_args
 
 from app.domain.memory import MemorySnapshot
+from app.domain.rag import RagChunk
 
 Rating = Literal[1, -1]
 FeedbackReason = Literal[
@@ -40,6 +41,8 @@ class TurnCopy:
     base_prompt_version: str | None
     # The memories the reply had (ADR-025): () none, None unknown (replies saved before).
     memories: tuple[MemorySnapshot, ...] | None = None
+    # The RAG fragments the reply was sent, without text: () none, None unknown (older replies).
+    rag_chunks: tuple[RagChunk, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
