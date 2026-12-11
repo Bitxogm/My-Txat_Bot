@@ -94,6 +94,7 @@ class SqliteMemoryRepository:
 
 
 _MEMORY_TO_REMOTE = "memory_to_remote"
+_RAG_PRIVATE_TO_REMOTE = "rag_private_to_remote"
 
 
 class SqliteAppSettingsRepository:
@@ -108,6 +109,21 @@ class SqliteAppSettingsRepository:
         ) as cursor:
             row = await cursor.fetchone()
         return row is not None and row["value"] == "true"
+
+    async def rag_private_to_remote(self) -> bool:
+        async with self._db.execute(
+            "SELECT value FROM app_settings WHERE key = ?", (_RAG_PRIVATE_TO_REMOTE,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return row is not None and row["value"] == "true"
+
+    async def set_rag_private_to_remote(self, enabled: bool) -> None:
+        await self._db.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (_RAG_PRIVATE_TO_REMOTE, "true" if enabled else "false"),
+        )
+        await self._db.commit()
 
     async def set_memory_to_remote(self, enabled: bool) -> None:
         await self._db.execute(

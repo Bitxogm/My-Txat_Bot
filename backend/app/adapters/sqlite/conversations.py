@@ -17,6 +17,7 @@ from app.domain.conversation import (
 )
 from app.domain.memory import MemoryCategory, MemorySnapshot
 from app.domain.personality import GenerationParams
+from app.domain.rag import RagChunk
 
 
 def _now() -> str:
@@ -30,6 +31,7 @@ def _conversation(row: aiosqlite.Row) -> Conversation:
         model=row["model"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
+        rag_enabled=bool(row["rag_enabled"]),
         personality=PersonalitySnapshot(
             id=row["personality_id"],
             name=row["personality_name"],
@@ -61,6 +63,47 @@ def memories_from_json(value: str | None) -> tuple[MemorySnapshot, ...] | None:
     )
 
 
+def rag_chunks_to_json(chunks: tuple[RagChunk, ...] | None) -> str | None:
+    """Stored form of the fragments a reply was sent: JSON without their text, or NULL."""
+    if chunks is None:
+        return None
+    return json.dumps(
+        [
+            {
+                "n": c.n,
+                "source": c.source,
+                "visibility": c.visibility,
+                "path": c.path,
+                "heading": c.heading,
+                "url": c.url,
+                "score": round(c.score, 4),
+                "source_version": c.source_version,
+            }
+            for c in chunks
+        ],
+        ensure_ascii=False,
+    )
+
+
+def rag_chunks_from_json(value: str | None) -> tuple[RagChunk, ...] | None:
+    """Inverse of rag_chunks_to_json: None stays None (unknown), "[]" is no fragments."""
+    if value is None:
+        return None
+    return tuple(
+        RagChunk(
+            n=int(c["n"]),
+            source=str(c["source"]),
+            visibility=str(c["visibility"]),
+            path=str(c["path"]),
+            heading=str(c["heading"]),
+            url=str(c["url"]),
+            score=float(c["score"]),
+            source_version=str(c["source_version"]),
+        )
+        for c in json.loads(value)
+    )
+
+
 def _message(row: aiosqlite.Row) -> StoredMessage:
     return StoredMessage(
         id=row["id"],
@@ -75,6 +118,7 @@ def _message(row: aiosqlite.Row) -> StoredMessage:
                 provider=row["provider"] or "",
                 base_prompt_version=row["base_prompt_version"] or "",
                 memories=memories_from_json(row["memories"]),
+                rag_chunks=rag_chunks_from_json(row["rag_chunks"]),
             )
             if row["model"]
             else None
@@ -174,13 +218,18 @@ class SqliteConversationRepository:
         return _conversation(row) if row else None
 
     async def update(
-        self, conversation_id: str, *, title: str | None = None, model: str | None = None
+        self,
+        conversation_id: str,
+        *,
+        title: str | None = None,
+        model: str | None = None,
+        rag_enabled: bool | None = None,
     ) -> Conversation | None:
         # updated_at tracks activity (new messages), so renaming doesn't reorder the list.
         await self._db.execute(
-            "UPDATE conversations SET title = COALESCE(?, title), model = COALESCE(?, model)"
-            " WHERE id = ?",
-            (title, model, conversation_id),
+            "UPDATE conversations SET title = COALESCE(?, title), model = COALESCE(?, model),"
+            " rag_enabled = COALESCE(?, rag_enabled) WHERE id = ?",
+            (title, model, None if rag_enabled is None else int(rag_enabled), conversation_id),
         )
         await self._db.commit()
         return await self.get(conversation_id)
@@ -226,7 +275,8 @@ class SqliteConversationRepository:
         gen = generation
         cursor = await self._db.execute(
             "INSERT INTO messages (conversation_id, role, content, status, created_at,"
-            " model, provider, base_prompt_version, memories) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " model, provider, base_prompt_version, memories, rag_chunks)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 conversation_id,
                 role,
@@ -237,6 +287,7 @@ class SqliteConversationRepository:
                 gen.provider if gen else None,
                 gen.base_prompt_version if gen else None,
                 memories_to_json(gen.memories) if gen else None,
+                rag_chunks_to_json(gen.rag_chunks) if gen else None,
             ),
         )
         await self._db.execute(

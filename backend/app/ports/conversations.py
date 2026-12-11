@@ -30,9 +30,14 @@ class ConversationRepository(Protocol):
         """One conversation, or None if it doesn't exist."""
 
     async def update(
-        self, conversation_id: str, *, title: str | None = None, model: str | None = None
+        self,
+        conversation_id: str,
+        *,
+        title: str | None = None,
+        model: str | None = None,
+        rag_enabled: bool | None = None,
     ) -> Conversation | None:
-        """Change the title and/or the model; None if the conversation doesn't exist."""
+        """Change the title, the model and/or the RAG switch; None if it doesn't exist."""
 
     async def delete(self, conversation_id: str) -> bool:
         """Delete it with its messages, files and ratings (cascade). False if it didn't exist."""

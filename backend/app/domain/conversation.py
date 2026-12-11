@@ -7,6 +7,7 @@ from typing import Literal
 from app.domain.chat import Role
 from app.domain.memory import MemorySnapshot
 from app.domain.personality import GenerationParams
+from app.domain.rag import RagChunk
 
 MessageStatus = Literal["done", "stopped", "error"]
 
@@ -42,6 +43,8 @@ class Conversation:
     created_at: datetime
     updated_at: datetime
     personality: PersonalitySnapshot = field(default_factory=PersonalitySnapshot)
+    # Look up RAG fragments for its messages (the composer's "Conocimiento" switch).
+    rag_enabled: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +57,9 @@ class Generation:
     # The memories injected into this reply (ADR-025): () when it had none (e.g. a cloud model
     # with the switch off), None for replies saved before this was recorded.
     memories: tuple[MemorySnapshot, ...] | None = None
+    # The RAG fragments it was sent, without their text (docs/specs/rag.md): () none, None for
+    # replies saved before this was recorded.
+    rag_chunks: tuple[RagChunk, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

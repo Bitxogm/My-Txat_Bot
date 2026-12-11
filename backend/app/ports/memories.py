@@ -42,3 +42,11 @@ class AppSettingsRepository(Protocol):
 
     async def set_memory_to_remote(self, enabled: bool) -> None:
         """Turn sending the memory to cloud models on or off."""
+        ...
+
+    async def rag_private_to_remote(self) -> bool:
+        """Whether private RAG sources (corrections...) also go to cloud models (off by default)."""
+        ...
+
+    async def set_rag_private_to_remote(self, enabled: bool) -> None:
+        """Turn sending private RAG sources to cloud models on or off."""
