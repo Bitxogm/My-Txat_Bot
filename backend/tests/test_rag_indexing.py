@@ -207,7 +207,7 @@ async def test_command_unknown_source(tmp_path: Path, monkeypatch: pytest.Monkey
     status = await commands.run(command_settings(tmp_path), full=True, only="nope", out=out)
 
     assert status == 1
-    assert "no está en RAG_SOURCES" in out.getvalue()
+    assert "no existe" in out.getvalue()
 
 
 async def test_command_reports_a_down_embeddings_model(
@@ -233,3 +233,43 @@ async def test_command_refuses_an_index_dir_outside_data(tmp_path: Path) -> None
 
     assert status == 1
     assert "RAG_INDEX_DIR" in out.getvalue()
+
+
+async def test_command_refuses_while_the_index_is_locked(
+    sources: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.adapters.rag.lock import IndexLock
+
+    monkeypatch.setenv("RAG_SOURCES", "hacktricks")
+    monkeypatch.setenv("RAG_SOURCE_HACKTRICKS_PATH", str(sources / "ht" / "src"))
+    settings = command_settings(tmp_path)
+    held = IndexLock(settings.rag_index_dir)
+    held.acquire()
+    out = io.StringIO()
+    try:
+        status = await commands.run(settings, full=True, out=out)
+    finally:
+        held.release()
+
+    assert status == 1
+    assert "docker compose stop backend" in out.getvalue()
+
+
+async def test_command_indexes_the_corrections_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.adapters.sqlite.database import connect
+
+    monkeypatch.setenv("RAG_SOURCES", "")
+    monkeypatch.setattr(commands, "OllamaEmbedder", lambda *a, **k: FakeEmbedder())
+    settings = command_settings(tmp_path)
+    out = io.StringIO()
+
+    assert await commands.run(settings, full=True, out=out) == 0
+    assert "corrections: todavía no hay base de datos" in out.getvalue()
+
+    db = await connect(str(tmp_path / "data" / "txatbot.db"))
+    await db.close()
+    out = io.StringIO()
+    assert await commands.run(settings, full=False, only="corrections", out=out) == 0
+    assert "corrections (desde cero): 0 correcciones" in out.getvalue()
