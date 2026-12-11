@@ -83,6 +83,25 @@
 - El export solo saca la valoración y su copia del turno: ni el system prompt, ni el contenido de los adjuntos (solo sus nombres), ni ids internos. Se descarga con `no-store`. U+2028, U+2029 y U+0085 van escapados para que cada valoración sea una sola línea también para lectores que parten por ellos.
 - Con un modelo de la nube, la pregunta y la respuesta ya salieron de la red al generarse; la valoración y la corrección no salen nunca (no llegan al modelo).
 
+## RAG: índice y correcciones (ADR-027)
+
+- Las correcciones de los 👎 son una fuente privada del índice (`data/rag/chroma/`), pero en el
+  índice solo va su vector y el id del mensaje: el texto se queda en SQLite y se lee al recuperar.
+  Chroma guarda cada escritura en un registro que no purga al borrar; por eso, cuando desaparece una
+  corrección, el backend reconstruye la colección de correcciones (lo que sí purga su registro) y
+  compacta el SQLite de Chroma (`VACUUM`). La clave de cambio es `updated_at`, no un hash del texto.
+- Riesgo aceptado: entre el borrado de una corrección y la sincronización (segundos; si Ollama está
+  caído, hasta que vuelva) su vector sigue en el disco. Un embedding se puede invertir en parte. Al
+  recuperar, cada corrección se comprueba contra la base de datos, así que nunca se envía una
+  borrada.
+- Para embeber, el texto de las correcciones va a `OLLAMA_BASE_URL`. Si Ollama está en otra
+  máquina, sale de esta: tenerlo en cuenta igual que con el chat.
+- Cerrojo del índice (`data/rag/chroma.lock`): el backend lo mantiene y `rag-index`/`rag-update` se
+  niegan si está cogido. Es un `flock`, que solo se ve dentro del mismo kernel: con Docker Desktop,
+  un comando lanzado en el host no ve el cerrojo del backend del contenedor. Los comandos se
+  lanzan siempre con `docker compose run` (backend parado), nunca en el host con el backend del
+  contenedor en marcha.
+
 ## PWA (ADR-017)
 - El service worker solo precachea el shell estático (HTML, JS, CSS, fuentes, iconos). **Nunca maneja `/api`**: no hay ninguna ruta de `runtimeCaching` y `/api/` está fuera del `navigateFallback`. Conversaciones, adjuntos, miniaturas y sesión siempre vienen de la red.
 - La API responde `Cache-Control: no-store` por defecto (middleware), también las miniaturas y el SSE: nada de la sesión queda en la caché HTTP del navegador. El logout añade `Clear-Site-Data: "cache"`, que solo actúa con HTTPS. Al cerrar sesión o caducar, el frontend borra cualquier caché que no sea el precache del shell.
