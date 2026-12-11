@@ -115,6 +115,10 @@ class VectorIndex(Protocol):
         """Rebuild a source from scratch in one go (``rebuild_source`` with a single batch)."""
         ...
 
+    async def compact(self) -> None:
+        """Rewrite the index's storage so rows already deleted leave no trace in free pages."""
+        ...
+
     async def drop_leftovers(self) -> list[str]:
         """Delete the temporary collections of rebuilds that died halfway (they may hold
         private fragments of a source no longer configured). Returns their source names."""

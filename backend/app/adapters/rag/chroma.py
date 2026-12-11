@@ -12,8 +12,9 @@ Ollama; Chroma's default embedding function would download an ONNX model.
 import asyncio
 import logging
 import re
+import sqlite3
 from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -46,6 +47,11 @@ _SOURCE_NAME = re.compile(r"^[a-z0-9]{1,40}$")
 _POSTHOG = "chromadb.telemetry.product.posthog.Posthog"
 
 
+def _sql_text(value: str) -> str:
+    """A SQL string literal (PRAGMA values can't be bound as parameters)."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 def _collection_name(source: str) -> str:
     if not _SOURCE_NAME.fullmatch(source):
         raise ValueError(f"Nombre de fuente no válido para el índice: {source!r}")
@@ -72,9 +78,10 @@ class ChromaVectorIndex:
     """VectorIndex implementation backed by an embedded, persistent ChromaDB."""
 
     def __init__(self, path: str | Path) -> None:
-        Path(path).mkdir(parents=True, exist_ok=True)
+        self._path = Path(path).resolve()
+        self._path.mkdir(parents=True, exist_ok=True)
         self._client: ClientAPI = chromadb.PersistentClient(
-            path=str(path),
+            path=str(self._path),
             # Chroma's settings also read CHROMA_* variables and a .env in the working directory
             # (backend/.env here): fixed explicitly, so nothing there can turn on the OTLP
             # exporter or load another telemetry class.
@@ -173,6 +180,17 @@ class ChromaVectorIndex:
     ) -> None:
         async with self.rebuild_source(source, embed_model) as rebuild:
             await rebuild.add(fragments)
+
+    async def compact(self) -> None:
+        def work() -> None:
+            # Own connection to Chroma's SQLite (it works with Chroma's client open). The temporary
+            # copy goes next to the index: /tmp is a 128 MB tmpfs in the container and the file
+            # is bigger with HackTricks.
+            with closing(sqlite3.connect(self._path / "chroma.sqlite3", timeout=30)) as db:
+                db.execute("PRAGMA temp_store_directory = " + _sql_text(str(self._path)))
+                db.execute("VACUUM")
+
+        await self._run(work)
 
     async def drop_leftovers(self) -> list[str]:
         def work() -> list[str]:
