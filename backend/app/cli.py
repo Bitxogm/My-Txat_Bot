@@ -10,6 +10,10 @@ uv run python -m app.cli eval --models qwen3.5:9b groq/openai/gpt-oss-120b [--th
                                          # answer battery (evals/questions.yaml) -> evals/reports/
 uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md
                                          # re-grade saved answers with the current checks
+uv run python -m app.cli rag-index [--source NOMBRE]
+                                         # RAG: rebuild the folder sources of RAG_SOURCES
+uv run python -m app.cli rag-update [--source NOMBRE]
+                                         # RAG: reindex only the files that changed
 uv run python -m app.cli hash-password   # DEPRECATED: prints AUTH_PASSWORD_HASH
 uv run python -m app.cli session-secret  # DEPRECATED: prints a random SESSION_SECRET
 """
@@ -492,6 +496,18 @@ def recheck_evals(reports: list[Path], questions_file: Path) -> int:
     return status
 
 
+def rag_index(full: bool, source: str | None, settings: Settings | None = None) -> int:
+    """rag-index / rag-update: index the RAG folder sources (app/rag/commands.py)."""
+    from app.rag.commands import run
+
+    try:
+        settings = settings or get_settings()
+    except ValidationError:
+        sys.stderr.write(_INVALID_SETTINGS)
+        return 1
+    return asyncio.run(run(settings, full=full, only=source))
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point of `python -m app.cli`; returns the process exit code."""
     parser = argparse.ArgumentParser(prog="python -m app.cli")
@@ -506,6 +522,12 @@ def main(argv: list[str] | None = None) -> int:
     dev.add_argument(
         "--force", action="store_true", help="Sustituir un usuario que no creó dev-login"
     )
+    for name, help_text in (
+        ("rag-index", "RAG: reconstruye desde cero las fuentes de RAG_SOURCES"),
+        ("rag-update", "RAG: reindexa solo los ficheros que han cambiado"),
+    ):
+        rag = sub.add_parser(name, help=help_text)
+        rag.add_argument("--source", help="Solo esta fuente (def.: todas)")
     ev = sub.add_parser("eval", help="Batería de evaluación de respuestas (evals/questions.yaml)")
     ev.add_argument(
         "--models", nargs="+", help="Modelos, p. ej. qwen3.5:9b lmstudio/<id> groq/<id>"
@@ -551,6 +573,8 @@ def main(argv: list[str] | None = None) -> int:
             args.only,
             None if args.memory == "off" else args.memory_file,
         )
+    if args.command in ("rag-index", "rag-update"):
+        return rag_index(args.command == "rag-index", args.source)
     if args.command == "reset-password":
         return reset_password(args.username)
     if args.command == "hash-password":

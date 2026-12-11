@@ -235,6 +235,8 @@ class Settings(BaseSettings):
     rag_sources: str = ""
     rag_source_variables: dict[str, str] = Field(default_factory=dict, exclude=True, repr=False)
     rag_sources_dir: str = "./data/rag/sources"
+    # ChromaDB's folder (ADR-027): inside data/, so it is in the backups.
+    rag_index_dir: str = "./data/rag/chroma"
     rag_embed_model: str = "embeddinggemma:300m"
     # Cosine similarity a fragment needs to be sent (ADR-027: relevant >= 0.37, off-topic <= 0.23
     # with embeddinggemma). Tuned with the eval battery (Phase 4.3).
@@ -316,7 +318,7 @@ class Settings(BaseSettings):
         # A broken RAG source must not stop the app (the chat works without RAG): it is left
         # out and the reason logged at startup, like the other config warnings.
         names = _csv(self.rag_sources.lower())
-        if names and not self._rag_sources_dir_is_inside_data():
+        if names and not self._is_inside_data(self.rag_sources_dir):
             self._config_warnings.append(
                 "RAG disabled: RAG_SOURCES_DIR must be a folder inside the database's folder"
                 " (data/), or the source paths would not be confined"
@@ -334,13 +336,19 @@ class Settings(BaseSettings):
         object.__setattr__(self, "rag_source_variables", {})
         return self
 
-    def _rag_sources_dir_is_inside_data(self) -> bool:
+    def _is_inside_data(self, folder: str) -> bool:
         database = self.database_url.removeprefix("sqlite:///")
         if not database or database == ":memory:":
             return False
         data_dir = Path(database).parent.resolve()
-        sources_dir = Path(self.rag_sources_dir).resolve()
-        return sources_dir != data_dir and sources_dir.is_relative_to(data_dir)
+        resolved = Path(folder).resolve()
+        return resolved != data_dir and resolved.is_relative_to(data_dir)
+
+    @property
+    def rag_index_dir_is_valid(self) -> bool:
+        """Whether RAG_INDEX_DIR is a folder inside the database's folder (data/), so the
+        index lands in the backups and never in the code or the system folders."""
+        return self._is_inside_data(self.rag_index_dir)
 
     def _rag_source(self, name: str) -> RagSourceConfig:
         if not PROVIDER_NAME.fullmatch(name) or name in RESERVED_RAG_SOURCE_NAMES:
