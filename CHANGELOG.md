@@ -7,6 +7,8 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+## [v0.3.0] - 2026-12-11
+
 ### Conocimiento (RAG)
 - Configuración de las fuentes del RAG (`RAG_*`, `RAG_SOURCE_<NOMBRE>_*`, privadas por defecto), troceado del markdown por encabezados y lectura de las carpetas confinada a `data/rag/sources/`, sin seguir enlaces simbólicos (#78).
 - Puerto de embeddings y adaptador sobre `/api/embed` de Ollama, con los prefijos de consulta y documento de cada familia de modelos y vectores validados y normalizados (#79).
