@@ -3,6 +3,8 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { attachmentContentUrl, type MessageFeedback } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { FeedbackButtons } from '@/features/feedback/feedback-buttons';
+import { citationLabels } from './sources';
+import { SourcesList } from './sources-list';
 import { RememberButton } from '@/features/memory/remember-button';
 import { AttachmentChip } from './attachment-chip';
 import { PendingReply } from './pending-reply';
@@ -40,6 +42,7 @@ export function MessageList({
   onRate,
   highlightId = null,
   onRemember,
+  onOpenCorrection,
 }: {
   messages: UiMessage[];
   loading?: boolean;
@@ -53,6 +56,8 @@ export function MessageList({
   highlightId?: number | null;
   /** "Recordar" on the user's messages: opens the memory form with that text (ADR-025). */
   onRemember?: (text: string) => void;
+  /** "Tu corrección" in a reply's sources: open that rating in "Correcciones". */
+  onOpenCorrection?: (messageId: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -160,7 +165,10 @@ export function MessageList({
                       // message falls back to plain text instead of blanking the whole app.
                       <ErrorBoundary fallback={<PlainText text={message.content} />}>
                         <Suspense fallback={<PlainText text={message.content} />}>
-                          <Markdown content={message.content} />
+                          <Markdown
+                            content={message.content}
+                            citations={citationLabels(message.sources)}
+                          />
                         </Suspense>
                       </ErrorBoundary>
                     ) : (
@@ -177,6 +185,9 @@ export function MessageList({
                   >
                     {note.text}
                   </span>
+                )}
+                {message.role === 'assistant' && message.sources && (
+                  <SourcesList sources={message.sources} onOpenCorrection={onOpenCorrection} />
                 )}
                 {onRemember && message.role === 'user' && message.content.trim() && (
                   <RememberButton onRemember={() => onRemember(message.content)} />

@@ -6,11 +6,13 @@ import {
   isAbortError,
   rateMessage,
   sendMessage,
+  setConversationRag,
   unrateMessage,
   type MessageAttachment,
   type MessageFeedback,
   type Conversation,
   type PersonalityRef,
+  type RagSource,
   type MessageStatus as StoredStatus,
   type StoredMessage,
 } from '@/lib/api';
@@ -31,6 +33,8 @@ export interface UiMessage {
   serverId?: number;
   /** Rating of an assistant reply (ADR-024). */
   feedback?: MessageFeedback | null;
+  /** RAG fragments an assistant reply was sent, for its [n] citations (docs/specs/rag.md). */
+  sources?: RagSource[];
 }
 
 /** Replies that can be rated: stored, finished or stopped, with text. */
@@ -93,6 +97,10 @@ export interface UseChat {
   stop: () => void;
   /** Rate a reply (null removes the rating). Optimistic; reverted and notified on failure. */
   rate: (localId: string, feedback: MessageFeedback | null) => Promise<boolean>;
+  /** The composer's "Conocimiento" switch (RAG) of the open conversation; on for a new chat. */
+  ragEnabled: boolean;
+  /** Saved on the conversation (a new chat keeps it until its first message creates it). */
+  setRagEnabled: (enabled: boolean) => Promise<void>;
 }
 
 // A stopped reply is saved by the server after the connection closes: look for it a few times.
@@ -108,6 +116,7 @@ function fromStored(message: StoredMessage): UiMessage | null {
     attachments: message.attachments ?? [],
     serverId: message.id,
     feedback: message.feedback ?? null,
+    sources: message.sources ?? undefined,
   };
 }
 
@@ -122,6 +131,10 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
   const streamRef = useRef<AbortController | null>(null);
   const loadRef = useRef<AbortController | null>(null);
   const conversationRef = useRef<string | null>(null);
+  const [ragEnabled, setRagState] = useState(true);
+  const ragRef = useRef(true);
+  // The last PATCH of the switch: a message waits for it, so it never goes out with the old value.
+  const ragSaving = useRef<Promise<unknown>>(Promise.resolve());
   // crypto.randomUUID needs a secure context, which plain-HTTP LAN access is not.
   const nextId = useRef(0);
   const onActivityRef = useRef(onActivity);
@@ -161,6 +174,8 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
     setPersonality(null);
     setMessages([]);
     setIsLoading(false);
+    ragRef.current = true;
+    setRagState(true);
   }, [select]);
 
   const open = useCallback(
@@ -177,6 +192,8 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
       try {
         const detail = await getConversation(id, controller.signal);
         setPersonality(detail.personality);
+        ragRef.current = detail.rag_enabled ?? true;
+        setRagState(ragRef.current);
         setMessages(detail.messages.map(fromStored).filter((m) => m !== null));
         return detail;
       } catch (error) {
@@ -202,6 +219,17 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
       setPersonality(created.personality);
       select(created.id);
       onActivityRef.current?.();
+      // Switched off before the first message: saved before that message is sent. If it fails,
+      // the switch shows what the server has (on) and this message is not sent.
+      if (!ragRef.current) {
+        try {
+          await setConversationRag(created.id, false);
+        } catch (error) {
+          ragRef.current = true;
+          setRagState(true);
+          throw error;
+        }
+      }
       return created.id;
     },
     [select],
@@ -299,6 +327,7 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
       let received = false;
       let failed: FailedSend | null = null;
       try {
+        await ragSaving.current;
         id = await createIfNeeded(model, personalityId);
         const body =
           attachments.length > 0
@@ -306,6 +335,7 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
             : { content: text, model };
         const result = await sendMessage(id, body, {
           signal: controller.signal,
+          onSources: (sources) => updateMessage(assistantId, (m) => ({ ...m, sources })),
           onToken: (token) => {
             received = true;
             updateMessage(assistantId, (m) => ({ ...m, content: m.content + token }));
@@ -316,6 +346,7 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
           status: 'done',
           serverId: result.messageId ?? undefined,
           feedback: null,
+          sources: result.sources ?? [],
         }));
       } catch (error) {
         if (isAbortError(error)) {
@@ -340,6 +371,25 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
     [createIfNeeded, findStoppedReply, updateMessage],
   );
 
+  const setRagEnabled = useCallback(async (enabled: boolean) => {
+    const previous = ragRef.current;
+    ragRef.current = enabled;
+    setRagState(enabled);
+    const id = conversationRef.current;
+    if (!id) return;
+    const save = setConversationRag(id, enabled);
+    ragSaving.current = save.catch(() => undefined);
+    try {
+      await save;
+    } catch (error) {
+      if (conversationRef.current === id) {
+        ragRef.current = previous;
+        setRagState(previous);
+      }
+      notifyError(error);
+    }
+  }, []);
+
   return {
     conversationId,
     personality,
@@ -353,5 +403,7 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
     send,
     stop,
     rate,
+    ragEnabled,
+    setRagEnabled,
   };
 }

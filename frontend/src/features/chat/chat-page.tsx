@@ -15,6 +15,7 @@ import { MemoryForm } from '@/features/memory/memory-form';
 import { MemoryPage } from '@/features/memory/memory-page';
 import type { MemorySaveResult } from '@/features/memory/use-memories';
 import { useMemoryToRemote } from '@/features/memory/use-memory-to-remote';
+import { useRagPrivateToRemote } from '@/features/feedback/use-rag-private-to-remote';
 import { OsintSourcesPage } from '@/features/osint-sources/osint-sources-page';
 import { PersonalitiesPage } from '@/features/personalities/personalities-page';
 import { PersonalitySelect } from '@/features/personalities/personality-select';
@@ -95,6 +96,8 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
   const [remembering, setRemembering] = useState<string | null>(null);
   // Read again when coming back to the chat: the switch lives on the memory page.
   const memoryToRemote = useMemoryToRemote(page ?? 'chat');
+  // Same for the private RAG sources: the switch lives on the corrections page.
+  const ragPrivateToRemote = useRagPrivateToRemote(page ?? 'chat');
 
   async function choosePersonality(personality: Personality) {
     const previous = personalityId;
@@ -212,6 +215,14 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
       memoryToRemote
         ? 'Modelo en la nube: tu memoria sale de tu red en cada mensaje.'
         : 'Modelo en la nube: responde sin tu memoria (puedes activarlo en Memoria).',
+    );
+  }
+  // docs/specs/rag.md: private sources (corrections) only go to the cloud if allowed.
+  if (isRemoteModel && chat.ragEnabled && ragPrivateToRemote !== null) {
+    notices.push(
+      ragPrivateToRemote
+        ? 'Modelo en la nube: tus correcciones salen de tu red cuando son relevantes.'
+        : 'Modelo en la nube: responde sin tus fuentes privadas (puedes activarlo en Correcciones).',
     );
   }
 
@@ -362,6 +373,7 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
               onRate={chat.rate}
               highlightId={highlight}
               onRemember={setRemembering}
+              onOpenCorrection={() => openPage('corrections')}
             />
             <Composer
               focusKey={`${chat.conversationId ?? 'new'}:${newChats}:${page ?? 'chat'}`}
@@ -393,6 +405,10 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
               }
               blockReason={blockReason}
               notice={notices}
+              knowledge={{
+                enabled: chat.ragEnabled,
+                onChange: (enabled) => void chat.setRagEnabled(enabled),
+              }}
             />
             <MemoryForm
               open={remembering !== null}

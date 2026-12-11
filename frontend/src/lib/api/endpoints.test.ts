@@ -45,11 +45,40 @@ describe('streamChat', () => {
       model: 'm',
       content: 'Hola',
       messageId: null,
+      sources: [],
     });
     expect(onToken.mock.calls).toEqual([['Ho'], ['la']]);
     const init = fetchMock.mock.calls[0][1];
     expect(init?.method).toBe('POST');
     expect(new Headers(init?.headers).get('Accept')).toBe('text/event-stream');
+  });
+
+  it('passes the RAG sources on before the tokens, keeping only well-formed ones', async () => {
+    mockFetch(
+      streamResponse([
+        'event: sources\ndata: {"sources": [{"n": 1, "source": "hacktricks", "visibility":' +
+          ' "public", "path": "ftp.md", "heading": "FTP", "url": "https://x.test/ftp"},' +
+          ' {"n": "2"}, null]}\n\n',
+        'event: token\ndata: {"content": "Ver [1]"}\n\n',
+        'event: done\ndata: {"model": "m"}\n\n',
+      ]),
+    );
+    const onSources = vi.fn();
+
+    const result = await streamChat(body, { onToken: vi.fn(), onSources });
+
+    const expected = [
+      {
+        n: 1,
+        source: 'hacktricks',
+        visibility: 'public',
+        path: 'ftp.md',
+        heading: 'FTP',
+        url: 'https://x.test/ftp',
+      },
+    ];
+    expect(onSources).toHaveBeenCalledWith(expected);
+    expect(result.sources).toEqual(expected);
   });
 
   it('throws the JSON error returned before the stream starts', async () => {
@@ -105,7 +134,7 @@ describe('conversation endpoints', () => {
 
     await expect(
       sendMessage('abc', { content: 'hola', model: 'm' }, { onToken: vi.fn() }),
-    ).resolves.toEqual({ model: 'm', content: 'ok', messageId: 42 });
+    ).resolves.toEqual({ model: 'm', content: 'ok', messageId: 42, sources: [] });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/conversations/abc/messages');
     expect(init?.body).toBe('{"content":"hola","model":"m"}');

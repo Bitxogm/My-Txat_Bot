@@ -10,6 +10,7 @@ import {
   deleteAttachment,
   deleteConversation,
   getConversation,
+  getRagPrivateToRemote,
   listAttachments,
   listConversations,
   listFeedback,
@@ -19,6 +20,7 @@ import {
   rateMessage,
   sendMessage,
   setConversationPersonality,
+  setConversationRag,
   unrateMessage,
   uploadAttachment,
   type Attachment,
@@ -51,6 +53,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listFeedback: vi.fn(),
   listMemories: vi.fn(),
   createMemory: vi.fn(),
+  setConversationRag: vi.fn(),
+  getRagPrivateToRemote: vi.fn(),
 }));
 vi.mock('@/lib/notify-error', () => ({ notifyError: vi.fn() }));
 
@@ -89,6 +93,7 @@ function conversation(id: string, title: string, model = 'a:7b'): Conversation {
     created_at: at,
     updated_at: at,
     personality: { id: 'builtin-pentester', name: 'Pentester', icon: 'crosshair' },
+    rag_enabled: true,
   };
 }
 
@@ -167,6 +172,11 @@ beforeEach(() => {
     limits: { max_active: 30, max_chars: 200, max_active_chars: 3000 },
     send_to_remote: false,
   });
+  vi.mocked(getRagPrivateToRemote).mockResolvedValue(false);
+  vi.mocked(setConversationRag).mockImplementation(async (id, enabled) => ({
+    ...conversation(id, 'Nueva', 'b:8b'),
+    rag_enabled: enabled,
+  }));
 });
 
 afterEach(() => {
@@ -449,6 +459,7 @@ describe('ChatPage personalities', () => {
     vi.mocked(setConversationPersonality).mockResolvedValue({
       ...conversation('n'.repeat(32), 'Nueva conversación'),
       personality: { id: 'builtin-pentester', name: 'Pentester', icon: 'crosshair' },
+      rag_enabled: true,
     });
     const { user } = await renderReady();
     await user.upload(
@@ -649,6 +660,64 @@ describe('ChatPage attachments', () => {
     const pending = await screen.findByRole('list', { name: 'Ficheros adjuntos' });
     expect(within(pending).getByText('pendiente.pdf')).toBeInTheDocument();
     expect(within(pending).queryByText('big.log')).not.toBeInTheDocument();
+  });
+
+  it('turning "Conocimiento" off in a new chat is saved before its first message', async () => {
+    vi.mocked(sendMessage).mockImplementation(
+      async (_id, _body, { onToken }: StreamChatOptions) => {
+        onToken('ok');
+        return { model: 'b:8b', content: 'ok' };
+      },
+    );
+    const { user } = await renderReady();
+    const knowledge = screen.getByRole('button', { name: 'Conocimiento' });
+    expect(knowledge).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(knowledge);
+    await user.type(messageBox(), 'hola{Enter}');
+
+    await screen.findByText('ok');
+    expect(knowledge).toHaveAttribute('aria-pressed', 'false');
+    expect(setConversationRag).toHaveBeenCalledWith('n'.repeat(32), false);
+    expect(vi.mocked(setConversationRag).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(sendMessage).mock.invocationCallOrder[0],
+    );
+  });
+
+  it('shows the cited sources of a reply', async () => {
+    vi.mocked(sendMessage).mockImplementation(
+      async (_id, _body, { onToken, onSources }: StreamChatOptions) => {
+        const sources = [
+          {
+            n: 1,
+            source: 'hacktricks',
+            visibility: 'public',
+            path: 'ftp.md',
+            heading: 'FTP',
+            url: 'https://x.test/ftp',
+          },
+        ];
+        onSources?.(sources);
+        onToken('Mira [1]');
+        return { model: 'b:8b', content: 'Mira [1]', sources };
+      },
+    );
+    const { user } = await renderReady();
+
+    await user.type(messageBox(), 'ftp{Enter}');
+
+    expect(await screen.findByText('Fuentes (1)')).toBeInTheDocument();
+    expect(await screen.findByTitle('[1] hacktricks · FTP')).toHaveTextContent('[1]');
+  });
+
+  it('warns that a cloud model answers without the private sources', async () => {
+    vi.mocked(listModels).mockResolvedValue({
+      models: [{ ...MODELS.models[0], name: 'groq/llama', remote: true }],
+      default_model: 'groq/llama',
+    });
+    await renderReady();
+
+    expect(await screen.findByText(/responde sin tus fuentes privadas/)).toBeInTheDocument();
   });
 
   it('warns that files leave the network with a cloud model', async () => {
