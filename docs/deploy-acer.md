@@ -192,6 +192,55 @@ junto al sistema y Docker. Solo tras ampliar a 32 GB (`docs/roadmap.md`, "Despli
    docker compose --profile ollama exec ollama ollama ps
    ```
 
+## 5b. Conocimiento (RAG)
+
+Desde v0.3.0 (`docs/specs/rag.md`, ADR-027). Opcional: sin índice, el chat funciona igual y
+`/api/health` dice `"rag":"off"`. Los comandos que tocan el índice van con el backend parado (el
+backend lo bloquea mientras corre, `data/rag/chroma.lock`).
+
+1. Descargar el modelo de embeddings (~600 MB; comparte la GPU con el del chat y Ollama los cambia
+   solo):
+   ```bash
+   docker compose --profile ollama exec ollama ollama pull embeddinggemma:300m
+   ```
+2. Añadir a `backend/.env` la fuente de HackTricks (el resto de `RAG_*` tiene valores por defecto,
+   ver `backend/.env.example`):
+   ```bash
+   RAG_SOURCES=hacktricks
+   RAG_SOURCE_HACKTRICKS_PATH=./data/rag/sources/hacktricks/src
+   RAG_SOURCE_HACKTRICKS_VISIBILITY=public
+   RAG_SOURCE_HACKTRICKS_URL=https://book.hacktricks.wiki/en/{path}.html
+   ```
+3. Bajar HackTricks (solo el markdown, ~30 MB, al commit fijado). Se ejecuta en el host, no en el
+   contenedor:
+   ```bash
+   scripts/rag-fetch-hacktricks.sh
+   ```
+4. Indexar con el backend parado (en la X570 tardó ~12 min con una GTX 1070: ~18 700 fragmentos,
+   ~220 MB en `data/rag/`; en la 3060 debería tardar menos):
+   ```bash
+   docker compose --profile ollama stop backend
+   docker compose --profile ollama run --rm backend python -m app.cli rag-index
+   docker compose --profile ollama up -d backend
+   ```
+5. Comprobar que el backend lo ha abierto (debe responder `"rag":"on"`; `"reindex"` = un índice
+   hecho con otro modelo de embeddings, repetir el paso 4):
+   ```bash
+   curl -s http://127.0.0.1:8000/api/health
+   ```
+6. En la app, una conversación nueva con `qwen3.5:9b`: «¿Cómo exploto vsftpd 2.3.4?». La respuesta
+   lleva citas `[n]` y «Fuentes (N)» con enlaces a HackTricks. Las correcciones de los 👎 se
+   indexan solas en segundo plano.
+7. Opcional, la batería con y sin RAG (también con el backend parado):
+   ```bash
+   docker compose --profile ollama stop backend
+   docker compose --profile ollama run --rm backend python -m app.cli eval --models qwen3.5:9b --only 9 --rag on
+   docker compose --profile ollama up -d backend
+   ```
+
+Para subir de versión HackTricks (cuando una PR cambie el commit fijado): paso 3 y, con el backend
+parado, `rag-update` en lugar de `rag-index`.
+
 ## 6. Traer los datos de la X570 (opcional, una sola vez)
 
 Solo si se quieren conservar en el Acer las conversaciones, valoraciones y ficheros de la X570. Si no,
@@ -261,7 +310,8 @@ estarlo. La base se copia con `.backup` de SQLite, nunca copiando el fichero en 
 copia directa puede salir incompleta). Las copias van fuera del repo y, mejor, a otro disco.
 
 El script `scripts/backup.sh` del repo hace la copia diaria: base de datos con `.backup` y
-comprobación de integridad, `data/uploads` empaquetado, todo en `~/txat-backups/<AAAA-MM-DD>/`, y
+comprobación de integridad, `data/uploads` y el índice del RAG (`rag-index.tar.gz`, si existe)
+empaquetados, todo en `~/txat-backups/<AAAA-MM-DD>/`, y
 borra las copias diarias más antiguas conservando las 14 últimas (`TXAT_BACKUP_KEEP`). Las copias de
 `scripts/update.sh` (`<fecha>-antes-de-<etiqueta>`) no las toca. Encuentra el repo por su propia
 ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron incluido).
@@ -332,6 +382,10 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```bash
    rm -rf data/uploads && tar -C data -xzf ~/txat-backups/2026-12-01/uploads.tar.gz
    ```
+   Y el índice del RAG, si la copia lo tiene (si sale incompleto, `rag-index` lo rehace):
+   ```bash
+   rm -rf data/rag/chroma && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
+   ```
 4. Arrancar y comprobar en la app:
    ```bash
    docker compose --profile ollama up -d backend
@@ -346,11 +400,12 @@ Las crea Claude al cerrar cada release, cuando Void la pide (`CLAUDE.md`, "Versi
    ```bash
    git fetch --tags && git tag -l 'v*' && less CHANGELOG.md
    ```
-2. Actualizar con el script. Hace una copia de `data/` (SQLite con `.backup` y los ficheros subidos)
+2. Actualizar con el script. Hace una copia de `data/` (SQLite con `.backup`, los ficheros subidos
+   y el índice del RAG)
    en `~/txat-backups/<fecha>-antes-de-<etiqueta>/`, pasa a la etiqueta, reconstruye los
    contenedores y espera a que `/api/health` responda:
    ```bash
-   scripts/update.sh v0.2.0
+   scripts/update.sh v0.3.0
    ```
    Las migraciones de SQLite se aplican solas al arrancar el backend. El script nunca borra copias.
 3. Si falla (etiqueta inexistente, cambios locales, contenedores que no levantan o healthcheck que no
