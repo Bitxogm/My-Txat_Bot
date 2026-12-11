@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { PaperclipIcon, SendHorizontalIcon, SquareIcon } from 'lucide-react';
+import { BookOpenIcon, PaperclipIcon, SendHorizontalIcon, SquareIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { AttachmentChip } from './attachment-chip';
@@ -36,6 +36,8 @@ interface ComposerProps {
   banner?: ReactNode;
   /** The input takes the focus on mount and every time this value changes (new chat, open). */
   focusKey?: string;
+  /** The "Conocimiento" switch (RAG, docs/specs/rag.md). Omit to hide it. */
+  knowledge?: { enabled: boolean; onChange: (enabled: boolean) => void };
 }
 
 export function Composer({
@@ -54,6 +56,7 @@ export function Composer({
   onDraftChange,
   banner = null,
   focusKey,
+  knowledge,
 }: ComposerProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   // Also when it becomes enabled: at first it waits for the model list.
@@ -148,6 +151,24 @@ export function Composer({
                 <PaperclipIcon />
               </Button>
             </>
+          )}
+          {knowledge && (
+            <Button
+              type="button"
+              variant={knowledge.enabled ? 'secondary' : 'ghost'}
+              size="icon-lg"
+              onClick={() => knowledge.onChange(!knowledge.enabled)}
+              disabled={isStreaming}
+              aria-pressed={knowledge.enabled}
+              aria-label="Conocimiento"
+              title={
+                knowledge.enabled
+                  ? 'Conocimiento activado: cada mensaje busca en la documentación y tus correcciones'
+                  : 'Conocimiento desactivado: esta conversación responde sin documentación'
+              }
+            >
+              <BookOpenIcon className={knowledge.enabled ? undefined : 'opacity-50'} />
+            </Button>
           )}
           <label htmlFor="composer" className="sr-only">
             Mensaje

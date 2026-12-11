@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { DownloadIcon, MessageSquareIcon, Trash2Icon } from 'lucide-react';
 import {
   AlertDialog,
@@ -15,7 +15,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
-import type { Feedback, FeedbackFilters, FeedbackReason } from '@/lib/api';
+import { Switch } from '@/components/ui/switch';
+import {
+  getRagPrivateToRemote,
+  isAbortError,
+  setRagPrivateToRemote,
+  type Feedback,
+  type FeedbackFilters,
+  type FeedbackReason,
+} from '@/lib/api';
+import { notifyError } from '@/lib/notify-error';
 import { FeedbackButtons } from './feedback-buttons';
 import { REASON_LABELS, REASONS } from './reasons';
 import { useCorrections, type UseCorrections } from './use-corrections';
@@ -97,8 +106,9 @@ export function CorrectionsView({
           <div>
             <h1 className="text-lg font-semibold">Correcciones</h1>
             <p className="text-muted-foreground text-sm">
-              Las valoraciones de las respuestas. El modelo no las ve todavía: se usarán para el
-              RAG, la batería de evaluación y el entrenamiento.
+              Las valoraciones de las respuestas. Las correcciones de los 👎 entran en el
+              conocimiento del chat (se citan como «Tu corrección») y servirán para la batería de
+              evaluación y el entrenamiento.
             </p>
           </div>
           <Button variant="outline" onClick={() => void store.download()}>
@@ -106,6 +116,8 @@ export function CorrectionsView({
             Exportar JSONL
           </Button>
         </div>
+
+        <PrivateSourcesSwitch />
 
         <form
           aria-label="Filtros"
@@ -329,5 +341,51 @@ function CorrectionCard({
         <TextColumn title="Corrección" text={item.correction ?? ''} empty="Sin corrección" />
       </div>
     </article>
+  );
+}
+
+/** "Enviar mis fuentes privadas a modelos de la nube" (docs/specs/rag.md, off by default). */
+function PrivateSourcesSwitch() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getRagPrivateToRemote(controller.signal).then(setEnabled, (error: unknown) => {
+      if (!isAbortError(error)) notifyError(error);
+    });
+    return () => controller.abort();
+  }, []);
+
+  async function change(next: boolean) {
+    setSaving(true);
+    try {
+      setEnabled(await setRagPrivateToRemote(next));
+    } catch (error) {
+      notifyError(error);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex items-start gap-3 rounded-lg border p-3">
+      <Switch
+        id="rag-private-to-remote"
+        checked={enabled ?? false}
+        disabled={enabled === null || saving}
+        onCheckedChange={(next) => void change(next)}
+      />
+      <div className="grid gap-0.5">
+        <Label htmlFor="rag-private-to-remote">
+          Enviar mis fuentes privadas a modelos de la nube
+        </Label>
+        <p className="text-muted-foreground text-xs">
+          {enabled
+            ? 'Activado: con un modelo de la nube (groq/…), las correcciones relevantes salen de tu red.'
+            : 'Desactivado: los modelos de la nube responden sin tus correcciones. Los locales las reciben siempre.'}
+        </p>
+      </div>
+    </div>
   );
 }
