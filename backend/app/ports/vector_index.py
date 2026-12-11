@@ -1,6 +1,7 @@
 """Port for the RAG vector index (ADR-027): one collection of fragments per source."""
 
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -81,6 +82,15 @@ class SourceIndexInfo:
     fragments: int
 
 
+class SourceRebuild(Protocol):
+    """A source being rebuilt: fragments are added in batches and only replace the current
+    collection when the rebuild finishes without errors."""
+
+    async def add(self, fragments: Sequence[IndexedFragment]) -> None:
+        """Write a batch of fragments to the collection being built."""
+        ...
+
+
 class VectorIndex(Protocol):
     """Contract of the vector store. One collection per source, tagged with the embeddings
     model: a source indexed with another model is never searched (its vectors aren't
@@ -91,11 +101,18 @@ class VectorIndex(Protocol):
         """Sources in the index, with their model and size."""
         ...
 
+    def rebuild_source(
+        self, source: str, embed_model: str
+    ) -> AbstractAsyncContextManager[SourceRebuild]:
+        """Rebuild a source from scratch, in batches (a big source doesn't fit in memory at
+        once). Written aside and swapped in when the ``async with`` block ends without errors;
+        on an error the partial copy is deleted and the previous collection stays as it was."""
+        ...
+
     async def replace_source(
         self, source: str, embed_model: str, fragments: Sequence[IndexedFragment]
     ) -> None:
-        """Rebuild a source from scratch. Written aside and swapped in at the end, so a
-        failure leaves the previous collection as it was."""
+        """Rebuild a source from scratch in one go (``rebuild_source`` with a single batch)."""
         ...
 
     async def drop_leftovers(self) -> list[str]:

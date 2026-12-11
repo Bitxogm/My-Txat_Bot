@@ -34,6 +34,8 @@ uv run python -m app.cli dev-login      # solo local: usuario aleatorio en la BD
 uv run python -m app.cli eval --models qwen3.5:9b [--think on|off] [--personality Pentester] [--memory fixed|off]  # batería evals/questions.yaml (+ memoria fija evals/memory.yaml) -> evals/reports/ (no va en CI)
 uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md   # re-corrige sin llamar al modelo
 uv run python -m app.cli eval --list-models                            # ids de modelos de todos los proveedores
+uv run python -m app.cli rag-index [--source X]   # RAG: reconstruye las fuentes de RAG_SOURCES (rag-update: solo lo cambiado)
+../scripts/rag-fetch-hacktricks.sh                # en el host: HackTricks (solo markdown) al commit fijado, en data/rag/sources
 
 # frontend (desde frontend/)
 npm run dev                             # :5173, proxy /api -> VITE_DEV_BACKEND_URL (def. :8000)
