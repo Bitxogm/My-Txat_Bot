@@ -6,10 +6,12 @@ Reports written before the JSON existed are read back from their Markdown.
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
+from app.domain.rag import RagChunk
 from app.evals.checks import Question
 from app.evals.runner import Result, RunInfo, graded
 
@@ -23,6 +25,22 @@ class SavedAnswer:
     answer: str
     seconds: float
     error: str | None
+    rag_chunks: tuple[RagChunk, ...] | None = None
+
+
+_CHUNK_FIELDS = [f.name for f in fields(RagChunk) if f.name != "text"]
+
+
+def _chunks_to_json(chunks: tuple[RagChunk, ...] | None) -> list[dict[str, Any]] | None:
+    if chunks is None:
+        return None
+    return [{k: v for k, v in asdict(c).items() if k != "text"} for c in chunks]
+
+
+def _chunks_from_json(value: Any) -> tuple[RagChunk, ...] | None:
+    if value is None:
+        return None
+    return tuple(RagChunk(**{k: c[k] for k in _CHUNK_FIELDS}) for c in value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +71,7 @@ def run_to_json(
             "local": info.local if info else None,
             "base_version": info.base_version if info else None,
             "memory": info.memory if info else None,
+            "rag": info.rag if info else None,
             "answers": [
                 {
                     "id": r.question.id,
@@ -60,6 +79,7 @@ def run_to_json(
                     "answer": r.answer,
                     "seconds": round(r.seconds, 2),
                     "error": r.error,
+                    "rag_chunks": _chunks_to_json(r.rag_chunks),
                 }
                 for r in results
             ],
@@ -81,6 +101,7 @@ def run_from_json(text: str) -> SavedRun:
             local=data.get("local"),
             base_version=data.get("base_version"),
             memory=data.get("memory"),
+            rag=data.get("rag"),
         ),
         answers=[
             SavedAnswer(
@@ -89,6 +110,7 @@ def run_from_json(text: str) -> SavedRun:
                 answer=str(a["answer"]),
                 seconds=float(a["seconds"]),
                 error=a.get("error"),
+                rag_chunks=_chunks_from_json(a.get("rag_chunks")),
             )
             for a in data["answers"]
         ],
@@ -177,6 +199,13 @@ def regrade(run: SavedRun, questions: list[Question]) -> tuple[list[Result], lis
             missing.append(saved.id)
             continue
         results.append(
-            graded(question, saved.personality, saved.answer, saved.seconds, saved.error)
+            graded(
+                question,
+                saved.personality,
+                saved.answer,
+                saved.seconds,
+                saved.error,
+                saved.rag_chunks,
+            )
         )
     return results, missing

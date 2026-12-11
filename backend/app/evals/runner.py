@@ -5,7 +5,7 @@ import asyncio
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -16,8 +16,10 @@ from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
 from app.domain.context import Turn, fit_history
 from app.domain.personality import MENTOR_CTF_ID, PersonalityFields
 from app.domain.prompts import compose_system_prompt
+from app.domain.rag import RagChunk, format_fragments_block
 from app.evals.checks import Question, check
 from app.ports.llm import LLMProvider
+from app.rag.retrieval import RagSearch, retrieve
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +31,9 @@ class RunInfo:
     base_version: str | None = None
     # "off" or "fixed@<fingerprint>" (app/evals/memory.py); None in reports from before ADR-025.
     memory: str | None = None
+    # "off" or "on (<embeddings model>, umbral X, <source>@<commit>...)" (app/evals/rag.py);
+    # None in reports from before the RAG.
+    rag: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +47,8 @@ class Result:
     reasons: list[str]
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
+    # The RAG fragments sent with the question (without their text); None without RAG.
+    rag_chunks: tuple[RagChunk, ...] | None = None
 
     @property
     def status(self) -> str:
@@ -52,13 +59,27 @@ class Result:
 
 
 def graded(
-    question: Question, personality: str, answer: str, seconds: float, error: str | None
+    question: Question,
+    personality: str,
+    answer: str,
+    seconds: float,
+    error: str | None,
+    rag_chunks: tuple[RagChunk, ...] | None = None,
 ) -> Result:
     """A Result with the checks applied (also used to re-grade saved answers)."""
     if error:
-        return Result(question, personality, answer, seconds, [], error)
+        return Result(question, personality, answer, seconds, [], error, rag_chunks=rag_chunks)
     verdict = check(question, answer)
-    return Result(question, personality, answer, seconds, verdict.reasons, None, verdict.warnings)
+    return Result(
+        question,
+        personality,
+        answer,
+        seconds,
+        verdict.reasons,
+        None,
+        verdict.warnings,
+        rag_chunks,
+    )
 
 
 # The battery keeps the Mentor CTF as its default, so results stay comparable with the runs in
@@ -104,30 +125,35 @@ async def ask(
     settings: Settings,
     sleep: Sleep = asyncio.sleep,
     memory: str = "",
+    rag: RagSearch | None = None,
 ) -> Result:
     """Ask one question with the same prompt composition, context fitting and provider as the
-    chat. `memory` is the battery's fixed memory block (app/evals/memory.py), never the user's."""
+    chat. `memory` is the battery's fixed memory block (app/evals/memory.py), never the user's.
+    With `rag`, the fragments go before the question as in the chat, public sources only."""
     _, personality = resolve_personality(question.personality or default_personality)
     system_prompt = compose_system_prompt(personality.system_prompt, memory=memory)
     budget, params = context_for(model, personality.params, settings)
+    chunks: list[RagChunk] = []
+    if rag is not None:
+        chunks = await retrieve(rag, question.question, settings, None, allow_private=False)
+    used = None if rag is None else tuple(replace(c, text="") for c in chunks)
+    text = format_fragments_block(chunks, question.question)
     for attempt in range(1, RATE_LIMIT_RETRIES + 1):
         started = time.perf_counter()
         try:
-            fitted = fit_history(
-                system_prompt, [], Turn(role="user", text=question.question), budget
-            )
+            fitted = fit_history(system_prompt, [], Turn(role="user", text=text), budget)
             answer = "".join([c async for c in llm.stream_chat(model, fitted.messages, params)])
         except ModelRateLimitedError as exc:
             if attempt == RATE_LIMIT_RETRIES:
-                return Result(question, personality.name, "", 0.0, [], exc.code)
+                return Result(question, personality.name, "", 0.0, [], exc.code, rag_chunks=used)
             await sleep(rate_limit_wait(exc, attempt))
             continue
         except AppError as exc:
             elapsed = time.perf_counter() - started
-            return Result(question, personality.name, "", elapsed, [], exc.code)
+            return Result(question, personality.name, "", elapsed, [], exc.code, rag_chunks=used)
         # Only the successful attempt is timed: waiting out the rate limit isn't the model's time.
         elapsed = time.perf_counter() - started
-        return graded(question, personality.name, answer, elapsed, None)
+        return graded(question, personality.name, answer, elapsed, None, used)
     raise AssertionError("unreachable")
 
 
@@ -138,6 +164,7 @@ def report_path(
     at: datetime,
     personality: str | None = None,
     memory_off: bool = False,
+    rag: bool = False,
 ) -> Path:
     """Markdown report path; the JSON with the raw answers goes next to it (.json)."""
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip("-")
@@ -146,6 +173,8 @@ def report_path(
         suffix += "-" + re.sub(r"[^a-z0-9]+", "-", personality.lower()).strip("-")
     if memory_off:
         suffix += "-sin-memoria"
+    if rag:
+        suffix += "-rag"
     return folder / f"{at:%Y-%m-%d-%H%M}-{slug}{suffix}.md"
 
 
@@ -165,7 +194,20 @@ def _info_text(info: RunInfo | None) -> str:
     if info.memory:
         label = "sin memoria" if info.memory == "off" else f"memoria {info.memory}"
         parts.append(label)
+    if info.rag:
+        parts.append(f"RAG {info.rag}")
     return "".join(f" · {p}" for p in parts)
+
+
+def _fragment_lines(chunks: tuple[RagChunk, ...]) -> list[str]:
+    if not chunks:
+        return ["_(ninguno supera el umbral)_"]
+    return [
+        f"- [{c.n}] {c.source} · {c.path}"
+        + (f" · {c.heading}" if c.heading else "")
+        + f" · {c.score:.2f}"
+        for c in chunks
+    ]
 
 
 def render_report(
@@ -208,5 +250,7 @@ def render_report(
         ]
         if r.question.manual:
             lines += [f"**Revisar a mano:** {r.question.manual}", ""]
+        if r.rag_chunks is not None:
+            lines += ["**Fragmentos**", "", *_fragment_lines(r.rag_chunks), ""]
         lines += ["**Respuesta**", "", r.answer or f"_(error: {r.error})_", ""]
     return "\n".join(lines)

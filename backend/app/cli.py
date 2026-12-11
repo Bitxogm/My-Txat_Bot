@@ -47,7 +47,9 @@ from app.domain.auth import CorruptCredentialsError, StoredCredentials, normaliz
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from app.domain.rag import RagChunk
     from app.evals.runner import Result, RunInfo
+    from app.rag.retrieval import RagSearch
 
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 1024
@@ -332,11 +334,13 @@ def run_evals(
     out_dir: Path,
     only: list[str] | None,
     memory_file: Path | None = EVALS_DIR / "memory.yaml",
+    rag: bool = False,
 ) -> int:
     """Asks every question to every model and writes one Markdown report per model.
 
     `memory_file` is the battery's fixed memory (evals/memory.yaml); None runs without memory.
-    The user's real memory is never used (ADR-025).
+    The user's real memory is never used (ADR-025). `rag` sends the fragments of the public
+    sources of the real index, never the corrections (docs/specs/rag.md, "Batería").
     """
     import asyncio
     from datetime import datetime
@@ -347,7 +351,11 @@ def run_evals(
     from app.domain.prompts import BASE_PROMPT_VERSION
     from app.evals.checks import load_questions
     from app.evals.memory import eval_memory_block, memory_label
+    from app.evals.rag import rag_label
     from app.evals.runner import Result, RunInfo, ask, report_path, resolve_personality
+
+    def chunks_of(results: "list[Result]") -> "list[RagChunk]":
+        return [c for r in results for c in r.rag_chunks or ()]
 
     try:
         memory = eval_memory_block(memory_file)
@@ -366,6 +374,27 @@ def run_evals(
     settings = get_settings()
 
     async def run() -> list[tuple[str, bool | None, RunInfo, list[Result]]]:
+        if not rag:
+            return await run_with(None)
+        from app.adapters.rag.lock import IndexBusyError
+        from app.evals.rag import EvalRagError, open_eval_rag
+
+        try:
+            async with open_eval_rag(settings) as index:
+                return await run_with(index)
+        except IndexBusyError:
+            sys.stderr.write(
+                "El índice está en uso: --rag on necesita el backend parado, como rag-index.\n"
+                "  Docker: docker compose stop backend && docker compose run --rm backend"
+                " python -m app.cli eval ... --rag on && docker compose up -d backend\n"
+            )
+        except (EvalRagError, OSError) as exc:
+            sys.stderr.write(f"--rag on: {exc}\n")
+        return []
+
+    async def run_with(
+        index: "RagSearch | None",
+    ) -> list[tuple[str, bool | None, RunInfo, list[Result]]]:
         llm, clients = build_llm_provider(settings, think=think_flag)
         runs: list[tuple[str, bool | None, RunInfo, list[Result]]] = []
         try:
@@ -393,7 +422,9 @@ def run_evals(
                 )
                 results: list[Result] = []
                 for q in questions:
-                    result = await ask(llm, model, q, personality, settings, memory=memory)
+                    result = await ask(
+                        llm, model, q, personality, settings, memory=memory, rag=index
+                    )
                     sys.stdout.write(
                         f"{model} · {q.id}: {result.status} ({result.seconds:.1f} s)\n"
                     )
@@ -404,6 +435,7 @@ def run_evals(
                     local=not info.remote,
                     base_version=BASE_PROMPT_VERSION,
                     memory=memory_label(memory),
+                    rag=rag_label(settings, chunks_of(results)) if index else "off",
                 )
                 runs.append((model, model_think, run_info, results))
         finally:
@@ -415,7 +447,9 @@ def run_evals(
     out_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
     for model, model_think, run_info, results in runs:
-        path = report_path(out_dir, model, model_think, now, personality, memory_off=not memory)
+        path = report_path(
+            out_dir, model, model_think, now, personality, memory_off=not memory, rag=rag
+        )
         _write_report(path, model, model_think, results, now, run_info)
     return 0 if len(runs) == len(models) else 1
 
@@ -556,6 +590,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Memoria de la batería: fixed (evals/memory.yaml, def.) u off. Nunca la real",
     )
     ev.add_argument("--memory-file", type=Path, default=EVALS_DIR / "memory.yaml")
+    ev.add_argument(
+        "--rag",
+        choices=["on", "off"],
+        default="off",
+        help="RAG con las fuentes públicas del índice (def.: off). Nunca las correcciones",
+    )
     args = parser.parse_args(argv)
     if args.command == "eval" and args.list_models:
         return list_models()
@@ -572,6 +612,7 @@ def main(argv: list[str] | None = None) -> int:
             args.out,
             args.only,
             None if args.memory == "off" else args.memory_file,
+            args.rag == "on",
         )
     if args.command in ("rag-index", "rag-update"):
         return rag_index(args.command == "rag-index", args.source)
