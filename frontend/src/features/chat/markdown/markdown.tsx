@@ -1,10 +1,11 @@
-import { memo, useDeferredValue, type ReactNode } from 'react';
+import { memo, useDeferredValue, useMemo, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import 'highlight.js/styles/github-dark.min.css';
 import { CodeBlock } from './code-block';
 import { rehypeRevealHiddenChars } from './hidden-chars';
 import { rehypeHighlightCode } from './rehype-highlight-code';
+import { remarkCitations, type CitationLabel } from './remark-citations';
 import { remarkHtmlAsText } from './remark-html-as-text';
 import { safeUrl } from './safe-url';
 
@@ -69,6 +70,8 @@ const components: Components = {
   },
 };
 
+const NO_CITATIONS: CitationLabel[] = [];
+
 /** Above this size the reply is shown as plain text: parsing cost grows fast with size. */
 export const MAX_MARKDOWN_CHARS = 100_000;
 
@@ -80,15 +83,26 @@ export const MAX_MARKDOWN_CHARS = 100_000;
  * memo: finished replies don't re-parse on every streamed token of another message.
  * useDeferredValue: the streaming reply re-parses at React's pace, not once per token.
  */
-export const Markdown = memo(function Markdown({ content }: { content: string }) {
+export const Markdown = memo(function Markdown({
+  content,
+  citations = NO_CITATIONS,
+}: {
+  content: string;
+  /** The RAG fragments the reply was sent: their [n] markers become citations. */
+  citations?: CitationLabel[];
+}) {
   const deferred = useDeferredValue(content);
+  const remarkPlugins = useMemo(
+    () => [remarkGfm, remarkHtmlAsText, remarkCitations(citations)],
+    [citations],
+  );
   if (deferred.length > MAX_MARKDOWN_CHARS) {
     return <div className="whitespace-pre-wrap">{deferred}</div>;
   }
   return (
     <div className="markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkHtmlAsText]}
+        remarkPlugins={remarkPlugins}
         rehypePlugins={[rehypeRevealHiddenChars, rehypeHighlightCode]}
         urlTransform={(url) => safeUrl(url) ?? ''}
         components={components}
