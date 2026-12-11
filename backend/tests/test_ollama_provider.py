@@ -84,7 +84,8 @@ async def test_stream_chat_yields_content_until_done() -> None:
     seen: list[dict[str, object]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
+        if request.url.path == "/api/chat":
+            seen.append(json.loads(request.content))
         body = ndjson(
             {"message": {"role": "assistant", "content": "Ho"}, "done": False},
             {"message": {"role": "assistant", "content": "la"}, "done": False},
@@ -130,7 +131,8 @@ async def test_think_can_be_enabled() -> None:
     seen: list[dict[str, object]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
+        if request.url.path == "/api/chat":
+            seen.append(json.loads(request.content))
         return httpx.Response(200, content=ndjson({"message": {"content": "a"}, "done": True}))
 
     provider = OllamaProvider(
@@ -181,7 +183,8 @@ async def test_keep_alive_is_sent_with_every_chat_request() -> None:
     seen: list[dict[str, object]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
+        if request.url.path == "/api/chat":
+            seen.append(json.loads(request.content))
         return httpx.Response(200, content=ndjson({"message": {"content": "a"}, "done": True}))
 
     provider = OllamaProvider(
@@ -198,7 +201,8 @@ async def test_factory_passes_the_configured_keep_alive(monkeypatch: pytest.Monk
     seen: list[dict[str, object]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
+        if request.url.path == "/api/chat":
+            seen.append(json.loads(request.content))
         return httpx.Response(200, content=ndjson({"message": {"content": "a"}, "done": True}))
 
     monkeypatch.setattr(
@@ -217,3 +221,49 @@ async def test_factory_passes_the_configured_keep_alive(monkeypatch: pytest.Monk
             await client.aclose()
 
     assert seen[0]["keep_alive"] == "1h"
+
+
+CAPABILITIES = {
+    "qwen3.5:9b": ["completion", "vision"],
+    "embeddinggemma:300m": ["embedding"],
+    "raro:1b": [],  # Ollama didn't say: kept, a failed /api/show must not hide models
+}
+
+
+def ollama_with_embeddings(calls: list[str]) -> OllamaProvider:
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/api/tags":
+            models = [{"name": n, "digest": "d1"} for n in CAPABILITIES]
+            return httpx.Response(200, json={"models": models})
+        if request.url.path == "/api/show":
+            model = json.loads(request.content)["model"]
+            return httpx.Response(200, json={"capabilities": CAPABILITIES[model]})
+        body = json.dumps({"message": {"content": "ok"}, "done": True}).encode() + b"\n"
+        return httpx.Response(200, content=body)
+
+    return provider_with(httpx.MockTransport(handler))
+
+
+async def test_embedding_models_are_not_listed_and_capabilities_are_cached() -> None:
+    calls: list[str] = []
+    provider = ollama_with_embeddings(calls)
+
+    first = await provider.list_models()
+    second = await provider.list_models()
+
+    assert [m.name for m in first] == ["qwen3.5:9b", "raro:1b"]
+    assert first == second and first[0].vision
+    assert calls.count("/api/show") == len(CAPABILITIES)  # once per model, not per request
+
+
+async def test_an_embedding_model_cannot_chat() -> None:
+    calls: list[str] = []
+    provider = ollama_with_embeddings(calls)
+    message = [ChatMessage(role="user", content="hola")]
+
+    with pytest.raises(ModelNotFoundError, match="embeddings"):
+        _ = [c async for c in provider.stream_chat("embeddinggemma:300m", message)]
+
+    assert "/api/chat" not in calls
+    assert [c async for c in provider.stream_chat("qwen3.5:9b", message)] == ["ok"]

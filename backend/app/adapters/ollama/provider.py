@@ -70,6 +70,8 @@ class OllamaProvider:
         for raw in raw_models:
             info = _to_model_info(raw)
             capabilities = await self._capabilities_of(info.name, str(raw.get("digest", "")))
+            if _embeddings_only(capabilities):
+                continue  # embeddinggemma & co. (the RAG's): they can't chat
             models.append(dataclasses.replace(info, vision="vision" in capabilities))
         return models
 
@@ -103,6 +105,8 @@ class OllamaProvider:
         messages: Sequence[ChatMessage],
         params: GenerationParams | None = None,
     ) -> AsyncIterator[str]:
+        if _embeddings_only(await self._capabilities_of(model, digest=None)):
+            raise ModelNotFoundError(f"'{model}' es un modelo de embeddings: no sirve para chatear")
         payload = {
             "model": model,
             "messages": [_ollama_message(m) for m in messages],
@@ -147,6 +151,12 @@ class OllamaProvider:
                         return
         except httpx.HTTPError as exc:
             raise _unavailable(exc) from exc
+
+
+def _embeddings_only(capabilities: frozenset[str]) -> bool:
+    """An embeddings model (it can't chat). Unknown capabilities (empty) count as a chat model:
+    a failed /api/show must not hide every model."""
+    return "embedding" in capabilities and "completion" not in capabilities
 
 
 def _is_context_overflow(body: str) -> bool:
