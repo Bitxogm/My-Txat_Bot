@@ -5,7 +5,7 @@ import unicodedata
 from datetime import UTC, date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -14,6 +14,7 @@ from app.api.dependencies import (
     get_attachment_repository,
     get_conversation_repository,
     get_feedback_repository,
+    schedule_corrections_sync,
 )
 from app.core.config import Settings
 from app.core.errors import (
@@ -237,6 +238,7 @@ async def _turn_copy(
 
 @router.put("/messages/{message_id}/feedback")
 async def rate_message(
+    request: Request,
     message_id: MessageId,
     body: FeedbackIn,
     repo: Repo,
@@ -254,14 +256,16 @@ async def rate_message(
         body.correction,
         turn,
     )
+    schedule_corrections_sync(request)
     return FeedbackOut.of(saved)
 
 
 @router.delete("/messages/{message_id}/feedback", status_code=204)
-async def unrate_message(message_id: MessageId, repo: Repo) -> None:
+async def unrate_message(request: Request, message_id: MessageId, repo: Repo) -> None:
     """Remove the rating of a reply."""
     if not await repo.delete_by_message(message_id):
         raise FeedbackNotFoundError
+    schedule_corrections_sync(request)
 
 
 @router.get("/feedback")

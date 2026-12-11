@@ -38,6 +38,16 @@ def get_feedback_repository(request: Request) -> FeedbackRepository:
     return repository
 
 
+def schedule_corrections_sync(request: Request) -> None:
+    """Re-sync the corrections of the RAG in the background, if the RAG is on (ADR-027).
+
+    Called after a rating or a conversation changed in the database; never fails the request.
+    """
+    rag = getattr(request.app.state, "rag", None)
+    if rag is not None:
+        rag.corrections.schedule()
+
+
 def get_memory_repository(request: Request) -> MemoryRepository:
     repository: MemoryRepository = request.app.state.memories
     return repository
