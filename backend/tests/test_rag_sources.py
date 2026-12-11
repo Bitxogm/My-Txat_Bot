@@ -116,6 +116,7 @@ def test_walk_reads_only_regular_markdown(sources: Path, tmp_path: Path) -> None
     folder = sources / "ht"
     (folder / "README.md").write_text("# Raíz\n")
     (folder / "net" / "ftp.md").write_text("# FTP\n")
+    (folder / "net" / ".pyc.md").write_text("# Ficheros .pyc\n")
     (folder / "net" / "notes.txt").write_text("no")
     (folder / ".git").mkdir()
     (folder / ".git" / "x.md").write_text("# oculto\n")
@@ -130,7 +131,7 @@ def test_walk_reads_only_regular_markdown(sources: Path, tmp_path: Path) -> None
 
     files = list(iter_markdown_files(resolve_source_dir(sources, folder)))
 
-    assert [f.path for f in files] == ["README.md", "net/ftp.md"]
+    assert [f.path for f in files] == ["README.md", "net/.pyc.md", "net/ftp.md"]
     assert all("SECRETO" not in f.text and "FUERA" not in f.text for f in files)
     assert len(files[0].sha256) == 64
 
