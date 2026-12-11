@@ -12,7 +12,8 @@ Ollama; Chroma's default embedding function would download an ONNX model.
 import asyncio
 import logging
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -137,30 +138,41 @@ class ChromaVectorIndex:
 
         return await self._run(work)
 
-    async def replace_source(
-        self, source: str, embed_model: str, fragments: Sequence[IndexedFragment]
-    ) -> None:
+    @asynccontextmanager
+    async def rebuild_source(
+        self, source: str, embed_model: str
+    ) -> AsyncIterator["_ChromaRebuild"]:
         name = _collection_name(source)
         temporary = name + _TEMPORARY_SUFFIX
 
-        def work() -> None:
-            names = {c.name for c in self._client.list_collections()}
-            if temporary in names:  # left by a rebuild that failed halfway
-                self._client.delete_collection(temporary)
-            collection = self._create(temporary, embed_model)
-            try:
-                self._write(collection, fragments)
-            except Exception:
-                self._client.delete_collection(temporary)
-                raise
-            # Swap: from here on only renames, so the old collection is gone only once the new
-            # one is complete. A search in between finds nothing and answers without RAG.
-            if name in names:
+        def start() -> Collection:
+            if temporary in {c.name for c in self._client.list_collections()}:
+                self._client.delete_collection(temporary)  # left by a rebuild that died
+            return self._create(temporary, embed_model)
+
+        collection = await self._run(start)
+        rebuild = _ChromaRebuild(self, collection)
+        try:
+            yield rebuild
+        except BaseException:
+            await self._run(lambda: self._client.delete_collection(temporary))
+            raise
+
+        def swap() -> None:
+            # Only renames from here: the old collection goes only once the new one is
+            # complete. A search in between finds nothing and answers without RAG.
+            if name in {c.name for c in self._client.list_collections()}:
                 self._client.delete_collection(name)
             collection.modify(name=name)
 
-        await self._run(work)
-        logger.info("RAG index: source %s rebuilt (%d fragments)", source, len(fragments))
+        await self._run(swap)
+        logger.info("RAG index: source %s rebuilt (%d fragments)", source, rebuild.written)
+
+    async def replace_source(
+        self, source: str, embed_model: str, fragments: Sequence[IndexedFragment]
+    ) -> None:
+        async with self.rebuild_source(source, embed_model) as rebuild:
+            await rebuild.add(fragments)
 
     async def drop_leftovers(self) -> list[str]:
         def work() -> list[str]:
@@ -250,6 +262,19 @@ class ChromaVectorIndex:
             return hits[:limit]
 
         return await self._run(work)
+
+
+class _ChromaRebuild:
+    """SourceRebuild over the temporary collection of a ChromaVectorIndex."""
+
+    def __init__(self, index: ChromaVectorIndex, collection: Collection) -> None:
+        self._index = index
+        self._collection = collection
+        self.written = 0
+
+    async def add(self, fragments: Sequence[IndexedFragment]) -> None:
+        await self._index._run(lambda: ChromaVectorIndex._write(self._collection, fragments))
+        self.written += len(fragments)
 
 
 def _hits(source: str, result: Any) -> list[SearchHit]:
