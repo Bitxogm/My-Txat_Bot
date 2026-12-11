@@ -23,6 +23,7 @@ EXPORT_KEYS = {
     "personality",
     "base_prompt_version",
     "memories",
+    "rag_chunks",
     "created_at",
     "updated_at",
 }

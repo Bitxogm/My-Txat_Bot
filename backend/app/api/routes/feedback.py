@@ -7,10 +7,19 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import Response
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
 
 from app.api.dependencies import (
     get_app_settings,
+    get_app_settings_repository,
     get_attachment_repository,
     get_conversation_repository,
     get_feedback_repository,
@@ -33,13 +42,16 @@ from app.domain.feedback import (
     TurnCopy,
 )
 from app.domain.memory import MemorySnapshot
+from app.domain.rag import RagChunk
 from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.feedback import FeedbackRepository
+from app.ports.memories import AppSettingsRepository
 
 router = APIRouter(tags=["feedback"])
 
 Repo = Annotated[FeedbackRepository, Depends(get_feedback_repository)]
+AppSettings = Annotated[AppSettingsRepository, Depends(get_app_settings_repository)]
 MessageId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
 # Invisible and control characters (bidi overrides, zero-width, line separators, private use...)
@@ -106,6 +118,45 @@ def _memories(snapshots: tuple[MemorySnapshot, ...] | None) -> list[MemoryUsed] 
     return [MemoryUsed(category=m.category, text=m.text) for m in snapshots]
 
 
+class RagChunkUsed(BaseModel):
+    """A fragment a rated reply was sent, without its text (docs/specs/rag.md)."""
+
+    n: int
+    source: str
+    visibility: str
+    path: str
+    heading: str
+    url: str
+    score: float
+    source_version: str
+
+
+def _rag_chunks(chunks: tuple[RagChunk, ...] | None) -> list[RagChunkUsed] | None:
+    if chunks is None:
+        return None
+    return [
+        RagChunkUsed(
+            n=c.n,
+            source=c.source,
+            visibility=c.visibility,
+            path=c.path,
+            heading=c.heading,
+            url=c.url,
+            score=c.score,
+            source_version=c.source_version,
+        )
+        for c in chunks
+    ]
+
+
+class RagSettings(BaseModel):
+    """Whether private RAG sources (the corrections) also go to cloud models."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    send_private_to_remote: StrictBool
+
+
 class FeedbackOut(BaseModel):
     message_id: int
     conversation_id: str
@@ -123,6 +174,8 @@ class FeedbackOut(BaseModel):
     base_prompt_version: str | None
     # The memories the reply had (ADR-025); null = unknown, [] = answered without memory.
     memories: list[MemoryUsed] | None
+    # The RAG fragments the reply was sent (docs/specs/rag.md); null = unknown, [] = none.
+    rag_chunks: list[RagChunkUsed] | None
     created_at: datetime
     updated_at: datetime
 
@@ -144,6 +197,7 @@ class FeedbackOut(BaseModel):
             personality=turn.personality_name,
             base_prompt_version=turn.base_prompt_version,
             memories=_memories(turn.memories),
+            rag_chunks=_rag_chunks(turn.rag_chunks),
             created_at=f.created_at,
             updated_at=f.updated_at,
         )
@@ -211,6 +265,7 @@ async def _turn_copy(
         ]
     generation = message.generation
     memories = generation.memories if generation is not None else None
+    rag_chunks = generation.rag_chunks if generation is not None else None
     if generation is not None:
         model, approximate = generation.model, False
         provider: str | None = generation.provider
@@ -233,6 +288,7 @@ async def _turn_copy(
         personality_name=snap.name,
         base_prompt_version=base_version,
         memories=memories,
+        rag_chunks=rag_chunks,
     )
 
 
@@ -268,6 +324,19 @@ async def unrate_message(request: Request, message_id: MessageId, repo: Repo) ->
     schedule_corrections_sync(request)
 
 
+@router.get("/feedback/rag-settings")
+async def get_rag_settings(settings: AppSettings) -> RagSettings:
+    """The cloud switch of the private RAG sources (off by default)."""
+    return RagSettings(send_private_to_remote=await settings.rag_private_to_remote())
+
+
+@router.put("/feedback/rag-settings")
+async def update_rag_settings(body: RagSettings, settings: AppSettings) -> RagSettings:
+    """Turn sending the private RAG sources (corrections) to cloud models on or off."""
+    await settings.set_rag_private_to_remote(body.send_private_to_remote)
+    return RagSettings(send_private_to_remote=await settings.rag_private_to_remote())
+
+
 @router.get("/feedback")
 async def list_feedback(
     repo: Repo,
@@ -300,6 +369,11 @@ def export_line(f: Feedback) -> str:
                 None
                 if turn.memories is None
                 else [{"category": m.category, "text": m.text} for m in turn.memories]
+            ),
+            "rag_chunks": (
+                None
+                if turn.rag_chunks is None
+                else [c.model_dump() for c in _rag_chunks(turn.rag_chunks) or []]
             ),
             "created_at": f.created_at.isoformat(),
             "updated_at": f.updated_at.isoformat(),

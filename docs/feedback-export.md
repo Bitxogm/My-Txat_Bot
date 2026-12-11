@@ -23,6 +23,7 @@ el contenido de los ficheros adjuntos ni ids internos.
 | `personality` | string \| null | Nombre de la personalidad de la conversación |
 | `base_prompt_version` | string \| null | Huella de la capa base (`BASE_PROMPT_VERSION`); `null` = desconocida |
 | `memories` | object[] \| null | Memorias que tenía la respuesta al generarse (ADR-025), cada una `{category, text}` con la categoría en código (`environment`, `level`, `preferences`, `in_progress`). `[]` = respondió sin memoria (p. ej. un modelo de la nube con el interruptor apagado); `null` = respuesta anterior a que se registrara |
+| `rag_chunks` | object[] \| null | Fragmentos del RAG que se enviaron con la pregunta (docs/specs/rag.md), sin su texto: `{n, source, visibility, path, heading, url, score, source_version}`. `n` es el número de la cita [n]; `source_version` es el commit de la fuente o el `updated_at` de la corrección, así que el texto se puede recuperar. `[]` = respondió sin fragmentos; `null` = respuesta anterior a que se registrara |
 | `created_at`, `updated_at` | string | Fecha ISO 8601 (UTC) de la valoración y de su último cambio |
 
 Ejemplo (una línea, aquí partida para leerla):
@@ -34,6 +35,10 @@ Ejemplo (una línea, aquí partida para leerla):
  "model_approximate": false, "provider": "ollama", "personality": "Pentester",
  "base_prompt_version": "e89a8f38",
  "memories": [{"category": "environment", "text": "Uso Kali Linux / Ubuntu con zsh. ..."}],
+ "rag_chunks": [{"n": 1, "source": "hacktricks", "visibility": "public",
+   "path": "network-services-pentesting/pentesting-ftp/README.md",
+   "heading": "21 - Pentesting FTP > Config files", "url": "https://book.hacktricks.wiki/...",
+   "score": 0.65, "source_version": "15530bc0a5bfe23279eccaef373b14c6b0961cdd"}],
  "created_at": "2026-11-24T10:15:02.123456+00:00",
  "updated_at": "2026-11-24T10:16:40.001200+00:00"}
 ```
