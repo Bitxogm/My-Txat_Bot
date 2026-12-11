@@ -3,8 +3,9 @@
 #
 #   scripts/update.sh v0.2.0
 #
-# 1. Copia de seguridad de data/: la base SQLite con su API de copia en caliente (.backup) y los
-#    ficheros subidos, en ~/txat-backups/<fecha>-antes-de-<etiqueta>/. Nunca borra copias.
+# 1. Copia de seguridad de data/: la base SQLite con su API de copia en caliente (.backup), los
+#    ficheros subidos y el índice del RAG (rag-index.tar.gz), en
+#    ~/txat-backups/<fecha>-antes-de-<etiqueta>/. Nunca borra copias.
 # 2. git fetch --tags (antes de nada, para comprobar que la etiqueta existe) y checkout.
 # 3. docker compose up -d --build (con el perfil de Ollama, como en la guía).
 # 4. Espera a que /api/health responda. Si algo falla, se para y explica cómo volver a la versión
@@ -82,6 +83,12 @@ HELP
        rm -rf data/uploads && tar -C data -xzf "$DEST/uploads.tar.gz"
 HELP
   fi
+  if [[ -f "$DEST/rag-index.tar.gz" ]]; then
+    cat >&2 <<HELP
+  4b. Restaurar el índice del RAG (con el backend parado):
+       rm -rf data/rag/chroma && tar -C data/rag -xzf "$DEST/rag-index.tar.gz"
+HELP
+  fi
   cat >&2 <<HELP
   5. Volver a levantar:
        docker compose ${PROFILE:+--profile $PROFILE }up -d --build
@@ -113,6 +120,8 @@ fi
 if [[ -d data/uploads ]]; then
   tar -C data -czf "$DEST/uploads.tar.gz" uploads
 fi
+rag_index_archive data "$DEST/rag-index.tar.gz" \
+  || echo "Aviso: no se ha podido copiar el índice del RAG (rag-index lo rehace)."
 umask "$PREVIOUS_UMASK"
 ls -l "$DEST"
 

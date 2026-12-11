@@ -6,15 +6,16 @@ database (the index never holds it). Never fails the chat: any error gives no fr
 """
 
 import logging
+from typing import Protocol
 
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.domain.context import text_tokens
 from app.domain.rag import CORRECTIONS_SOURCE, RagChunk
+from app.ports.embeddings import Embedder
 from app.ports.feedback import FeedbackRepository
-from app.ports.vector_index import SearchHit
+from app.ports.vector_index import SearchHit, VectorIndex
 from app.rag.corrections import correction_text
-from app.rag.runtime import RagRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -53,21 +54,28 @@ async def _correction(hit: SearchHit, feedback: FeedbackRepository) -> str | Non
     return correction_text(rating)
 
 
+class RagSearch(Protocol):
+    """What a search needs: the backend's RagRuntime or the battery's read of the index."""
+
+    index: VectorIndex
+    embedder: Embedder
+
+
 async def retrieve(
-    rag: RagRuntime,
+    rag: RagSearch,
     query: str,
     settings: Settings,
-    feedback: FeedbackRepository,
+    feedback: FeedbackRepository | None,
     *,
     allow_private: bool,
 ) -> list[RagChunk]:
     """The fragments to send with a message, most relevant first and numbered from 1.
 
     Args:
-        rag: The backend's RAG runtime.
+        rag: The index and the embedder (the backend's RAG runtime).
         query: The user's message.
         settings: Configuration (sources, threshold, limits).
-        feedback: Ratings repository, to check and read the corrections.
+        feedback: Ratings repository, to check and read the corrections (None: no corrections).
         allow_private: Whether private sources may be sent (a local model, or the cloud switch
             on).
 
@@ -77,7 +85,7 @@ async def retrieve(
     sources = [
         s.name for s in settings.rag_source_list if allow_private or s.visibility == "public"
     ]
-    if allow_private:
+    if allow_private and feedback is not None:
         sources.append(CORRECTIONS_SOURCE)
     text = query.strip()[:MAX_QUERY_CHARS]
     if not sources or not text:
@@ -97,7 +105,7 @@ async def retrieve(
                 continue
             body = hit.text
             if hit.source == CORRECTIONS_SOURCE:
-                body = await _correction(hit, feedback) or ""
+                body = (await _correction(hit, feedback) if feedback else None) or ""
             if not body.strip():
                 continue
             cost = text_tokens(body) + FRAGMENT_OVERHEAD_TOKENS
