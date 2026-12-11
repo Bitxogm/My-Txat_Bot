@@ -66,7 +66,7 @@ async def other_process(db_path: str) -> aiosqlite.Connection:
 async def test_migration_v8_creates_a_single_row_user_table(db: aiosqlite.Connection) -> None:
     async with db.execute("PRAGMA user_version") as cursor:
         row = await cursor.fetchone()
-    assert row is not None and row[0] == len(MIGRATIONS) == 8
+    assert row is not None and row[0] == len(MIGRATIONS) >= 8
 
     await db.execute(
         "INSERT INTO auth_user (id, username, password_hash, password_changed_at)"

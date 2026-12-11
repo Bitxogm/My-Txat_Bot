@@ -1,4 +1,5 @@
-"""Server-sent events for streamed replies: token, done (with the saved message id) and error."""
+"""Server-sent events for streamed replies: sources (RAG), token, done (with the saved message id)
+and error."""
 
 import json
 import logging
@@ -46,13 +47,15 @@ async def stream_reply(
     on_finish: OnFinish | None = None,
     params: GenerationParams | None = None,
     on_early_error: Callable[[], Awaitable[None]] | None = None,
+    sources: list[dict[str, Any]] | None = None,
 ) -> StreamingResponse:
     """Stream a model reply as SSE: `token`* then `done`, or `error`.
 
     Errors before the first token raise, so the route answers with the usual JSON error and
     HTTP status; errors after streaming starts arrive as an `error` event. For an error before
     the first token, `on_early_error` (if given) runs instead of `on_finish("", "error")`, so
-    the caller can undo the turn.
+    the caller can undo the turn. With `sources` (the RAG fragments sent, docs/specs/rag.md), a
+    `sources` event goes first, so the client can link the [n] citations while they stream.
     """
     chunks = aiter(llm.stream_chat(model, messages, params))
     # Pull the first chunk here so early failures become a normal HTTP error response.
@@ -70,6 +73,8 @@ async def stream_reply(
         status: MessageStatus = "stopped"  # unless the loop finishes or fails
         finished = False
         try:
+            if sources:
+                yield sse("sources", {"sources": sources})
             if first is not None:
                 yield sse("token", {"content": first})
             async for chunk in chunks:

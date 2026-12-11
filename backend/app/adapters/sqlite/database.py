@@ -170,6 +170,17 @@ MIGRATIONS: list[str] = [
         password_changed_at TEXT NOT NULL
     );
     """,
+    # v9: RAG (ADR-027, docs/specs/rag.md). The per-conversation switch (on by default) and the
+    # fragments each reply was sent, copied into its rating: JSON list of {n, source,
+    # visibility, path, heading, url, score, source_version}, never the text; NULL = saved
+    # before this was recorded, [] = answered without fragments. The cloud switch for private
+    # sources goes to app_settings under "rag_private_to_remote".
+    """
+    ALTER TABLE conversations ADD COLUMN rag_enabled INTEGER NOT NULL DEFAULT 1
+        CHECK (rag_enabled IN (0, 1));
+    ALTER TABLE messages ADD COLUMN rag_chunks TEXT;
+    ALTER TABLE message_feedback ADD COLUMN rag_chunks TEXT;
+    """,
 ]
 
 
