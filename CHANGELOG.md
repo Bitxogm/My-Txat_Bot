@@ -7,6 +7,8 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+## [v0.3.1] - 2026-12-11
+
 ### Modelos y proveedores
 - El selector de modelos ya no muestra los modelos de embeddings de Ollama (`embeddinggemma` y similares: capacidad `embedding` sin `completion` en `/api/show`, con la caché por digest de siempre), y el chat los rechaza con `MODEL_NOT_FOUND` si se piden por la API (#88).
 
