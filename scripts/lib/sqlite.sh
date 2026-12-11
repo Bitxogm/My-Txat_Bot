@@ -22,3 +22,26 @@ sqlite_check() {
 print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[0])' "$1"
   fi
 }
+
+# rag_index_archive CARPETA_DATA DESTINO.tar.gz: empaqueta el índice del RAG (data/rag/chroma) si
+# existe. Su SQLite interno se copia con .backup, no en caliente; los ficheros HNSW sí van en
+# caliente, así que una copia hecha con el backend escribiendo puede salir incompleta: rag-index
+# la rehace (docs/specs/rag.md, "Copias de seguridad"). Devuelve 1 si algo falla, sin abortar.
+rag_index_archive() {
+  local index="$1/rag/chroma" out="$2" tmp
+  # The backend can write in data/rag: a symlinked index (or its SQLite) is never followed.
+  [[ -L "$index" || -L "$index/chroma.sqlite3" ]] && return 1
+  [[ -d "$index" ]] || return 0
+  tmp="$(mktemp -d)" || return 1
+  if cp -R -- "$index" "$tmp/chroma" \
+    && rm -f -- "$tmp/chroma/chroma.sqlite3" "$tmp/chroma/chroma.sqlite3-wal" \
+      "$tmp/chroma/chroma.sqlite3-shm" \
+    && { [[ ! -f "$index/chroma.sqlite3" ]] \
+      || sqlite_backup "$index/chroma.sqlite3" "$tmp/chroma/chroma.sqlite3"; } \
+    && tar -C "$tmp" -czf "$out" chroma; then
+    rm -rf -- "$tmp"
+    return 0
+  fi
+  rm -rf -- "$tmp" "$out"
+  return 1
+}

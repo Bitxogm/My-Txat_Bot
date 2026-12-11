@@ -4,7 +4,9 @@
 #   scripts/backup.sh
 #
 # 1. Copia la base SQLite con su API de copia en caliente (.backup) y comprueba integrity_check.
-# 2. Empaqueta los ficheros subidos (data/uploads) si existen.
+# 2. Empaqueta los ficheros subidos (data/uploads) y el índice del RAG (data/rag/chroma, como
+#    rag-index.tar.gz) si existen. El clon de HackTricks no entra: se recupera con
+#    scripts/rag-fetch-hacktricks.sh.
 # 3. Deja todo en <TXAT_BACKUP_DIR>/<AAAA-MM-DD>/ (una copia por día: repetirlo el mismo día la
 #    sustituye) y borra las copias diarias más antiguas, conservando las TXAT_BACKUP_KEEP últimas.
 #    Las copias de scripts/update.sh (<fecha>-antes-de-<etiqueta>) no se tocan nunca.
@@ -49,6 +51,10 @@ check="$(sqlite_check "$WORK/txatbot.db")"
 if [[ -d "$REPO/data/uploads" ]]; then
   tar -C "$REPO/data" -czf "$WORK/uploads.tar.gz" uploads
 fi
+# The index can be rebuilt (rag-index): a failed copy is a warning, not a failed backup.
+rag_index_archive "$REPO/data" "$WORK/rag-index.tar.gz" \
+  || printf '%s AVISO: no se ha podido copiar el índice del RAG (rag-index lo rehace)\n' \
+    "$(date '+%F %T')" >&2
 
 if [[ -e "$DEST" ]]; then
   OLD="$(mktemp -d "$BACKUP_ROOT/.sustituida-XXXXXX")"
