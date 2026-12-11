@@ -259,7 +259,8 @@ async def test_params_reach_the_provider_payload() -> None:
     seen: list[dict[str, object]] = []
 
     def ollama(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
+        if request.url.path == "/api/chat":
+            seen.append(json.loads(request.content))
         return httpx.Response(200, content=b'{"message":{"content":"a"},"done":true}\n')
 
     def cloud(request: httpx.Request) -> httpx.Response:
@@ -290,7 +291,8 @@ async def test_no_params_sends_no_options() -> None:
     seen: list[dict[str, object]] = []
 
     def ollama(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
+        if request.url.path == "/api/chat":
+            seen.append(json.loads(request.content))
         return httpx.Response(200, content=b'{"message":{"content":"a"},"done":true}\n')
 
     o = OllamaProvider(
