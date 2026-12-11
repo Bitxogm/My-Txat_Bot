@@ -75,7 +75,11 @@ async def index(tmp_path: Path) -> ChromaVectorIndex:
 
 @pytest.fixture
 def rag(index: ChromaVectorIndex) -> SimpleNamespace:
-    return SimpleNamespace(index=index, embedder=FakeEmbedder(MODEL))
+    return SimpleNamespace(
+        index=index,
+        embedder=FakeEmbedder(MODEL),
+        corrections=SimpleNamespace(schedule=lambda: None),
+    )
 
 
 @pytest.fixture
@@ -313,10 +317,14 @@ async def test_corrections_are_checked_against_the_database_and_kept_off_the_clo
     sent = user_message(fake_llm)
     assert "corrección del usuario" not in sent and "puerto 6200" in sent
 
-    repo = wired.state.app_settings
-    await repo.set_rag_private_to_remote(True)
+    switch = "/api/feedback/rag-settings"
+    await client.put(switch, json={"send_private_to_remote": True})
     await ask(client, await conversation(client, cloud), "versiones")
     assert "Es nmap -sV -p-" in user_message(fake_llm)
+
+    await client.put(switch, json={"send_private_to_remote": False})
+    await ask(client, await conversation(client, cloud), "versiones")
+    assert "corrección del usuario" not in user_message(fake_llm)
 
 
 async def _vectors(count: int) -> list[list[float]]:
@@ -403,3 +411,41 @@ async def test_replies_written_with_private_sources_stay_off_the_cloud_history(
     await wired.state.app_settings.set_rag_private_to_remote(True)
     await client.post(f"/api/conversations/{conversation_id}/messages", json=cloud)
     assert any("SECRETO" in m.content for m in fake_llm.calls[-1][1])
+
+
+async def test_a_rating_keeps_the_fragments_of_its_reply_and_exports_them(
+    client: httpx.AsyncClient, fake_llm: FakeLLMProvider, wired: FastAPI
+) -> None:
+    reply = await ask(client, await conversation(client), "¿vsftpd?")
+    response = await rate(client, reply, rating=-1, correction="Puerto 6200")
+    assert response.status_code == 200, response.text
+    rated = response.json()
+
+    assert [c["path"] for c in rated["rag_chunks"]] == ["ftp", "smb"]
+    assert rated["rag_chunks"][0]["source_version"] == "abc"
+    assert "text" not in rated["rag_chunks"][0]
+    export = (await client.get("/api/feedback/export")).text.splitlines()
+    line = json.loads(export[-1])
+    assert [c["n"] for c in line["rag_chunks"]] == [1, 2]
+
+
+async def test_older_replies_have_unknown_fragments(
+    client: httpx.AsyncClient, fake_llm: FakeLLMProvider, app: FastAPI, db: aiosqlite.Connection
+) -> None:
+    reply = await ask(client, await conversation(client))
+    await db.execute("UPDATE messages SET rag_chunks = NULL WHERE id = ?", (reply,))
+    await db.commit()
+
+    assert (await rate(client, reply, rating=1)).json()["rag_chunks"] is None
+
+
+async def test_the_cloud_switch_for_private_sources(client: httpx.AsyncClient) -> None:
+    assert (await client.get("/api/feedback/rag-settings")).json() == {
+        "send_private_to_remote": False
+    }
+
+    on = await client.put("/api/feedback/rag-settings", json={"send_private_to_remote": True})
+    assert on.json() == {"send_private_to_remote": True}
+    assert (await client.get("/api/feedback/rag-settings")).json()["send_private_to_remote"]
+    bad = await client.put("/api/feedback/rag-settings", json={"send_private_to_remote": "yes"})
+    assert bad.status_code == 422
