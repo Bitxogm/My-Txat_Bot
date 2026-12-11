@@ -30,6 +30,7 @@ import type {
   Personality,
   PersonalityInput,
   PersonalityList,
+  RagSource,
 } from './types';
 
 /** Whether the backend and Ollama are up (no session needed). */
@@ -94,6 +95,8 @@ export function listModels(signal?: AbortSignal): Promise<ModelsResponse> {
 /** Callbacks of a streamed reply: each text chunk, and an AbortSignal to stop it. */
 export interface StreamChatOptions {
   onToken: (content: string) => void;
+  /** The RAG fragments of the reply, before its first token (persistent chat only). */
+  onSources?: (sources: RagSource[]) => void;
   signal?: AbortSignal;
 }
 
@@ -111,11 +114,31 @@ function asString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+/** The `sources` event's list, keeping only well-formed entries (the server's own data). */
+export function parseSources(value: unknown): RagSource[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (typeof item !== 'object' || item === null) return [];
+    const s = item as Record<string, unknown>;
+    if (typeof s.n !== 'number' || !Number.isInteger(s.n) || s.n < 1) return [];
+    return [
+      {
+        n: s.n,
+        source: asString(s.source) ?? '',
+        visibility: asString(s.visibility) ?? 'private',
+        path: asString(s.path) ?? '',
+        heading: asString(s.heading) ?? '',
+        url: asString(s.url) ?? '',
+      },
+    ];
+  });
+}
+
 async function streamReply(
   path: string,
   body: unknown,
   fallbackModel: string,
-  { onToken, signal }: StreamChatOptions,
+  { onToken, onSources, signal }: StreamChatOptions,
 ): Promise<ChatResult> {
   const response = await send(path, {
     method: 'POST',
@@ -126,16 +149,20 @@ async function streamReply(
   if (!response.body) throw networkError();
 
   let content = '';
+  let sources: RagSource[] = [];
   try {
     for await (const { event, data } of readSse(response.body)) {
       const payload = parseData(data);
-      if (event === 'token') {
+      if (event === 'sources') {
+        sources = parseSources(payload.sources);
+        onSources?.(sources);
+      } else if (event === 'token') {
         const token = asString(payload.content) ?? '';
         content += token;
         onToken(token);
       } else if (event === 'done') {
         const messageId = typeof payload.message_id === 'number' ? payload.message_id : null;
-        return { model: asString(payload.model) ?? fallbackModel, content, messageId };
+        return { model: asString(payload.model) ?? fallbackModel, content, messageId, sources };
       } else if (event === 'error') {
         throw new ApiError({
           kind: 'server',
@@ -187,6 +214,14 @@ export function renameConversation(id: string, title: string): Promise<Conversat
   return request<Conversation>(`/conversations/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: { title },
+  });
+}
+
+/** Turn the RAG ("Conocimiento") on or off for a conversation. */
+export function setConversationRag(id: string, enabled: boolean): Promise<Conversation> {
+  return request<Conversation>(`/conversations/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: { rag_enabled: enabled },
   });
 }
 
@@ -410,4 +445,21 @@ export async function setMemoryToRemote(enabled: boolean): Promise<boolean> {
     body: { send_to_remote: enabled },
   });
   return saved.send_to_remote;
+}
+
+/** Whether private RAG sources (the corrections) also go to cloud models (off by default). */
+export async function getRagPrivateToRemote(signal?: AbortSignal): Promise<boolean> {
+  const saved = await request<{ send_private_to_remote: boolean }>('/feedback/rag-settings', {
+    signal,
+  });
+  return saved.send_private_to_remote;
+}
+
+/** Turn sending the private RAG sources to cloud models on or off; resolves with the saved value. */
+export async function setRagPrivateToRemote(enabled: boolean): Promise<boolean> {
+  const saved = await request<{ send_private_to_remote: boolean }>('/feedback/rag-settings', {
+    method: 'PUT',
+    body: { send_private_to_remote: enabled },
+  });
+  return saved.send_private_to_remote;
 }

@@ -4,6 +4,22 @@
 export interface HealthResponse {
   status: 'ok';
   ollama: 'up' | 'down';
+  /** off: no index; reindex: a source was indexed with another embeddings model. */
+  rag?: 'on' | 'off' | 'reindex';
+}
+
+/**
+ * A RAG fragment a reply was sent (docs/specs/rag.md), for its [n] citations. Never its text.
+ * For a correction, `path` is the id of the rated message.
+ */
+export interface RagSource {
+  n: number;
+  source: string;
+  visibility: string;
+  path: string;
+  heading: string;
+  /** Public page of the fragment, or "". */
+  url: string;
 }
 
 /** A model as the selector shows it. */
@@ -46,6 +62,8 @@ export interface ChatRequest {
 export interface ChatResult {
   model: string;
   content: string;
+  /** RAG fragments the reply was sent (the `sources` event); [] without them. */
+  sources?: RagSource[];
   /** Id of the saved reply (persistent chat only). */
   messageId?: number | null;
 }
@@ -99,6 +117,8 @@ export interface Conversation {
   updated_at: string;
   /** null for conversations created before personalities existed. */
   personality: PersonalityRef | null;
+  /** The composer's "Conocimiento" switch: look up RAG fragments for its messages. */
+  rag_enabled: boolean;
 }
 
 /** GET /api/conversations. */
@@ -191,6 +211,8 @@ export interface StoredMessage {
   attachments: MessageAttachment[];
   /** Only on assistant replies that were rated. */
   feedback?: MessageFeedback | null;
+  /** RAG fragments of an assistant reply; null for user messages and older replies. */
+  sources?: RagSource[] | null;
 }
 
 /** GET /api/conversations/{id}: the conversation with its messages. */
