@@ -26,7 +26,7 @@ Cada fase se divide en tareas pequeñas. Una tarea = una rama = una PR.
 - [x] Imágenes para modelos con visión (ADR-016)
 - [x] PWA instalable con shell offline (ADR-017)
 
-## Fase 3: Personalización (memoria y valoraciones) (actual)
+## Fase 3: Personalización (memoria y valoraciones)
 Objetivo: un modelo que "aprende" de Void con el uso. Orden acordado: memoria → conocimiento → entrenamiento.
 
 **Mejora de las respuestas** (ADR-023): los pesos del modelo no cambian con el uso; lo que mejora es el sistema alrededor. Orden: RAG → correcciones → verificación de comandos → fine-tuning. Las tareas marcadas *(mejora)* en esta fase y las siguientes forman esta línea.
@@ -44,7 +44,7 @@ Spec: [ux-sidebar-contrast](specs/ux-sidebar-contrast.md).
 - [x] Barra lateral colapsable (botón y Ctrl+B en escritorio, se recuerda; panel superpuesto en móvil)
 - [x] Revisión de contraste de colores WCAG AA, en modo claro y oscuro (comprobada en CI por `theme-contrast.test.ts`)
 
-## Fase 4: Conocimiento
+## Fase 4: Conocimiento (actual)
 Objetivo: respuestas basadas en documentación real, con citas de los fragmentos usados (ADR-023, ADR-027).
 
 - [x] **4.1 Base** (v0.3.0) ([spec](specs/rag.md)): embeddings locales con `embeddinggemma:300m` en Ollama, ChromaDB embebido en `data/rag/`, RAG automático en cada mensaje por encima de un umbral (con interruptor por conversación en el compositor), como mucho ~2000 tokens de fragmentos descontados del historial, fragmentos como datos en el mensaje del usuario, fuentes públicas/privadas (las privadas solo a modelos locales salvo interruptor), citas [n] con lista de fuentes desplegable, fragmentos usados guardados en cada respuesta, su valoración y el export, y `eval --rag on|off` con la P9 como pregunta testigo. Fuentes: *(mejora)* las correcciones de los 👎 (privadas) y HackTricks (pública, fijada a un commit). Comandos `app.cli rag-index` y `rag-update`
@@ -69,7 +69,7 @@ Cuando haya unos cientos de ejemplos valorados.
 
 ## Fase 7: Extras
 - [ ] Voz: faster-whisper (STT) + Piper (TTS)
-- [ ] Backups automáticos de `data/`
+- [x] Backups automáticos de `data/`: `scripts/backup.sh` (base de datos, uploads e índice del RAG) y su guía de cron en `docs/deploy-acer.md`. Queda programar el cron en el Acer
 
 ## Despliegue en el Acer
 - [ ] Ampliar el Acer a 32 GB de RAM es requisito para el despliegue: con 16 GB, `qwen3.6:35b-a3b` (22 GB, expertos en RAM) no cabe con holgura junto al sistema y Docker (`docs/research/moe-offload.md`)

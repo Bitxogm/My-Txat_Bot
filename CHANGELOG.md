@@ -7,6 +7,9 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Documentación
+- Regla: cerrar una tarea o fase actualiza en la misma PR el roadmap, `architecture.md`, los ADR y `CLAUDE.md` que afecte (también en `/pre-pr`). `architecture.md` describe el RAG (ChromaDB, evento SSE `sources`, campo `rag` de `/api/health`, correcciones como fuente) y el roadmap marca la Fase 4 como actual y los backups como hechos, salvo el cron del Acer (#90).
+
 ## [v0.3.1] - 2026-12-11
 
 ### Modelos y proveedores

@@ -69,6 +69,7 @@ Dependencias Python con uv (`uv add`), siempre con `uv.lock` commiteado.
 - Ramas, commits y títulos de PR en inglés. Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:`). Ramas `feat/...`, `fix/...`, `chore/...`, `docs/...`.
 - Descripciones de PR en español, siguiendo `.github/pull_request_template.md`.
 - Funcionalidades nuevas (no fixes ni lo ya hecho): antes de implementar, su spec ligera en `docs/specs/<nombre>.md` (plantilla `docs/specs/_template.md`), enlazada desde el roadmap. `testing-qa` valida contra sus criterios de aceptación además de los tests, y la PR los repasa en "Cómo probarlo".
+- Cerrar una tarea o una fase incluye actualizar en la MISMA PR la documentación que afecte: marcar la línea en `docs/roadmap.md` (y la fase "(actual)" si cambia), `docs/architecture.md` si cambió la arquitectura, los ADR si hubo decisión, y `CLAUDE.md` si cambió el stack, los comandos o las reglas. Una PR no se cierra con la documentación desfasada. `testing-qa` y `revisor-pr` lo comprueban como parte de su revisión.
 
 ### Ciclo de tarea (automático)
 Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; Claude **nunca** mergea.
