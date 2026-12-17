@@ -7,6 +7,9 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Evaluación
+- Referencia de la Fase 4 en `docs/evals.md`: `qwen3.5:9b` con Pentester, RAG off 13/15 frente a on 15/15; la P9 (vsftpd) acierta con RAG pero sin citar el fragmento (#91).
+
 ### Documentación
 - Spec de la 4.3 (`docs/specs/rag-hybrid.md`) y ADR-028: búsqueda híbrida con FTS5 y RRF, anclas, correcciones en memoria y citas [n], revisada por seguridad-web (#92).
 - Regla: cerrar una tarea o fase actualiza en la misma PR el roadmap, `architecture.md`, los ADR y `CLAUDE.md` que afecte (también en `/pre-pr`). `architecture.md` describe el RAG (ChromaDB, evento SSE `sources`, campo `rag` de `/api/health`, correcciones como fuente) y el roadmap marca la Fase 4 como actual y los backups como hechos, salvo el cron del Acer (#90).
