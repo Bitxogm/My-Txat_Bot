@@ -17,6 +17,7 @@ from app.adapters.ollama.embeddings import OllamaEmbedder
 from app.adapters.ollama.provider import build_chat_timeout
 from app.adapters.rag.chroma import ChromaVectorIndex
 from app.adapters.rag.files import RagSourceError
+from app.adapters.rag.lexical import LexicalIndexError, LexicalWriter
 from app.adapters.rag.lock import IndexBusyError, IndexLock
 from app.adapters.sqlite.database import connect, sqlite_path
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
@@ -74,6 +75,11 @@ async def _report(
         )
     except (ModelNotFoundError, ModelUnavailableError) as exc:
         say(f"{name}: {exc.message}. El índice anterior queda como estaba.")
+    except LexicalIndexError as exc:
+        say(
+            f"{name}: no se puede escribir el índice léxico ({exc}). Repite el comando;"
+            " hasta entonces la fuente se busca solo por significado."
+        )
     else:
         say(_summary(report))
         return True
@@ -145,6 +151,47 @@ async def _index_all(
 ) -> int:
     index = ChromaVectorIndex(settings.rag_index_dir)
     await index.drop_leftovers()
+    lexical_path = settings.rag_lexical_path
+    if lexical_path is None:
+        say("El índice léxico debe quedar dentro de data/: no se indexa nada.")
+        return 1
+    try:
+        lexical = await LexicalWriter.open(lexical_path)
+    except LexicalIndexError as exc:
+        say(f"No se puede abrir {lexical_path} ({exc}): no se indexa nada. ¿Es un enlace?")
+        return 1
+    status = 1
+    try:
+        try:
+            # Purge first: a source no longer public loses its text even if indexing fails.
+            public = [s.name for s in settings.rag_source_list if s.visibility == "public"]
+            await lexical.drop_sources_except(public)
+            status = await _index_sources(
+                settings, index, lexical, folders, with_corrections, full, say
+            )
+        finally:
+            await lexical.compact()
+    except LexicalIndexError as exc:
+        say(f"Índice léxico: no se ha podido completar ({exc}). Repite rag-index.")
+        status = 1
+    finally:
+        await lexical.close()
+    size = folder_size(Path(settings.rag_index_dir))
+    say(f"Índice: {_megabytes(size)} en {settings.rag_index_dir}")
+    if lexical_path.is_file():
+        say(f"Índice léxico: {_megabytes(lexical_path.stat().st_size)} en {lexical_path}")
+    return status
+
+
+async def _index_sources(
+    settings: Settings,
+    index: ChromaVectorIndex,
+    lexical: LexicalWriter,
+    folders: list[RagSourceConfig],
+    with_corrections: bool,
+    full: bool,
+    say: Callable[[str], None],
+) -> int:
     status = 0
     async with httpx.AsyncClient(
         base_url=settings.ollama_base_url,
@@ -160,7 +207,13 @@ async def _index_all(
             if not await _report(
                 source.name,
                 index_source(
-                    source, settings.rag_sources_dir, embedder, index, full=full, progress=say
+                    source,
+                    settings.rag_sources_dir,
+                    embedder,
+                    index,
+                    full=full,
+                    progress=say,
+                    lexical=lexical,
                 ),
                 say,
             ):
@@ -180,6 +233,4 @@ async def _index_all(
                         status = 1
                 finally:
                     await db.close()
-    size = folder_size(Path(settings.rag_index_dir))
-    say(f"Índice: {_megabytes(size)} en {settings.rag_index_dir}")
     return status

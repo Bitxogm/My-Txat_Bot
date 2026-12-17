@@ -1,4 +1,5 @@
-"""The RAG pieces the running backend holds: index lock, Chroma, embedder, corrections sync."""
+"""The RAG pieces the running backend holds: index lock, Chroma, the lexical index (read only),
+embedder and corrections sync."""
 
 import asyncio
 import logging
@@ -8,6 +9,7 @@ import httpx
 
 from app.adapters.ollama.embeddings import OllamaEmbedder
 from app.adapters.ollama.provider import build_chat_timeout
+from app.adapters.rag.lexical import LexicalReader
 from app.adapters.rag.lock import IndexBusyError, IndexLock
 from app.core.config import Settings
 from app.ports.feedback import FeedbackRepository
@@ -25,12 +27,16 @@ class RagRuntime:
     index: VectorIndex
     embedder: OllamaEmbedder
     corrections: CorrectionsSync
+    # Opened on first use; a missing or broken file only leaves the search semantic (ADR-028).
+    lexical: LexicalReader | None
     _lock: IndexLock
     _client: httpx.AsyncClient
 
     async def close(self) -> None:
         """Stop the background sync, close the HTTP client and release the index."""
         await self.corrections.close()
+        if self.lexical is not None:
+            await self.lexical.close()
         await self._client.aclose()
         self._lock.release()
 
@@ -85,4 +91,6 @@ async def start_rag(settings: Settings, feedback: FeedbackRepository) -> RagRunt
     corrections = CorrectionsSync(run_sync)
     corrections.schedule()  # picks up ratings changed while the backend was down
     logger.info("RAG on: index at %s, embeddings with %s", settings.rag_index_dir, embedder.model)
-    return RagRuntime(index, embedder, corrections, lock, client)
+    lexical_path = settings.rag_lexical_path
+    lexical = LexicalReader(lexical_path) if lexical_path is not None else None
+    return RagRuntime(index, embedder, corrections, lexical, lock, client)

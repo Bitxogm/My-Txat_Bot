@@ -4,12 +4,17 @@ Reads a source folder (adapters/rag/files.py), splits each file (domain/rag.py),
 fragments through the Embedder port and writes them to the VectorIndex port. A full index
 rebuilds the source aside and swaps it in at the end; an update only touches the files whose
 hash changed and removes the ones that are gone.
+
+Public sources also go to the lexical index (FTS5, ADR-028) in the same pass, with the same
+fragments and ids, and both record the source's commit. An update whose lexical part is missing
+or at another commit than Chroma's rebuilds that part from every file (no embeddings needed).
 """
 
 import asyncio
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +24,7 @@ from app.adapters.rag.files import (
     read_regular_file,
     resolve_source_dir,
 )
+from app.adapters.rag.lexical import LexicalBatch, LexicalWriter
 from app.core.config import RagSourceConfig
 from app.domain.rag import chunk_markdown, public_url
 from app.ports.embeddings import Embedder, EmbeddingDocument
@@ -27,6 +33,9 @@ from app.ports.vector_index import IndexedFragment, VectorIndex
 # Fragments embedded and written per step: bounds memory and paces the progress lines.
 STEP_FRAGMENTS = 256
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
+# Chroma's version of a source while an update is half done (never a commit or ""): if the
+# update dies, it no longer matches the lexical index, so the next update rebuilds that part.
+_PENDING = "pending"
 
 Progress = Callable[[str], None]
 
@@ -160,6 +169,7 @@ async def index_source(
     *,
     full: bool,
     progress: Progress,
+    lexical: LexicalWriter | None = None,
 ) -> IndexReport:
     """Index one folder source, fully or incrementally.
 
@@ -171,6 +181,7 @@ async def index_source(
         full: Rebuild from scratch (rag-index). False (rag-update) only reindexes changed
             files; a source not indexed yet is rebuilt in full anyway.
         progress: Receives the progress lines.
+        lexical: Lexical index to write too; only used if the source is public.
 
     Returns:
         What was done.
@@ -179,6 +190,7 @@ async def index_source(
         RagSourceError: The folder is missing or outside RAG_SOURCES_DIR.
         IndexModelMismatchError: An update over a source indexed with another model.
         ModelUnavailableError, ModelNotFoundError: From the embeddings model.
+        LexicalIndexError: The lexical index can't be written (Chroma is left as it was).
     """
     started = time.monotonic()
     root = await asyncio.to_thread(lambda: Path(sources_dir).resolve(strict=True))
@@ -186,11 +198,23 @@ async def index_source(
     files = await asyncio.to_thread(lambda: list(iter_markdown_files(folder)))
     version = await asyncio.to_thread(source_version, folder, root)
     pacer = _Pacer(source.name, len(files), progress)
+    if source.visibility != "public":
+        lexical = None
 
     stored = {} if full else await index.file_hashes(source.name)
     if full or not stored:
-        async with index.rebuild_source(source.name, embedder.model) as rebuild:
-            written = await _write_in_steps(files, source, version, embedder, rebuild.add, pacer)
+        async with AsyncExitStack() as stack:
+            rebuild = await stack.enter_async_context(
+                index.rebuild_source(source.name, embedder.model, version)
+            )
+            batch = (
+                await stack.enter_async_context(lexical.rebuild_source(source.name, version))
+                if lexical is not None
+                else None
+            )
+            written = await _write_in_steps(
+                files, source, version, embedder, _both(rebuild.add, batch), pacer
+            )
         return IndexReport(
             source.name, True, len(files), len(files), 0, written,
             time.monotonic() - started, version,
@@ -199,13 +223,53 @@ async def index_source(
     current = {f.path: f for f in files}
     changed = [f for f in files if stored.get(f.path) != f.sha256]
     removed = sorted(set(stored) - set(current))
-    await index.delete_paths(source.name, [f.path for f in changed] + removed)
+    lexical_full = lexical is not None and await _lexical_behind(source.name, index, lexical)
 
     async def upsert(fragments: Sequence[IndexedFragment]) -> None:
         await index.upsert(source.name, embedder.model, fragments)
 
-    written = await _write_in_steps(changed, source, version, embedder, upsert, pacer)
+    if changed or removed:
+        await index.set_source_version(source.name, _PENDING)
+    async with AsyncExitStack() as stack:
+        batch = None
+        if lexical is not None:
+            batch = await stack.enter_async_context(
+                lexical.rebuild_source(source.name, version)
+                if lexical_full
+                else lexical.update_source(source.name, version)
+            )
+            if lexical_full:
+                unchanged = [f for f in files if stored.get(f.path) == f.sha256]
+                for file in unchanged:
+                    await batch.add(_fragments(source, file, version))
+            else:
+                await batch.delete_paths([f.path for f in changed] + removed)
+        await index.delete_paths(source.name, [f.path for f in changed] + removed)
+        written = await _write_in_steps(
+            changed, source, version, embedder, _both(upsert, batch), pacer
+        )
+        await index.set_source_version(source.name, version)
     return IndexReport(
         source.name, False, len(files), len(changed), len(removed), written,
         time.monotonic() - started, version,
     )  # fmt: skip
+
+
+def _both(
+    write: Callable[[Sequence[IndexedFragment]], Awaitable[None]], batch: LexicalBatch | None
+) -> Callable[[Sequence[IndexedFragment]], Awaitable[None]]:
+    if batch is None:
+        return write
+
+    async def both(fragments: Sequence[IndexedFragment]) -> None:
+        await write(fragments)
+        await batch.add(fragments)
+
+    return both
+
+
+async def _lexical_behind(source: str, index: VectorIndex, lexical: LexicalWriter) -> bool:
+    """Whether the lexical part of a source is missing or at another commit than Chroma's."""
+    chroma = {s.source: s.source_version for s in await index.sources()}
+    versions = await lexical.versions()
+    return source not in versions or versions[source] != chroma.get(source)

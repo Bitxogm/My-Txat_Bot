@@ -75,11 +75,14 @@ class SourceIndexInfo:
         source: Source name.
         embed_model: Embeddings model its vectors were made with.
         fragments: Number of fragments.
+        source_version: Commit the source was last indexed at ("" if unknown or indexed before
+            it was recorded). The lexical index records the same one (ADR-028).
     """
 
     source: str
     embed_model: str
     fragments: int
+    source_version: str = ""
 
 
 class SourceRebuild(Protocol):
@@ -102,11 +105,17 @@ class VectorIndex(Protocol):
         ...
 
     def rebuild_source(
-        self, source: str, embed_model: str
+        self, source: str, embed_model: str, source_version: str = ""
     ) -> AbstractAsyncContextManager[SourceRebuild]:
         """Rebuild a source from scratch, in batches (a big source doesn't fit in memory at
         once). Written aside and swapped in when the ``async with`` block ends without errors;
-        on an error the partial copy is deleted and the previous collection stays as it was."""
+        on an error the partial copy is deleted and the previous collection stays as it was.
+        The collection records `source_version` (the source's commit)."""
+        ...
+
+    async def set_source_version(self, source: str, source_version: str) -> None:
+        """Record the commit a source is now indexed at (after ``rag-update``); nothing if the
+        source isn't in the index."""
         ...
 
     async def replace_source(

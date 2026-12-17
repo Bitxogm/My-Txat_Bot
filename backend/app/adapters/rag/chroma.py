@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 _PREFIX = "rag-"
 _TEMPORARY_SUFFIX = "-rebuild"
 _MODEL_KEY = "embed_model"
+_VERSION_KEY = "source_version"
 # Chroma caps how many records one add() takes; stay well under it.
 _WRITE_BATCH = 1000
 
@@ -101,11 +102,11 @@ class ChromaVectorIndex:
         async with self._lock:
             return await asyncio.to_thread(work)
 
-    def _create(self, name: str, embed_model: str) -> Collection:
+    def _create(self, name: str, embed_model: str, source_version: str = "") -> Collection:
         return self._client.create_collection(
             name,
             embedding_function=None,
-            metadata={_MODEL_KEY: embed_model},
+            metadata={_MODEL_KEY: embed_model, _VERSION_KEY: source_version},
             configuration={"hnsw": {"space": "cosine"}},
         )
 
@@ -133,12 +134,13 @@ class ChromaVectorIndex:
                 name = collection.name
                 if not name.startswith(_PREFIX) or name.endswith(_TEMPORARY_SUFFIX):
                     continue
-                model = str((collection.metadata or {}).get(_MODEL_KEY, ""))
+                metadata = collection.metadata or {}
                 found.append(
                     SourceIndexInfo(
                         source=name.removeprefix(_PREFIX),
-                        embed_model=model,
+                        embed_model=str(metadata.get(_MODEL_KEY, "")),
                         fragments=collection.count(),
+                        source_version=str(metadata.get(_VERSION_KEY, "")),
                     )
                 )
             return sorted(found, key=lambda info: info.source)
@@ -147,7 +149,7 @@ class ChromaVectorIndex:
 
     @asynccontextmanager
     async def rebuild_source(
-        self, source: str, embed_model: str
+        self, source: str, embed_model: str, source_version: str = ""
     ) -> AsyncIterator["_ChromaRebuild"]:
         name = _collection_name(source)
         temporary = name + _TEMPORARY_SUFFIX
@@ -155,7 +157,7 @@ class ChromaVectorIndex:
         def start() -> Collection:
             if temporary in {c.name for c in self._client.list_collections()}:
                 self._client.delete_collection(temporary)  # left by a rebuild that died
-            return self._create(temporary, embed_model)
+            return self._create(temporary, embed_model, source_version)
 
         collection = await self._run(start)
         rebuild = _ChromaRebuild(self, collection)
@@ -180,6 +182,19 @@ class ChromaVectorIndex:
     ) -> None:
         async with self.rebuild_source(source, embed_model) as rebuild:
             await rebuild.add(fragments)
+
+    async def set_source_version(self, source: str, source_version: str) -> None:
+        def work() -> None:
+            collection = self._existing(source)
+            if collection is None:
+                return
+            # modify() replaces the whole metadata: keep the model.
+            metadata = dict(collection.metadata or {})
+            if metadata.get(_VERSION_KEY) != source_version:
+                metadata[_VERSION_KEY] = source_version
+                collection.modify(metadata=metadata)
+
+        await self._run(work)
 
     async def compact(self) -> None:
         def work() -> None:
