@@ -7,6 +7,9 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Evaluación
+- Referencia de la Fase 4 en `docs/evals.md`: `qwen3.5:9b` con Pentester, RAG off 13/15 frente a on 15/15; la P9 (vsftpd) acierta con RAG pero sin citar el fragmento (#91).
+
 ## [v0.3.1] - 2026-12-11
 
 ### Modelos y proveedores
