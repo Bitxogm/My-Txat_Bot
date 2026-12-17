@@ -384,7 +384,7 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```
    Y el índice del RAG, si la copia lo tiene (si sale incompleto, `rag-index` lo rehace):
    ```bash
-   rm -rf data/rag/chroma && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
+   rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
    ```
 4. Arrancar y comprobar en la app:
    ```bash

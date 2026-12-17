@@ -7,6 +7,9 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+### Conocimiento (RAG)
+- Índice léxico SQLite FTS5 (`data/rag/lexical.sqlite3`) con el texto de las fuentes públicas, construido por `rag-index`/`rag-update` junto a Chroma, con la consulta saneada (términos entre comillas, `MATCH ?`), copias con `.backup` y `reindex` en `/api/health` si no está al día. Aún no se usa al buscar; tras actualizar basta `rag-update` (#93).
+
 ### Evaluación
 - Referencia de la Fase 4 en `docs/evals.md`: `qwen3.5:9b` con Pentester, RAG off 13/15 frente a on 15/15; la P9 (vsftpd) acierta con RAG pero sin citar el fragmento (#91).
 

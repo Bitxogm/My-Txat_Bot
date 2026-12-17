@@ -101,6 +101,12 @@
   un comando lanzado en el host no ve el cerrojo del backend del contenedor. Los comandos se
   lanzan siempre con `docker compose run` (backend parado), nunca en el host con el backend del
   contenedor en marcha.
+- Índice léxico (ADR-028, `data/rag/lexical.sqlite3`, fuera de la carpeta de Chroma): solo texto de
+  fuentes **públicas**; nunca correcciones ni fuentes privadas, y una fuente que deja de ser pública
+  pierde su tabla (`VACUUM`). Se crea con 0600 y `O_NOFOLLOW` (se rechazan los enlaces), el backend
+  lo abre en solo lectura y solo lo escriben `rag-index`/`rag-update` bajo el cerrojo. La consulta
+  FTS5 va como parámetro (`MATCH ?`) y con cada término entre comillas: el texto del usuario nunca
+  es sintaxis FTS5 ni SQL. Las copias lo toman con `.backup`.
 
 ## PWA (ADR-017)
 - El service worker solo precachea el shell estático (HTML, JS, CSS, fuentes, iconos). **Nunca maneja `/api`**: no hay ninguna ruta de `runtimeCaching` y `/api/` está fuera del `navigateFallback`. Conversaciones, adjuntos, miniaturas y sesión siempre vienen de la red.
