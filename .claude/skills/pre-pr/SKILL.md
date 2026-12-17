@@ -15,6 +15,7 @@ Ejecuta en orden y para en el primer fallo, mostrando el error.
 6. **Docs**: si cambió arquitectura, comandos o fase, comprueba que `CLAUDE.md`, `docs/` y el roadmap lo reflejan. Decisiones nuevas → ADR en `docs/decisions.md`. Funcionalidad nueva → su spec en `docs/specs/` y la PR repasa sus criterios.
    - **Documentación del código**: si la PR añade o cambia una función pública o una decisión no evidente, ¿está documentada? Ruff (D100-D104) y ESLint (`jsdoc/require-jsdoc` en `src/lib`) exigen el docstring/TSDoc de lo público; el "porqué" de una decisión va en un comentario con enlace a su ADR, y sin comentarios que solo repitan el código.
    - Si es una tarea repetible que ya se ha hecho dos veces, ¿tiene su guía en `docs/guides/`?
+   - ¿La PR completa una línea del roadmap, cambia la arquitectura o el stack? Si sí, ¿están actualizados `docs/roadmap.md` (línea marcada y fase "(actual)"), `docs/architecture.md` y `CLAUDE.md` en esta misma PR? Si no, la PR no está lista. Al delegar en `testing-qa` o `revisor-pr`, pídeles que lo comprueben también.
 7. **Commits**: Conventional Commits en inglés.
 
 Resume el resultado en una tabla corta (paso, estado). Si algo falla, corrígelo y vuelve a ejecutar el checklist; no abras la PR con nada en rojo.

@@ -10,7 +10,7 @@ frontend (Vite build servido por nginx)
    │  /api/*
    ▼
 backend (FastAPI) ──── SQLite (data/txatbot.db) + uploads (data/uploads/)
-   │    │           └── ChromaDB (futuro, RAG)
+   │    │           └── ChromaDB embebido (data/rag/chroma, RAG, ADR-027)
    │    │  HTTPS (opcional, sale de la red)
    │    └──────────▶ proveedores compatibles con OpenAI (Groq en la nube, LM Studio local…)
    │  HTTP, 127.0.0.1 / host.docker.internal (misma máquina)
@@ -24,7 +24,7 @@ Ollama (puerto 11434, GPU: todos los modelos locales, ADR-020)
 - **Un solo motor local (ADR-020)**: todos los modelos locales en Ollama, que comparte la GPU entre ellos cargando y descargando al cambiar de modelo. LM Studio u otro servidor local solo si tiene su propia GPU o máquina.
 - **Despliegue previsto**: una sola máquina (torre Acer, RTX 3060 12 GB) con todo dentro. Acceso por la LAN de casa (frontend en `BIND_ADDR`); backend, Ollama y LM Studio solo en `127.0.0.1`. Tailscale es opcional (acceso desde fuera de casa o HTTPS para la PWA).
 - **Proveedores compatibles con OpenAI (opcionales, ADR-019)**: los de `PROVIDERS`, cada uno con su `PROVIDER_<NOMBRE>_*`. Remotos (Groq) o locales (`_LOCAL=true`: LM Studio, llama.cpp).
-- **Datos**: SQLite en `data/`, montado como volumen. Uploads en `data/uploads/`.
+- **Datos**: SQLite en `data/`, montado como volumen. Uploads en `data/uploads/`. Índice del RAG (ChromaDB embebido) y fuentes en `data/rag/`; los embeddings se calculan en Ollama (`embeddinggemma:300m`).
 
 ## Backend
 
@@ -111,7 +111,7 @@ Requiere sesión. Entradas cortas sobre Void que se inyectan en cada conversaci�
 
 ## Valoraciones (ADR-024)
 
-Requieren sesión. 👍/👎 por respuesta del asistente y, con 👎, motivos y una corrección escrita. El modelo no las ve todavía (se usarán en el RAG, Fase 4).
+Requieren sesión. 👍/👎 por respuesta del asistente y, con 👎, motivos y una corrección escrita. Las correcciones de los 👎 son una fuente privada del RAG (ver «Conocimiento (RAG)»): el modelo las recibe como fragmentos cuando son relevantes.
 
 - Cada respuesta guarda con qué se generó: `messages.model`, `provider` (`ollama` o el nombre del proveedor) y `base_prompt_version`. Las respuestas anteriores a esto los tienen a NULL.
 - `PUT /api/messages/{id}/feedback` `{ rating: 1|-1, reasons?: [...], correction?: string|null }` crea o sustituye la valoración (una por respuesta; conserva `created_at`). Motivos: `incorrect`, `wrong_command`, `incomplete`, `too_long`, `off_personality`, `other`. `correction` ≤ 4000 caracteres, sin caracteres de control ni invisibles (salvo saltos de línea y tabuladores), recortada; vacía → `null`. Con 👍 no se admiten motivos ni corrección (422). Solo respuestas del asistente en `done` o `stopped` con texto; si no, 422 `FEEDBACK_NOT_ALLOWED`. Mensaje inexistente → 404 `MESSAGE_NOT_FOUND`.
@@ -123,6 +123,16 @@ Requieren sesión. 👍/👎 por respuesta del asistente y, con 👎, motivos y 
 - Trazabilidad (ADR-025): cada respuesta guarda las memorias que se le enviaron de verdad (`messages.memories`, lista de `{category, text}` en el mismo orden y con el mismo texto limpio que el bloque, porque los dos salen de `sent_memories`; `[]` si no recibió ninguna, como un modelo de la nube con el interruptor apagado aunque haya memorias activas; NULL si es anterior). La valoración las copia (`memories` en `GET /api/feedback`) y el export las incluye.
 - Borrar una conversación borra sus valoraciones (`ON DELETE CASCADE`); `GET /api/feedback?conversation_id=…&limit=1` da cuántas se perderían.
 
+## Conocimiento (RAG, ADR-027)
+
+Spec `docs/specs/rag.md`. Opcional: sin `RAG_INDEX_DIR` válido (una carpeta dentro de la de la base de datos) el chat funciona igual, sin fragmentos.
+
+- **Fuentes**: carpetas de markdown dentro de `RAG_SOURCES_DIR`, declaradas en `RAG_SOURCES` con `RAG_SOURCE_<N>_PATH/_VISIBILITY/_URL` (hoy HackTricks, pública, fijada a un commit por `scripts/rag-fetch-hacktricks.sh`). Además, `corrections`: las correcciones de los 👎, privadas; el índice guarda solo su vector y el texto se lee de SQLite al recuperar.
+- **Índice**: ChromaDB embebido en `data/rag/chroma`, protegido por el cerrojo `data/rag/chroma.lock` (el backend lo tiene mientras corre: `rag-index`/`rag-update` y `eval --rag on` necesitan el backend parado). Embeddings de Ollama (`RAG_EMBED_MODEL`). Las correcciones se sincronizan solas al arrancar y al valorar.
+- **Recuperación**: en cada mensaje de `POST /api/conversations/{id}/messages` con el RAG activado en la conversación (`rag_enabled`), búsqueda solo semántica (similitud coseno ≥ `RAG_MIN_SCORE`, `RAG_TOP_K` fragmentos, ~`RAG_MAX_TOKENS`). Las fuentes privadas solo van a modelos locales, o a la nube con `PUT /api/feedback/rag-settings` `{ send_private_to_remote }`.
+- **Inyección**: los fragmentos van como datos en un bloque `<fragmentos>` numerado dentro del mensaje del usuario, nunca en el system prompt, y no se guardan; si no caben en el contexto se quitan primero los menos relevantes.
+- **Trazabilidad**: cada respuesta guarda los fragmentos usados (`rag_chunks`, sin texto), que también copian su valoración y el export; el chat los recibe en el evento SSE `sources` y muestra las citas `[n]` y la lista «Fuentes».
+
 ## API de chat
 
 Requiere sesión (401 sin cookie válida). `/api/chat` es la variante sin estado (el cliente manda todo el historial y no se guarda nada).
@@ -130,7 +140,8 @@ Requiere sesión (401 sin cookie válida). `/api/chat` es la variante sin estado
 - `GET /api/models`: modelos de Ollama y de cada proveedor de `PROVIDERS` (`name`, `size_bytes`, `family`, `parameter_size`, `quantization`, `remote`, `vision`, `provider`) y `default_model`. `remote` es `false` en Ollama y en los proveedores con `_LOCAL=true`. Si un proveedor falla, se devuelven los demás.
 - `POST /api/chat` con `{ "model"?: string, "messages": [{ "role": "system"|"user"|"assistant", "content": string }] }`. Si no se indica `model` se usa `DEFAULT_MODEL`.
 - Respuesta `text/event-stream`:
-  - `event: token` / `data: {"content": "..."}` por cada fragmento.
+  - `event: sources` / `data: {"sources": [{n, source, visibility, path, heading, url}]}`, antes del primer token, solo en `/api/conversations/{id}/messages` y si el RAG mandó fragmentos (los `[n]` de la respuesta los citan).
+  - `event: token` / `data: {"content": "..."}` por cada fragmento de texto.
   - `event: done` / `data: {"model": "...", "message_id"?: n}` al terminar. `message_id` (id de la respuesta guardada) solo en `/api/conversations/{id}/messages`.
   - `event: error` / `data: {code, message, request_id}` si falla con el stream ya empezado.
 - Los fallos antes del primer token (modelo inexistente → 404 `MODEL_NOT_FOUND`, Ollama caído → 503 `MODEL_UNAVAILABLE`, respuesta sin texto → 502 `EMPTY_REPLY`) devuelven el JSON de error normal.
@@ -182,7 +193,7 @@ En el chat (ADR-025): bajo cada mensaje propio, "Recordar" (discreto hasta pasar
   ```
 - Middleware de `request_id`: lo genera (o lo toma de `X-Request-ID`), lo añade a cada log y a la cabecera de respuesta.
 - Nunca se devuelven trazas ni detalles internos al cliente; se loguean en el servidor.
-- `GET /api/health` responde 200 si el backend está vivo e informa en el cuerpo si Ollama responde (Ollama caído no marca el contenedor como unhealthy).
+- `GET /api/health` responde 200 si el backend está vivo e informa en el cuerpo si Ollama responde (Ollama caído no marca el contenedor como unhealthy) y el estado del RAG en `rag`: `off` (sin índice, mal configurado o en uso por `rag-index`), `on` o `reindex` (alguna fuente se indexó con otro modelo de embeddings y queda fuera hasta `rag-index`). Se lee como mucho una vez por minuto.
 
 **Frontend**
 - Un solo cliente API (`src/lib/api`: `request`, `getHealth`, `listModels`, `streamChat`) que lanza `ApiError` con `kind`, `status`, `code`, `message` y `requestId`. Mapea códigos HTTP a `kind`:
