@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.adapters.rag.chroma import ChromaVectorIndex
+from app.adapters.rag.lexical import LexicalReader, LexicalWriter
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
 from app.core.config import Settings
 from app.domain.rag import RagChunk, format_fragments_block
@@ -73,12 +74,27 @@ async def index(tmp_path: Path) -> ChromaVectorIndex:
     return built
 
 
+async def write_lexical(path: Path, version: str) -> None:
+    writer = await LexicalWriter.open(path)
+    async with writer.rebuild_source("hacktricks", version):
+        pass
+    await writer.close()
+
+
 @pytest.fixture
-def rag(index: ChromaVectorIndex) -> SimpleNamespace:
+async def lexical(tmp_path: Path) -> LexicalReader:
+    # Same commit as the `index` fixture ("": replace_source records none).
+    await write_lexical(tmp_path / "lexical.sqlite3", "")
+    return LexicalReader(tmp_path / "lexical.sqlite3")
+
+
+@pytest.fixture
+def rag(index: ChromaVectorIndex, lexical: LexicalReader) -> SimpleNamespace:
     return SimpleNamespace(
         index=index,
         embedder=FakeEmbedder(MODEL),
         corrections=SimpleNamespace(schedule=lambda: None),
+        lexical=lexical,
     )
 
 
@@ -381,6 +397,44 @@ async def test_health_reports_the_rag(
     assert (await client.get("/api/health")).json()["rag"] == "on"  # cached for a minute
     health._cache.clear()
     assert (await client.get("/api/health")).json()["rag"] == "reindex"
+
+
+@pytest.mark.parametrize("change", ["other-commit", "missing", "corrupt"])
+async def test_health_asks_to_reindex_when_the_lexical_part_lags(
+    client: httpx.AsyncClient, wired: FastAPI, rag: SimpleNamespace, tmp_path: Path, change: str
+) -> None:
+    from app.api.routes import health
+
+    path = tmp_path / "lexical.sqlite3"
+    path.unlink()
+    if change == "other-commit":
+        await write_lexical(path, "15530bc0a5bfe23279eccaef373b14c6b0961cdd")
+    elif change == "corrupt":
+        path.write_bytes(b"no es una base de datos" * 100)
+    rag.lexical = LexicalReader(path)
+    health._cache.clear()
+
+    assert (await client.get("/api/health")).json()["rag"] == "reindex"
+
+
+async def test_health_ignores_the_lexical_part_when_it_is_off(
+    client: httpx.AsyncClient,
+    wired: FastAPI,
+    rag: SimpleNamespace,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.routes import health
+
+    (tmp_path / "lexical.sqlite3").unlink()
+    rag.lexical = LexicalReader(tmp_path / "lexical.sqlite3")
+    wired.state.settings = rag_settings(tmp_path, monkeypatch, rag_lexical=False)
+    health._cache.clear()
+    assert (await client.get("/api/health")).json()["rag"] == "on"
+
+    wired.state.settings = rag_settings(tmp_path, monkeypatch, visibility="private")
+    health._cache.clear()
+    assert (await client.get("/api/health")).json()["rag"] == "on"  # private: no lexical part
 
 
 async def test_replies_written_with_private_sources_stay_off_the_cloud_history(

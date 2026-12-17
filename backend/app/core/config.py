@@ -28,6 +28,7 @@ _PROVIDER_PREFIX = "provider_"
 
 # RAG sources (ADR-027): RAG_SOURCES=hacktricks and RAG_SOURCE_<NAME>_PATH/_VISIBILITY/_URL.
 _RAG_SOURCE_PREFIX = "rag_source_"
+LEXICAL_INDEX_FILE = "lexical.sqlite3"
 # Built-in source names: the corrections live in the database, never in a folder.
 RESERVED_RAG_SOURCE_NAMES = frozenset({"corrections"})
 RagVisibility = Literal["public", "private"]
@@ -243,6 +244,8 @@ class Settings(BaseSettings):
     rag_min_score: float = Field(default=0.30, ge=0, le=1)
     rag_max_tokens: int = Field(default=2000, ge=0, le=16000)
     rag_top_k: int = Field(default=5, ge=1, le=20)
+    # Lexical half of the hybrid search (ADR-028): false goes back to semantic only, to compare.
+    rag_lexical: bool = True
 
     upload_max_mb: int = Field(default=20, gt=0)
     # Where uploaded files are stored (a Docker volume in production: ./data -> /app/data).
@@ -349,6 +352,15 @@ class Settings(BaseSettings):
         """Whether RAG_INDEX_DIR is a folder inside the database's folder (data/), so the
         index lands in the backups and never in the code or the system folders."""
         return self._is_inside_data(self.rag_index_dir)
+
+    @property
+    def rag_lexical_path(self) -> Path | None:
+        """The lexical index (FTS5, ADR-028): ``lexical.sqlite3`` next to RAG_INDEX_DIR, never
+        inside Chroma's folder. None unless both are inside the database's folder (data/)."""
+        path = Path(self.rag_index_dir).parent / LEXICAL_INDEX_FILE
+        if not self.rag_index_dir_is_valid or not self._is_inside_data(str(path)):
+            return None
+        return path
 
     def _rag_source(self, name: str) -> RagSourceConfig:
         if not PROVIDER_NAME.fullmatch(name) or name in RESERVED_RAG_SOURCE_NAMES:
