@@ -123,7 +123,9 @@ class RunMetrics:
         missed: Labelled questions with ``relevant`` that got no matching fragment.
         labelled: Questions with a label (the others don't count towards the two above).
         unlabelled: Ids of the questions without a label.
-        with_fragments: Answers (without error) that received fragments.
+        with_fragments: Answers (without error) that received at least one fragment worth
+            citing: those whose fragments are all labelled irrelevant don't count, since not
+            citing them is right (docs/evals.md, closing of 4.3).
         cited_answers: Those of them with at least one valid citation.
         invalid: Invalid citations in total.
     """
@@ -139,7 +141,7 @@ class RunMetrics:
 
     @property
     def citation_rate(self) -> float | None:
-        """Cited answers over answers with fragments; None if none received any."""
+        """Cited answers over answers with citable fragments; None if none received any."""
         return self.cited_answers / self.with_fragments if self.with_fragments else None
 
 
@@ -148,7 +150,7 @@ def run_metrics(results: "list[Result]", labels: dict[str, Relevance]) -> RunMet
     pairs = [(r, m) for r in results if (m := question_metrics(r, labels)) is not None]
     if not pairs:
         return None
-    answered = [m for r, m in pairs if not r.error and m.sent]
+    answered = [m for r, m in pairs if not r.error and m.sent and m.irrelevant != m.sent]
     return RunMetrics(
         sent=sum(m.sent for _, m in pairs),
         irrelevant=sum(m.irrelevant or 0 for _, m in pairs),
@@ -165,8 +167,8 @@ def summary_line(metrics: RunMetrics) -> str:
     """The report's one-line RAG summary.
 
     E.g. "RAG: 31 fragmentos enviados · 12 irrelevantes · 0 relevantes perdidos (15
-    preguntas etiquetadas; sin etiqueta: 16, 17) · citas en 5/14 respuestas con fragmentos (36 %) ·
-    0 citas inválidas".
+    preguntas etiquetadas; sin etiqueta: 16, 17) · citas en 5/14 respuestas con fragmentos
+    citables (36 %) · 0 citas inválidas".
     """
     rate = metrics.citation_rate
     rate_text = "" if rate is None else f" ({rate:.0%})".replace("%", " %")
@@ -175,7 +177,7 @@ def summary_line(metrics: RunMetrics) -> str:
         f"RAG: {metrics.sent} fragmentos enviados · {metrics.irrelevant} irrelevantes"
         f" · {metrics.missed} relevantes perdidos ({metrics.labelled} preguntas etiquetadas"
         f"{unlabelled}) · citas en {metrics.cited_answers}/{metrics.with_fragments} respuestas"
-        f" con fragmentos{rate_text} · {metrics.invalid} citas inválidas"
+        f" con fragmentos citables{rate_text} · {metrics.invalid} citas inválidas"
     )
 
 

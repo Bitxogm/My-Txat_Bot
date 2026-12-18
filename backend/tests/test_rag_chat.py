@@ -57,6 +57,10 @@ def rag_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **values: obje
     monkeypatch.setenv("RAG_SOURCE_HACKTRICKS_VISIBILITY", str(values.pop("visibility", "public")))
     for key, value in values.pop("env", {}).items():  # type: ignore[attr-defined]
         monkeypatch.setenv(key, value)
+    # The behaviour tests pin the thresholds instead of following the calibrated defaults.
+    values.setdefault("rag_top_k", 5)
+    values.setdefault("rag_strong_score", 0.60)
+    values.setdefault("rag_score_margin", 1.0)
     return make_settings(
         database_url=f"sqlite:///{tmp_path / 'data' / 'txatbot.db'}",
         rag_sources_dir=str(tmp_path / "data" / "rag" / "sources"),

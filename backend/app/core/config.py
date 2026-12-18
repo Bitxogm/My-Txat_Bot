@@ -243,16 +243,16 @@ class Settings(BaseSettings):
     # with embeddinggemma). Tuned with the eval battery (Phase 4.3).
     rag_min_score: float = Field(default=0.30, ge=0, le=1)
     rag_max_tokens: int = Field(default=2000, ge=0, le=16000)
-    rag_top_k: int = Field(default=5, ge=1, le=20)
+    rag_top_k: int = Field(default=4, ge=1, le=20)
     # Lexical half of the hybrid search (ADR-028): false goes back to semantic only, to compare.
     rag_lexical: bool = True
     # Share of pasted content (logs, code) above which a message gets no fragments (ADR-028,
     # docs/specs/rag-hybrid.md); 1.0 turns the floor off.
     rag_pasted_max_ratio: float = Field(default=0.70, ge=0, le=1)
     # Similarity that lets a fragment through the anchor filter without any anchor, and how far
-    # below the best one a fragment may be. Provisional: calibrated with the battery (PR 6).
-    rag_strong_score: float = Field(default=0.60, ge=0, le=1)
-    rag_score_margin: float = Field(default=1.0, ge=0, le=1)
+    # below the best one a fragment may be. Calibrated with the battery (docs/evals.md, 4.3).
+    rag_strong_score: float = Field(default=0.55, ge=0, le=1)
+    rag_score_margin: float = Field(default=0.10, ge=0, le=1)
     # Newest corrections searched by exact text, in memory on each message (ADR-028); the older
     # ones only by meaning. 0 turns that lexical half off.
     rag_corrections_lexical_max: int = Field(default=500, ge=0, le=2000)

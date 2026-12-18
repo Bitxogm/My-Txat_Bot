@@ -74,7 +74,7 @@ def test_rag_defaults() -> None:
     loaded = settings()
 
     assert loaded.rag_embed_model == "embeddinggemma:300m"
-    assert (loaded.rag_min_score, loaded.rag_max_tokens, loaded.rag_top_k) == (0.30, 2000, 5)
+    assert (loaded.rag_min_score, loaded.rag_max_tokens, loaded.rag_top_k) == (0.30, 2000, 4)
 
 
 @pytest.fixture
