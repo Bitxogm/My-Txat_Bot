@@ -106,7 +106,10 @@
   pierde su tabla (`VACUUM`). Se crea con 0600 y `O_NOFOLLOW` (se rechazan los enlaces), el backend
   lo abre en solo lectura y solo lo escriben `rag-index`/`rag-update` bajo el cerrojo. La consulta
   FTS5 va como parámetro (`MATCH ?`) y con cada término entre comillas: el texto del usuario nunca
-  es sintaxis FTS5 ni SQL. Las copias lo toman con `.backup`.
+  es sintaxis FTS5 ni SQL. Las copias lo toman con `.backup`. Las correcciones se buscan por texto
+  en memoria, leídas de la BD en cada mensaje (solo con fuentes privadas permitidas) y comparadas
+  por token, nunca con expresiones regulares del texto del usuario: nunca se escriben en disco, así
+  que borrar una corrección la quita también de esa búsqueda.
 
 ## PWA (ADR-017)
 - El service worker solo precachea el shell estático (HTML, JS, CSS, fuentes, iconos). **Nunca maneja `/api`**: no hay ninguna ruta de `runtimeCaching` y `/api/` está fuera del `navigateFallback`. Conversaciones, adjuntos, miniaturas y sesión siempre vienen de la red.

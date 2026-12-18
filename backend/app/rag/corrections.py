@@ -11,16 +11,20 @@ changed is never sent with its old text. The change key is ``updated_at``, not a
 
 Rebuilding a collection does purge its log, so when a correction goes away the whole source is
 rebuilt (they are few: seconds) and the SQLite compacted: its vector doesn't stay behind either.
+
+For the same reason their lexical half (ADR-028) has no index on disk: :func:`match_corrections`
+compares the newest ones, read from the database on each message, with the request's terms.
 """
 
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 
 from app.core.errors import AppError
-from app.domain.feedback import Feedback, FeedbackFilter
+from app.domain.feedback import CorrectionText, Feedback, FeedbackFilter
+from app.domain.rag_query import LexicalQuery, index_text
 from app.ports.embeddings import Embedder, EmbeddingDocument
 from app.ports.feedback import FeedbackRepository
 from app.ports.vector_index import IndexedFragment, VectorIndex
@@ -32,12 +36,47 @@ CORRECTIONS = "corrections"
 # Long questions (a pasted log...) would drown the correction in the embedding.
 MAX_QUESTION_CHARS = 1000
 _TITLE = "Corrección"
+# Extra weight of a matching anchor (exact term) over a plain term when ranking by text.
+ANCHOR_WEIGHT = 2
 
 
 def correction_text(feedback: Feedback) -> str:
     """What a correction looks like as a fragment: its question and the correction."""
     question = feedback.turn.question.strip()[:MAX_QUESTION_CHARS]
     return f"Pregunta: {question}\nCorrección: {feedback.correction or ''}"
+
+
+def match_corrections(
+    corrections: Sequence[CorrectionText], query: LexicalQuery, limit: int
+) -> list[CorrectionText]:
+    """Corrections that share terms with the request, best first, in memory (no index on disk).
+
+    Their question and correction go through ``index_text``, the cleaning the lexical index of
+    the sources uses, and are compared token by token with the request's terms: plain set
+    membership, never a regular expression built from the user's text. The rank is the number of
+    terms in common, each anchor counting ``1 + ANCHOR_WEIGHT``; ties go to the newest.
+
+    Args:
+        corrections: The newest corrections (``FeedbackRepository.recent_corrections``).
+        query: Terms and anchors of the request (never the pasted content).
+        limit: How many to return at most.
+
+    Returns:
+        The matching corrections. Whether an anchor exists is left to the candidates that pass
+        ``_correction``: an edited correction not synced yet must not decide the anchor filter.
+    """
+    terms = frozenset(query.terms)
+    if not terms:
+        return []
+    scored: list[tuple[int, CorrectionText]] = []
+    for correction in corrections:
+        tokens = frozenset(index_text(f"{correction.question}\n{correction.correction}").split())
+        anchors = len(query.anchors & tokens)
+        common = len(terms & tokens)
+        if common:
+            scored.append((common + ANCHOR_WEIGHT * anchors, correction))
+    scored.sort(key=lambda item: (-item[0], -item[1].updated_at.timestamp()))
+    return [correction for _, correction in scored[:limit]]
 
 
 def _indexable(feedback: Feedback) -> bool:
