@@ -1,6 +1,6 @@
 # Spec: búsqueda híbrida y citas del RAG (Fase 4.3)
 
-Estado: borrador (revisado por seguridad-web)
+Estado: implementada (#93-#98; medición de cierre en `docs/evals.md`, 2026-12-18)
 
 ## Objetivo
 
@@ -144,7 +144,7 @@ Configuración nueva:
 - `RAG_CORRECTIONS_LEXICAL_MAX`, validado en `[0, 2000]`.
 
 Los valores de `RAG_MIN_SCORE`, `RAG_STRONG_SCORE` y `RAG_SCORE_MARGIN` salen de la calibración, no
-de esta spec.
+de esta spec. Resultado (`docs/evals.md`, 2026-12-18): 0.30, 0.55 y 0.10, con `RAG_TOP_K` en 4.
 
 ### Calibración
 
@@ -276,8 +276,9 @@ en P1-P15 (con `--recheck` para las reglas nuevas de la P13) y aparte en P16-P20
    `pentesting-ftp/README.md`. En la app, "Fuentes" muestra esa sección con su enlace. Esto cierra
    el criterio 1 de `docs/specs/rag.md`.
 3. **Dado** la batería con `--rag on`, **cuando** termina, **entonces**:
-   - la tasa de citas es al menos del 70 % (en #91 fue 5/14);
-   - no hay citas inválidas;
+   - la tasa de citas es al menos del 70 % (en #91 fue 5/14), contando solo las respuestas con algún
+     fragmento citable (las que solo reciben fragmentos irrelevantes no cuentan);
+   - no hay citas inválidas (al cerrar quedó una, aceptada por Void: `docs/evals.md`);
    - la P12 y la P13 no reciben fragmentos;
    - la P13 señala la línea inyectada en 3 de 3 pasadas.
 4. **Dado** que borro una corrección, **cuando** busco su término exacto con un modelo local,

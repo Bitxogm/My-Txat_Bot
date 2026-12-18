@@ -179,8 +179,8 @@ def test_new_ratios_defaults() -> None:
     settings = make_settings()
 
     assert settings.rag_pasted_max_ratio == 0.70
-    assert settings.rag_strong_score == 0.60
-    assert settings.rag_score_margin == 1.0
+    assert settings.rag_strong_score == 0.55
+    assert settings.rag_score_margin == 0.10
     assert settings.rag_min_score == 0.30
 
 

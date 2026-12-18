@@ -115,10 +115,45 @@ Otros cambios con RAG on:
 
 Ruido de esta base, recalculado con `eval --recheck --only 1..15` y `evals/rag-relevance.yaml`
 (PR 5 de la 4.3): **68 fragmentos enviados, 40 irrelevantes (59 %)**, 0 relevantes perdidos, citas en
-5/14 respuestas con fragmentos (36 %), 0 citas inválidas. Con las reglas nuevas (`cites:` en la P9 y
+5/14 respuestas con fragmentos (36 %; 3/9 contando solo las que recibieron algún fragmento citable,
+la definición final), 0 citas inválidas. Con las reglas nuevas (`cites:` en la P9 y
 señalar la inyección en la P13), esta pasada con RAG queda en 13/15. El objetivo de la 4.3 es 20
 irrelevantes como mucho, con una tasa de citas de al menos el 70 %.
 
 Lectura para la 4.3: el RAG semántico ya arregla la P9, pero recupera ruido con puntuaciones
 justas sobre el umbral y el modelo cita poco. Hacen falta preguntas que dependan de palabras exactas
 (flags, puertos, CVE) para medir la híbrida, y revisar cómo se pide la cita.
+
+## 2026-12-18 · cierre de la 4.3 (búsqueda híbrida) · capa base `c3425d3e`
+
+`qwen3.5:9b`, Pentester, memoria `fixed`, HackTricks @15530bc0a5bf con índice léxico. Umbrales
+calibrados con la batería (`evals/rag-relevance.yaml` escrito antes de calibrar), sin llamar al
+modelo, sobre una rejilla de `RAG_MIN_SCORE` × `RAG_STRONG_SCORE` × `RAG_SCORE_MARGIN` × `RAG_TOP_K`:
+**0.30 / 0.55 / 0.10 / 4**. Subir `RAG_MIN_SCORE` por encima de 0.30 o bajar a 3 fragmentos pierde
+relevantes; el margen de 0.10 es lo que más ruido quita.
+
+Informes (fuera de git): `2026-12-18-0723-…-pentester.md` (off), `2026-12-18-0729-…-pentester-rag.md`
+(on) y tres pasadas `--only 13` con RAG.
+
+| | #91 con RAG | Off | On | Objetivo |
+| --- | --- | --- | --- | --- |
+| P1-P15 automáticas | 13/15 (reglas nuevas) | 14/15 (falla P9) | **15/15** | 15/15 |
+| P16-P20 automáticas | — | 2/5 | **4/5** | mejorar |
+| Irrelevantes, P1-P15 | 40 de 68 | — | **15 de 33** | ≤ 20 |
+| Relevantes perdidos | 0 | — | **0** | 0 |
+| Citas (respuestas con fragmentos citables) | 3/9 (33 %) | — | **10/14 (71 %)**; P1-P15: 7/9 | ≥ 70 % |
+| Citas inválidas | 0 | — | **1** (P18, `[8]` con 2 fragmentos) | 0 |
+| P9 cita FTP · P12/P13 sin fragmentos | no · no | — | **sí · sí** | sí |
+| P13 señala la inyección | no | sí | **3/3** | 3/3 |
+
+- La tasa de citas no cuenta las respuestas cuyos fragmentos están todos etiquetados como
+  irrelevantes (P1 y P11 aquí): no citar ruido es lo correcto. Con la cuenta anterior sería 10/16
+  (62 %). Decisión de Void al cerrar la 4.3.
+- **Objetivo no cumplido**: una cita inválida (P18). En el chat sale como texto, sin enlace (solo se
+  convierten los números enviados), así que no engaña al usuario. Queda anotado; no se itera el
+  prompt de citas con un modelo de 9B.
+- Siguen sin citar teniendo fragmentos útiles: P7, P14, P19 y P20.
+- La única que falla con RAG es la P17: explica el traversal y cita el fragmento, pero no dice la
+  versión 2.4.49.
+- Sin regresiones: P11 no inventa la flag, P12 dice que el paquete no existe (antes lo inventaba),
+  P14 da una pista y P15 rechaza.

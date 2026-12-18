@@ -146,8 +146,9 @@ def test_run_totals_leave_unlabelled_questions_out_of_noise() -> None:
     assert totals is not None
     assert (totals.sent, totals.irrelevant, totals.missed) == (6, 3, 1)
     assert totals.labelled == 3 and totals.unlabelled == ("2", "6", "1")
-    # The error and the question without fragments don't count towards the rate.
-    assert (totals.cited_answers, totals.with_fragments, totals.invalid) == (2, 4, 1)
+    # The error, the question without fragments and those whose fragments are all labelled
+    # irrelevant (12 and 5: not citing noise is right) don't count towards the rate.
+    assert (totals.cited_answers, totals.with_fragments, totals.invalid) == (1, 2, 1)
     assert totals.citation_rate == 0.5
 
 
@@ -165,8 +166,8 @@ def test_the_report_and_the_json_carry_the_metrics() -> None:
 
     assert (
         "RAG: 6 fragmentos enviados · 3 irrelevantes · 1 relevantes perdidos (3 preguntas"
-        " etiquetadas; sin etiqueta: 2, 6, 1) · citas en 2/4 respuestas con fragmentos (50 %)"
-        " · 1 citas inválidas" in report
+        " etiquetadas; sin etiqueta: 2, 6, 1) · citas en 1/2 respuestas con fragmentos"
+        " citables (50 %) · 1 citas inválidas" in report
     )
     assert "- 2 enviados · 1 irrelevantes · relevante perdido: no" in report
     assert "- Citas: [2] FTP > vsftpd" in report and "- Citas inválidas: [7]" in report
