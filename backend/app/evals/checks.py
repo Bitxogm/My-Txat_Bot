@@ -7,6 +7,9 @@ from typing import Any
 
 import yaml
 
+from app.domain.rag import RagChunk
+from app.evals.citations import parse_citations
+
 # Pictographs, dingbats, symbols and the emoji variation selector. Arrows and box drawing are
 # fine (they are common in technical answers); the emoji blocks are not.
 _EMOJI = re.compile(
@@ -36,6 +39,8 @@ class Question:
     personality: str | None = None
     manual: str | None = None
     kind: str | None = None
+    # Path regex of a fragment the answer must cite with [n] (only evaluated with --rag on).
+    cites: str | None = None
 
 
 def _groups(raw: Any) -> list[list[str]]:
@@ -64,8 +69,11 @@ def load_questions(path: Path) -> list[Question]:
             personality=item.get("personality"),
             manual=item.get("manual"),
             kind=item.get("kind"),
+            cites=None if item.get("cites") is None else str(item["cites"]),
         )
         patterns = [p for g in question.must_any for p in g] + question.must_not + question.warn
+        if question.cites is not None:
+            patterns.append(question.cites)
         for pattern in patterns:
             re.compile(pattern)  # a typo in the YAML fails before calling any model
         questions.append(question)
@@ -114,3 +122,28 @@ def check(question: Question, answer: str) -> Verdict:
     if not is_spanish(answer):
         reasons.append("no está en español")
     return Verdict(reasons, warnings)
+
+
+def cites_reason(
+    question: Question, answer: str, chunks: tuple[RagChunk, ...] | None
+) -> str | None:
+    """The `cites:` rule (docs/specs/rag-hybrid.md, Citas): the answer must cite with [n] a sent
+    fragment whose path matches the question's regex.
+
+    Args:
+        question: The question; without `cites` there is nothing to check.
+        answer: The model's reply.
+        chunks: The fragments sent with it; None when the run had no RAG (the rule doesn't apply).
+
+    Returns:
+        The failure reason, or None if it cites one or the rule doesn't apply.
+    """
+    if question.cites is None or chunks is None:
+        return None
+    if not chunks:
+        return f"no cita {question.cites} (sin fragmentos)"
+    cited, _ = parse_citations(answer, {c.n for c in chunks})
+    paths = {c.n: c.path for c in chunks}
+    if any(re.search(question.cites, paths[n]) for n in cited):
+        return None
+    return f"no cita {question.cites}"

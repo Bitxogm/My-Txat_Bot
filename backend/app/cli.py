@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from app.domain.rag import RagChunk
+    from app.evals.relevance import Relevance
     from app.evals.runner import Result, RunInfo
     from app.rag.retrieval import Candidate, RagSearch
 
@@ -338,12 +339,14 @@ def run_evals(
     only: list[str] | None,
     memory_file: Path | None = EVALS_DIR / "memory.yaml",
     rag: bool = False,
+    relevance_file: Path = EVALS_DIR / "rag-relevance.yaml",
 ) -> int:
     """Asks every question to every model and writes one Markdown report per model.
 
     `memory_file` is the battery's fixed memory (evals/memory.yaml); None runs without memory.
     The user's real memory is never used (ADR-025). `rag` sends the fragments of the public
-    sources of the real index, never the corrections (docs/specs/rag.md, "Batería").
+    sources of the real index, never the corrections (docs/specs/rag.md, "Batería"); its
+    report adds the noise and citation metrics, with the labels of `relevance_file`.
     """
     import asyncio
     from datetime import datetime
@@ -370,6 +373,9 @@ def run_evals(
                 resolve_personality(q.personality)
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"{exc}\n")
+        return 1
+    relevance = _load_relevance(relevance_file) if rag else {}
+    if relevance is None:
         return 1
     if only:
         questions = [q for q in questions if q.id in only]
@@ -455,7 +461,7 @@ def run_evals(
         path = report_path(
             out_dir, model, model_think, now, personality, memory_off=not memory, rag=rag
         )
-        _write_report(path, model, model_think, results, now, run_info)
+        _write_report(path, model, model_think, results, now, run_info, relevance)
     return 0 if len(runs) == len(models) else 1
 
 
@@ -493,24 +499,58 @@ def _write_report(
     results: "list[Result]",
     at: "datetime",
     info: "RunInfo | None" = None,
+    relevance: "dict[str, Relevance] | None" = None,
 ) -> None:
     from app.evals.runner import render_report
     from app.evals.store import run_to_json
 
-    path.write_text(render_report(model, think, results, at, info), encoding="utf-8")
+    path.write_text(render_report(model, think, results, at, info, relevance), encoding="utf-8")
     path.with_suffix(".json").write_text(
-        run_to_json(model, think, at, results, info), encoding="utf-8"
+        run_to_json(model, think, at, results, info, relevance), encoding="utf-8"
     )
+    _write_summary(model, results, relevance, f" · informe en {path}")
+
+
+def _write_summary(
+    model: str, results: "list[Result]", relevance: "dict[str, Relevance] | None", tail: str
+) -> None:
+    from app.evals.relevance import run_metrics, summary_line
+
     passed = sum(1 for r in results if r.status != "FALLO")
     warned = sum(1 for r in results if r.warnings)
-    sys.stdout.write(
-        f"{model}: {passed}/{len(results)} · {warned} con avisos · informe en {path}\n"
-    )
+    sys.stdout.write(f"{model}: {passed}/{len(results)} · {warned} con avisos{tail}\n")
+    totals = run_metrics(results, relevance or {})
+    if totals:
+        sys.stdout.write(f"  {summary_line(totals)}\n")
 
 
-def recheck_evals(reports: list[Path], questions_file: Path) -> int:
+def _load_relevance(path: Path) -> "dict[str, Relevance] | None":
+    """The labels of rag-relevance.yaml; {} (with a note) if the file doesn't exist, None (after
+    printing why) if it is not valid."""
+    from app.evals.relevance import load_relevance
+
+    if not path.exists():
+        sys.stderr.write(f"{path} no existe: las métricas de ruido salen sin etiqueta.\n")
+        return {}
+    try:
+        return load_relevance(path)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"{exc}\n")
+        return None
+
+
+def recheck_evals(
+    reports: list[Path],
+    questions_file: Path,
+    relevance_file: Path = EVALS_DIR / "rag-relevance.yaml",
+    only: list[str] | None = None,
+) -> int:
     """Re-grades saved answers with the current checks, without calling any model. Rewrites
-    each report and writes (or refreshes) its JSON."""
+    each report and writes (or refreshes) its JSON, with the RAG metrics if it ran with RAG.
+
+    With `only`, it grades just those question ids and prints the summary without rewriting
+    anything (the report keeps every answer).
+    """
     from app.evals.checks import load_questions
     from app.evals.store import load_run, regrade
 
@@ -519,6 +559,11 @@ def recheck_evals(reports: list[Path], questions_file: Path) -> int:
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"{exc}\n")
         return 1
+    relevance = _load_relevance(relevance_file)
+    if relevance is None:
+        return 1
+    if only:
+        questions = [q for q in questions if q.id in only]
     status = 0
     for report in reports:
         try:
@@ -528,10 +573,16 @@ def recheck_evals(reports: list[Path], questions_file: Path) -> int:
             status = 1
             continue
         results, missing = regrade(run, questions)
+        if only:
+            sys.stdout.write(f"{report.name} (solo {', '.join(only)}, sin reescribir) -> ")
+            _write_summary(run.model, results, relevance, "")
+            continue
         if missing:
             sys.stderr.write(f"{report}: preguntas que ya no están: {', '.join(missing)}\n")
         sys.stdout.write(f"{report.name} (respuestas leídas de {source}) -> ")
-        _write_report(report.with_suffix(".md"), run.model, run.think, results, run.at, run.info)
+        _write_report(
+            report.with_suffix(".md"), run.model, run.think, results, run.at, run.info, relevance
+        )
     return status
 
 
@@ -691,7 +742,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ev.add_argument("--questions", type=Path, default=EVALS_DIR / "questions.yaml")
     ev.add_argument("--out", type=Path, default=EVALS_DIR / "reports")
-    ev.add_argument("--only", nargs="+", help="Solo estos ids de pregunta")
+    ev.add_argument(
+        "--only",
+        nargs="+",
+        help="Solo estos ids de pregunta (con --recheck, resume sin reescribir el informe)",
+    )
     ev.add_argument(
         "--memory",
         choices=["fixed", "off"],
@@ -705,11 +760,17 @@ def main(argv: list[str] | None = None) -> int:
         default="off",
         help="RAG con las fuentes públicas del índice (def.: off). Nunca las correcciones",
     )
+    ev.add_argument(
+        "--relevance-file",
+        type=Path,
+        default=EVALS_DIR / "rag-relevance.yaml",
+        help="Etiquetas de fragmentos relevantes para las métricas del RAG",
+    )
     args = parser.parse_args(argv)
     if args.command == "eval" and args.list_models:
         return list_models()
     if args.command == "eval" and args.recheck:
-        return recheck_evals(args.recheck, args.questions)
+        return recheck_evals(args.recheck, args.questions, args.relevance_file, args.only)
     if args.command == "eval":
         if not args.models:
             parser.error("eval necesita --models, --recheck o --list-models")
@@ -722,6 +783,7 @@ def main(argv: list[str] | None = None) -> int:
             args.only,
             None if args.memory == "off" else args.memory_file,
             args.rag == "on",
+            args.relevance_file,
         )
     if args.command == "rag-search":
         return rag_search(args.question, args.lexical == "on", args.show_text)
