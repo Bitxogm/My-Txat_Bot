@@ -13,7 +13,15 @@ from app.adapters.sqlite.conversations import (
     rag_chunks_from_json,
     rag_chunks_to_json,
 )
-from app.domain.feedback import Feedback, FeedbackFilter, FeedbackReason, Rating, TurnCopy
+from app.domain.feedback import (
+    CorrectionText,
+    Feedback,
+    FeedbackFilter,
+    FeedbackReason,
+    Rating,
+    RecentCorrections,
+    TurnCopy,
+)
 
 
 def _now() -> str:
@@ -183,3 +191,24 @@ class SqliteFeedbackRepository:
             params,
         ) as cursor:
             return [_feedback(r) for r in await cursor.fetchall()]
+
+    async def recent_corrections(self, limit: int, question_chars: int) -> RecentCorrections:
+        # One row more than asked tells whether there are more, without a COUNT per message.
+        async with self._db.execute(
+            "SELECT message_id, updated_at, substr(question, 1, ?) AS question, correction"
+            " FROM message_feedback"  # a 👎 with a correction, as the RAG indexes it
+            " WHERE rating = -1 AND correction IS NOT NULL AND correction != ''"
+            " ORDER BY updated_at DESC, message_id DESC LIMIT ?",
+            (question_chars, limit + 1),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        items = tuple(
+            CorrectionText(
+                message_id=r["message_id"],
+                updated_at=datetime.fromisoformat(r["updated_at"]),
+                question=r["question"],
+                correction=r["correction"],
+            )
+            for r in rows[:limit]
+        )
+        return RecentCorrections(items, len(rows) > limit)

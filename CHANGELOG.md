@@ -8,6 +8,7 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 ## [Sin publicar]
 
 ### Conocimiento (RAG)
+- Las correcciones también se buscan por texto exacto (flags, versiones, CVE) con un modelo local: las más recientes (`RAG_CORRECTIONS_LEXICAL_MAX`, 500; 0 lo desactiva) se comparan en memoria desde la base de datos, sin índice en disco, y entran en la fusión RRF; siguen revalidando su `updated_at` antes de enviarse (#95).
 - Búsqueda híbrida en el chat y en `eval --rag on`: semántica + léxica (solo con la petición, nunca con lo pegado) fusionadas con RRF, filtro por anclas (términos exactos), margen y una entrada por sección. Sin fragmentos si el mensaje es sobre todo contenido pegado (`RAG_PASTED_MAX_RATIO`, 0.70). Nuevo `app.cli rag-search` para ver por qué entra o cae cada fragmento (#94).
 - Índice léxico SQLite FTS5 (`data/rag/lexical.sqlite3`) con el texto de las fuentes públicas, construido por `rag-index`/`rag-update` junto a Chroma, con la consulta saneada (términos entre comillas, `MATCH ?`), copias con `.backup` y `reindex` en `/api/health` si no está al día. Aún no se usa al buscar; tras actualizar basta `rag-update` (#93).
 

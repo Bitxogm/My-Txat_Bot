@@ -2,7 +2,9 @@
 
 Hybrid search: the semantic one embeds the message as before; the lexical one (FTS5) searches
 only the request, never the pasted content, and only the sources the configuration marks public
-right now. Both lists are fused with RRF, and the candidates go through the visibility and
+right now. With private sources allowed, the corrections are also matched by text, in memory
+from the database (no index on disk: ADR-028), as one more lexical list. The lists are fused with
+RRF, and the candidates go through the visibility and
 correction checks, the anchor filter, the similarity filter and the section merge before the
 RAG_TOP_K and RAG_MAX_TOKENS limits. A message that is mostly pasted content gets nothing.
 
@@ -11,6 +13,7 @@ leaves the search semantic. Neither the terms nor the anchors are logged: they a
 message.
 """
 
+import asyncio
 import logging
 import math
 from collections.abc import Sequence
@@ -32,7 +35,7 @@ from app.domain.rag_query import (
 from app.ports.embeddings import Embedder
 from app.ports.feedback import FeedbackRepository
 from app.ports.vector_index import SearchHit, VectorIndex
-from app.rag.corrections import correction_text
+from app.rag.corrections import MAX_QUESTION_CHARS, correction_text, match_corrections
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +46,8 @@ FRAGMENT_OVERHEAD_TOKENS = 30
 # Hits asked of each search per fragment wanted: some fall to the checks below.
 _OVERFETCH = 3
 RRF_K = 60
+# The "more corrections than RAG_CORRECTIONS_LEXICAL_MAX" notice goes once per process.
+_over_max_logged = False
 
 # Why a candidate is not sent (shown by rag-search).
 DROP_MISSING = "no está en el índice semántico"
@@ -102,7 +107,8 @@ class Candidate:
         heading: Heading path.
         score: Cosine similarity with the message (None if it isn't in the semantic index).
         semantic_rank: Position in the semantic list (1-based), or None.
-        lexical_rank: Position in the lexical list (1-based), or None.
+        lexical_rank: Position in the lexical list (1-based), or None. The corrections have
+            their own lexical list, so their rank is within it.
         rrf: Fused score, ``sum(1 / (RRF_K + rank))``.
         anchors: Anchors of the request its heading or text contains.
         dropped: Filter that leaves it out, or None if it is sent.
@@ -200,6 +206,33 @@ async def _lexical_search(
     return hits[:limit], found
 
 
+async def _lexical_corrections(
+    feedback: FeedbackRepository, settings: Settings, query: LexicalQuery, limit: int
+) -> list[str]:
+    """Ids of the corrections that share terms with the request, best first. A failing
+    repository gives nothing (the search goes on)."""
+    global _over_max_logged
+    maximum = settings.rag_corrections_lexical_max
+    try:
+        recent = await feedback.recent_corrections(maximum, MAX_QUESTION_CHARS)
+    except Exception as exc:
+        logger.warning(
+            "RAG: corrections unavailable for the lexical search (%s)", type(exc).__name__
+        )
+        return []
+    if recent.over_limit and not _over_max_logged:
+        _over_max_logged = True
+        # Only the number: never the corrections' text.
+        logger.info(
+            "RAG: more than %d corrections, only the newest are also searched by text "
+            "(RAG_CORRECTIONS_LEXICAL_MAX)",
+            maximum,
+        )
+    # Up to 2000 corrections to tokenize: off the event loop.
+    matched = await asyncio.to_thread(match_corrections, recent.items, query, limit)
+    return [str(c.message_id) for c in matched]
+
+
 async def trace_retrieval(
     rag: RagSearch,
     query: str,
@@ -261,6 +294,15 @@ async def trace_retrieval(
             )
             lexical_hits, lexical_found = [], None
             trace.lexical = "no disponible"
+    # Corrections by text: only when private sources may go; otherwise not even read.
+    correction_ids: list[str] = []
+    if (
+        allow_private
+        and feedback is not None
+        and settings.rag_lexical
+        and settings.rag_corrections_lexical_max > 0
+    ):
+        correction_ids = await _lexical_corrections(feedback, settings, lexical_query, limit)
 
     candidates: dict[tuple[str, str], Candidate] = {}
     for rank, hit in enumerate(semantic, 1):
@@ -283,6 +325,18 @@ async def trace_retrieval(
                 source, lexical_hit.fragment_id, lexical_hit.path, lexical_hit.heading
             )
             lexical_only.setdefault(source, []).append(lexical_hit.fragment_id)
+        candidate.lexical_rank = rank
+        candidate.rrf += 1 / (RRF_K + rank)
+    # Its own list (and ranks); its candidates still need their vector from Chroma, so one not
+    # synced yet is dropped as missing, like any fragment absent from the semantic index.
+    for rank, correction_id in enumerate(correction_ids, 1):
+        key = (CORRECTIONS_SOURCE, correction_id)
+        candidate = candidates.get(key)
+        if candidate is None:
+            candidate = candidates[key] = Candidate(
+                CORRECTIONS_SOURCE, correction_id, correction_id, ""
+            )
+            lexical_only.setdefault(CORRECTIONS_SOURCE, []).append(correction_id)
         candidate.lexical_rank = rank
         candidate.rrf += 1 / (RRF_K + rank)
     for source, ids in lexical_only.items():
@@ -326,6 +380,8 @@ async def trace_retrieval(
 
     # Anchors: only with a working lexical search (RAG_LEXICAL=false is the old behaviour).
     if lexical_query.anchors and lexical_found is not None:
+        # Allowed sources only: a correction counts only once checked by _correction (it is in
+        # `alive` only with private sources allowed and its current, synced text).
         found = lexical_found or any(c.anchors for c in alive)
         trace.anchors_found = found
         kept: list[Candidate] = []

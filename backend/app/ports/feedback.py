@@ -2,7 +2,14 @@
 
 from typing import Protocol
 
-from app.domain.feedback import Feedback, FeedbackFilter, FeedbackReason, Rating, TurnCopy
+from app.domain.feedback import (
+    Feedback,
+    FeedbackFilter,
+    FeedbackReason,
+    Rating,
+    RecentCorrections,
+    TurnCopy,
+)
 
 
 class FeedbackRepository(Protocol):
@@ -38,4 +45,10 @@ class FeedbackRepository(Protocol):
 
     async def export(self, filters: FeedbackFilter) -> list[Feedback]:
         """Every rating matching the filters, oldest first."""
+        ...
+
+    async def recent_corrections(self, limit: int, question_chars: int) -> RecentCorrections:
+        """The newest 👎 with a non-empty correction (by ``updated_at``), up to `limit`, with only
+        their message id, ``updated_at``, the first `question_chars` characters of the question
+        and the correction; and whether there are more than `limit`."""
         ...

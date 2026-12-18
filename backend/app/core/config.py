@@ -253,6 +253,9 @@ class Settings(BaseSettings):
     # below the best one a fragment may be. Provisional: calibrated with the battery (PR 6).
     rag_strong_score: float = Field(default=0.60, ge=0, le=1)
     rag_score_margin: float = Field(default=1.0, ge=0, le=1)
+    # Newest corrections searched by exact text, in memory on each message (ADR-028); the older
+    # ones only by meaning. 0 turns that lexical half off.
+    rag_corrections_lexical_max: int = Field(default=500, ge=0, le=2000)
 
     upload_max_mb: int = Field(default=20, gt=0)
     # Where uploaded files are stored (a Docker volume in production: ./data -> /app/data).
