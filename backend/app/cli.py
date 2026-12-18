@@ -14,6 +14,9 @@ uv run python -m app.cli rag-index [--source NOMBRE]
                                          # RAG: rebuild the folder sources of RAG_SOURCES
 uv run python -m app.cli rag-update [--source NOMBRE]
                                          # RAG: reindex only the files that changed
+uv run python -m app.cli rag-search "<pregunta>" [--lexical on|off] [--show-text]
+                                         # RAG: candidates of a question and why each one is
+                                         # sent or not (backend stopped)
 uv run python -m app.cli hash-password   # DEPRECATED: prints AUTH_PASSWORD_HASH
 uv run python -m app.cli session-secret  # DEPRECATED: prints a random SESSION_SECRET
 """
@@ -49,7 +52,7 @@ if TYPE_CHECKING:
 
     from app.domain.rag import RagChunk
     from app.evals.runner import Result, RunInfo
-    from app.rag.retrieval import RagSearch
+    from app.rag.retrieval import Candidate, RagSearch
 
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 1024
@@ -435,7 +438,9 @@ def run_evals(
                     local=not info.remote,
                     base_version=BASE_PROMPT_VERSION,
                     memory=memory_label(memory),
-                    rag=rag_label(settings, chunks_of(results)) if index else "off",
+                    rag=rag_label(settings, chunks_of(results), lexical=index.lexical is not None)
+                    if index
+                    else "off",
                 )
                 runs.append((model, model_think, run_info, results))
         finally:
@@ -542,6 +547,100 @@ def rag_index(full: bool, source: str | None, settings: Settings | None = None) 
     return asyncio.run(run(settings, full=full, only=source))
 
 
+def _printable(text: str) -> str:
+    """Fragment text without control characters (terminal escapes) before printing it."""
+    return "".join(ch for ch in text if ch.isprintable() or ch in "\n\t")
+
+
+def _format_candidate(candidate: "Candidate", show_text: bool) -> str:
+    score = "-" if candidate.score is None else f"{candidate.score:.2f}"
+    semantic = "-" if candidate.semantic_rank is None else f"#{candidate.semantic_rank}"
+    lexical = "-" if candidate.lexical_rank is None else f"#{candidate.lexical_rank}"
+    anchors = ", ".join(sorted(candidate.anchors)) or "-"
+    decision = f"pasa [{candidate.n}]" if candidate.dropped is None else f"cae: {candidate.dropped}"
+    line = (
+        f"- {candidate.source} · {_printable(candidate.path)}"
+        f" · {_printable(candidate.heading) or '-'}\n"
+        f"    similitud {score} · semántica {semantic} · léxica {lexical}"
+        f" · RRF {candidate.rrf:.4f} · anclas: {anchors} · {decision}\n"
+    )
+    if show_text and candidate.body:
+        line += "    " + _printable(" ".join(candidate.body.split())[:300]) + "\n"
+    return line
+
+
+def rag_search(
+    question: str, lexical: bool, show_text: bool, settings: Settings | None = None
+) -> int:
+    """rag-search: run the hybrid search of a question over the public sources and print every
+    candidate with the reason it is sent or not (calibration, docs/specs/rag-hybrid.md).
+
+    Opens the index with its lock, so the backend must be stopped (like ``eval --rag on``).
+    Fragment texts are printed only with ``show_text``.
+    """
+    from app.adapters.rag.lock import IndexBusyError
+    from app.core.errors import AppError
+    from app.evals.rag import EvalRagError, open_eval_rag
+    from app.rag.retrieval import RetrievalTrace, trace_retrieval
+
+    try:
+        settings = settings or get_settings()
+    except ValidationError:
+        sys.stderr.write(_INVALID_SETTINGS)
+        return 1
+    if not lexical:
+        settings = settings.model_copy(update={"rag_lexical": False})
+
+    async def run() -> RetrievalTrace:
+        async with open_eval_rag(settings) as rag:
+            # Public sources only, like the battery: the corrections are never searched.
+            return await trace_retrieval(rag, question, settings, None, allow_private=False)
+
+    try:
+        trace = asyncio.run(run())
+    except IndexBusyError:
+        sys.stderr.write(
+            "El índice está en uso: rag-search necesita el backend parado, como rag-index.\n"
+            "  Docker: docker compose stop backend && docker compose run --rm backend"
+            ' python -m app.cli rag-search "..." && docker compose up -d backend\n'
+        )
+        return 1
+    except (EvalRagError, OSError) as exc:
+        sys.stderr.write(f"rag-search: {exc}\n")
+        return 1
+    except AppError as exc:
+        sys.stderr.write(f"rag-search: {exc.message}\n")
+        return 1
+
+    out = sys.stdout
+    out.write(
+        f"Léxica: {trace.lexical} · contenido pegado: {trace.pasted_ratio:.0%}"
+        f" (máx. {settings.rag_pasted_max_ratio:.0%})\n"
+    )
+    if trace.pasted_floor:
+        out.write(
+            "Sin fragmentos: el mensaje es sobre todo contenido pegado (RAG_PASTED_MAX_RATIO).\n"
+        )
+        return 0
+    anchors = ", ".join(sorted(trace.anchors)) or "-"
+    if trace.anchors_found is None:
+        found = ""
+    else:
+        found = " (aparecen en las fuentes)" if trace.anchors_found else " (ninguna aparece)"
+    out.write(f"Anclas de la petición: {anchors}{found}\n\nCandidatos ({len(trace.candidates)}):\n")
+    for candidate in trace.candidates:
+        out.write(_format_candidate(candidate, show_text))
+    out.write(f"\nFragmentos que se enviarían ({len(trace.chunks)}):\n")
+    for chunk in trace.chunks:
+        out.write(
+            f"[{chunk.n}] {chunk.source} · {_printable(chunk.path)} · {_printable(chunk.heading)}"
+            f" · {chunk.score:.2f}\n"
+        )
+        if show_text:
+            out.write(_printable(chunk.text.strip()) + "\n\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point of `python -m app.cli`; returns the process exit code."""
     parser = argparse.ArgumentParser(prog="python -m app.cli")
@@ -562,6 +661,16 @@ def main(argv: list[str] | None = None) -> int:
     ):
         rag = sub.add_parser(name, help=help_text)
         rag.add_argument("--source", help="Solo esta fuente (def.: todas)")
+    search = sub.add_parser(
+        "rag-search", help="RAG: candidatos de una pregunta y por qué pasan o caen"
+    )
+    search.add_argument("question", help="La pregunta, entre comillas")
+    search.add_argument(
+        "--lexical", choices=["on", "off"], default="on", help="Búsqueda léxica (def.: on)"
+    )
+    search.add_argument(
+        "--show-text", action="store_true", help="Muestra el texto de los fragmentos"
+    )
     ev = sub.add_parser("eval", help="Batería de evaluación de respuestas (evals/questions.yaml)")
     ev.add_argument(
         "--models", nargs="+", help="Modelos, p. ej. qwen3.5:9b lmstudio/<id> groq/<id>"
@@ -614,6 +723,8 @@ def main(argv: list[str] | None = None) -> int:
             None if args.memory == "off" else args.memory_file,
             args.rag == "on",
         )
+    if args.command == "rag-search":
+        return rag_search(args.question, args.lexical == "on", args.show_text)
     if args.command in ("rag-index", "rag-update"):
         return rag_index(args.command == "rag-index", args.source)
     if args.command == "reset-password":

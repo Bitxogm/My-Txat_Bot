@@ -296,6 +296,43 @@ class ChromaVectorIndex:
 
         return await self._run(work)
 
+    async def fragments(
+        self, source: str, embed_model: str, ids: Sequence[str]
+    ) -> list[IndexedFragment]:
+        if not ids:
+            return []
+
+        def work() -> list[IndexedFragment]:
+            collection = self._existing(source)
+            if collection is None or (collection.metadata or {}).get(_MODEL_KEY) != embed_model:
+                return []
+            stored = collection.get(
+                ids=list(dict.fromkeys(ids)),
+                include=cast(Any, ["documents", "metadatas", "embeddings"]),
+            )
+            found: list[IndexedFragment] = []
+            embeddings = stored.get("embeddings")
+            for position, fragment_id in enumerate(stored.get("ids") or []):
+                meta = (stored.get("metadatas") or [])[position] or {}
+                found.append(
+                    IndexedFragment(
+                        id=str(fragment_id),
+                        text=str((stored.get("documents") or [])[position] or ""),
+                        vector=[float(x) for x in embeddings[position]]
+                        if embeddings is not None
+                        else [],
+                        path=str(meta.get("path", "")),
+                        heading=str(meta.get("heading", "")),
+                        url=str(meta.get("url", "")),
+                        visibility=_visibility(meta.get("visibility")),
+                        file_sha256=str(meta.get("file_sha256", "")),
+                        source_version=str(meta.get("source_version", "")),
+                    )
+                )
+            return found
+
+        return await self._run(work)
+
 
 class _ChromaRebuild:
     """SourceRebuild over the temporary collection of a ChromaVectorIndex."""

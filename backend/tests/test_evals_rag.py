@@ -48,7 +48,7 @@ async def test_ask_sends_only_public_fragments_and_keeps_them_without_text(
         env={"RAG_SOURCES": "hacktricks,notas", "RAG_SOURCE_NOTAS_PATH": str(tmp_path / "n")},
     )
     rag = SimpleNamespace(
-        index=await filled_index(tmp_path / "chroma"), embedder=FakeEmbedder(MODEL)
+        index=await filled_index(tmp_path / "chroma"), embedder=FakeEmbedder(MODEL), lexical=None
     )
     llm = FakeLLMProvider()
     llm.chunks = [SPANISH]
@@ -77,7 +77,7 @@ async def test_the_report_and_the_json_keep_the_fragments(
 ) -> None:
     settings = rag_settings(tmp_path, monkeypatch)
     rag = SimpleNamespace(
-        index=await filled_index(tmp_path / "chroma"), embedder=FakeEmbedder(MODEL)
+        index=await filled_index(tmp_path / "chroma"), embedder=FakeEmbedder(MODEL), lexical=None
     )
     llm = FakeLLMProvider()
     llm.chunks = [SPANISH]
@@ -133,4 +133,7 @@ def test_the_cli_runs_with_rag_and_says_so(tmp_path: Path, monkeypatch: pytest.M
     assert "abre una shell en el 6200" in llm.calls[-1][1][-1].content
     [saved] = out.glob("*-rag.json")
     info = run_from_json(saved.read_text()).info
-    assert info is not None and info.rag == "on (embeddinggemma:300m, umbral 0.30, hacktricks@abc)"
+    assert (
+        info is not None
+        and info.rag == "on (embeddinggemma:300m, umbral 0.30, léxico off, hacktricks@abc)"
+    )

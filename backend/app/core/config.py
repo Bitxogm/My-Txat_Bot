@@ -246,6 +246,13 @@ class Settings(BaseSettings):
     rag_top_k: int = Field(default=5, ge=1, le=20)
     # Lexical half of the hybrid search (ADR-028): false goes back to semantic only, to compare.
     rag_lexical: bool = True
+    # Share of pasted content (logs, code) above which a message gets no fragments (ADR-028,
+    # docs/specs/rag-hybrid.md); 1.0 turns the floor off.
+    rag_pasted_max_ratio: float = Field(default=0.70, ge=0, le=1)
+    # Similarity that lets a fragment through the anchor filter without any anchor, and how far
+    # below the best one a fragment may be. Provisional: calibrated with the battery (PR 6).
+    rag_strong_score: float = Field(default=0.60, ge=0, le=1)
+    rag_score_margin: float = Field(default=1.0, ge=0, le=1)
 
     upload_max_mb: int = Field(default=20, gt=0)
     # Where uploaded files are stored (a Docker volume in production: ./data -> /app/data).
