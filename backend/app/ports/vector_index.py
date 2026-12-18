@@ -154,3 +154,11 @@ class VectorIndex(Protocol):
         """Most similar fragments across sources, best first, up to `limit`. Sources missing
         or indexed with another model are skipped."""
         ...
+
+    async def fragments(
+        self, source: str, embed_model: str, ids: Sequence[str]
+    ) -> list[IndexedFragment]:
+        """Stored fragments of a source by id, with their vectors (the hybrid search scores the
+        ones only the lexical half found). Unknown ids are skipped; nothing if the source is
+        missing or indexed with another model."""
+        ...

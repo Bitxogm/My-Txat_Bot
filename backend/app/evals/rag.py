@@ -14,6 +14,7 @@ import httpx
 
 from app.adapters.ollama.embeddings import OllamaEmbedder
 from app.adapters.ollama.provider import build_chat_timeout
+from app.adapters.rag.lexical import LexicalIndexError, LexicalReader
 from app.adapters.rag.lock import IndexLock
 from app.core.config import Settings
 from app.domain.rag import RagChunk
@@ -26,10 +27,12 @@ class EvalRagError(Exception):
 
 @dataclass
 class EvalRag:
-    """The index and the embedder the battery searches (a ``RagSearch``)."""
+    """The index, the embedder and the lexical reader the battery searches (a ``RagSearch``)."""
 
     index: VectorIndex
     embedder: OllamaEmbedder
+    # None: RAG_LEXICAL=false or the lexical index can't be read (semantic only).
+    lexical: LexicalReader | None = None
 
 
 @asynccontextmanager
@@ -40,7 +43,8 @@ async def open_eval_rag(settings: Settings) -> AsyncIterator[EvalRag]:
         settings: Configuration (index folder, embeddings model, sources).
 
     Yields:
-        The index and the embedder.
+        The index, the embedder and, if RAG_LEXICAL is on and its file can be read, the lexical
+        index (the hybrid search of docs/specs/rag-hybrid.md).
 
     Raises:
         EvalRagError: The index folder is not valid or there is no public source.
@@ -55,6 +59,7 @@ async def open_eval_rag(settings: Settings) -> AsyncIterator[EvalRag]:
         )
     lock = IndexLock(settings.rag_index_dir)
     lock.acquire()
+    lexical: LexicalReader | None = None
     try:
         # Heavy import (Chroma): only with --rag on.
         from app.adapters.rag.chroma import ChromaVectorIndex
@@ -69,21 +74,45 @@ async def open_eval_rag(settings: Settings) -> AsyncIterator[EvalRag]:
             embedder = OllamaEmbedder(
                 client, settings.rag_embed_model, keep_alive=settings.ollama_keep_alive
             )
-            yield EvalRag(index, embedder)
+            lexical = await _open_lexical(settings)
+            yield EvalRag(index, embedder, lexical)
     finally:
+        if lexical is not None:
+            await lexical.close()
         lock.release()
 
 
-def rag_label(settings: Settings, chunks: Iterable[RagChunk]) -> str:
-    """What the report says about the RAG of a run: model, threshold and each source's commit.
+async def _open_lexical(settings: Settings) -> LexicalReader | None:
+    """The lexical reader, or None if RAG_LEXICAL is off or the file can't be read."""
+    path = settings.rag_lexical_path
+    if not settings.rag_lexical or path is None:
+        return None
+    reader = LexicalReader(path)
+    try:
+        await reader.versions()
+    except LexicalIndexError:
+        await reader.close()
+        return None
+    return reader
+
+
+def rag_label(settings: Settings, chunks: Iterable[RagChunk], *, lexical: bool) -> str:
+    """What the report says about the RAG of a run: model, threshold, whether the lexical half
+    was used and each source's commit.
 
     Args:
         settings: Configuration.
         chunks: Every fragment used in the run (the commits come from them).
+        lexical: Whether the run had the lexical index.
 
     Returns:
-        E.g. "on (embeddinggemma:300m, umbral 0.30, hacktricks@1a2b3c4)".
+        E.g. "on (embeddinggemma:300m, umbral 0.30, léxico on, hacktricks@1a2b3c4)".
     """
     versions = sorted({f"{c.source}@{c.source_version[:12]}" for c in chunks})
-    parts = [settings.rag_embed_model, f"umbral {settings.rag_min_score:.2f}", *versions]
+    parts = [
+        settings.rag_embed_model,
+        f"umbral {settings.rag_min_score:.2f}",
+        f"léxico {'on' if lexical else 'off'}",
+        *versions,
+    ]
     return f"on ({', '.join(parts)})"

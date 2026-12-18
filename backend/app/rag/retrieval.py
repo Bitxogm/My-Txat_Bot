@@ -1,17 +1,34 @@
-"""Fragments for a new message (docs/specs/rag.md, "En cada mensaje" and "Nube").
+"""Fragments for a new message (docs/specs/rag.md, docs/specs/rag-hybrid.md, ADR-027, ADR-028).
 
-Embeds the message, searches the sources the chosen model may see, keeps the fragments above
-RAG_MIN_SCORE up to RAG_TOP_K and RAG_MAX_TOKENS, and fills in the corrections' text from the
-database (the index never holds it). Never fails the chat: any error gives no fragments.
+Hybrid search: the semantic one embeds the message as before; the lexical one (FTS5) searches
+only the request, never the pasted content, and only the sources the configuration marks public
+right now. Both lists are fused with RRF, and the candidates go through the visibility and
+correction checks, the anchor filter, the similarity filter and the section merge before the
+RAG_TOP_K and RAG_MAX_TOKENS limits. A message that is mostly pasted content gets nothing.
+
+Never fails the chat: any error gives no fragments, and a missing or broken lexical index only
+leaves the search semantic. Neither the terms nor the anchors are logged: they are the user's
+message.
 """
 
 import logging
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Protocol
 
+from app.adapters.rag.lexical import LexicalHit, LexicalReader
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.domain.context import text_tokens
 from app.domain.rag import CORRECTIONS_SOURCE, RagChunk
+from app.domain.rag_query import (
+    LexicalQuery,
+    anchors_in,
+    fts_match_expression,
+    parse_query,
+    split_message,
+)
 from app.ports.embeddings import Embedder
 from app.ports.feedback import FeedbackRepository
 from app.ports.vector_index import SearchHit, VectorIndex
@@ -23,8 +40,20 @@ logger = logging.getLogger(__name__)
 MAX_QUERY_CHARS = 2000
 # Tag, number, source and section around each fragment's text.
 FRAGMENT_OVERHEAD_TOKENS = 30
-# Hits asked of the index per fragment wanted: some fall to the checks below.
+# Hits asked of each search per fragment wanted: some fall to the checks below.
 _OVERFETCH = 3
+RRF_K = 60
+
+# Why a candidate is not sent (shown by rag-search).
+DROP_MISSING = "no está en el índice semántico"
+DROP_PRIVATE = "fuente privada"
+DROP_EMPTY = "sin texto (corrección borrada o cambiada)"
+DROP_ANCHORS = "anclas"
+DROP_NO_ANCHOR_MATCH = "ancla sin coincidencias"
+DROP_MIN_SCORE = "similitud < RAG_MIN_SCORE"
+DROP_MARGIN = "margen (RAG_SCORE_MARGIN)"
+DROP_TOP_K = "RAG_TOP_K"
+DROP_MAX_TOKENS = "RAG_MAX_TOKENS"
 
 
 def _visibility(hit: SearchHit, settings: Settings) -> str:
@@ -59,6 +88,307 @@ class RagSearch(Protocol):
 
     index: VectorIndex
     embedder: Embedder
+    lexical: LexicalReader | None
+
+
+@dataclass
+class Candidate:
+    """A fragment considered for a message, with the reason it is sent or not.
+
+    Attributes:
+        source: Source name.
+        fragment_id: Its id in the source.
+        path: Relative path of its file.
+        heading: Heading path.
+        score: Cosine similarity with the message (None if it isn't in the semantic index).
+        semantic_rank: Position in the semantic list (1-based), or None.
+        lexical_rank: Position in the lexical list (1-based), or None.
+        rrf: Fused score, ``sum(1 / (RRF_K + rank))``.
+        anchors: Anchors of the request its heading or text contains.
+        dropped: Filter that leaves it out, or None if it is sent.
+        n: Number of the fragment it goes in (several when sections are merged), or None.
+    """
+
+    source: str
+    fragment_id: str
+    path: str
+    heading: str
+    score: float | None = None
+    semantic_rank: int | None = None
+    lexical_rank: int | None = None
+    rrf: float = 0.0
+    anchors: frozenset[str] = frozenset()
+    dropped: str | None = None
+    n: int | None = None
+    hit: SearchHit | None = field(default=None, repr=False)
+    visibility: str = "private"
+    body: str = field(default="", repr=False)
+
+
+@dataclass
+class RetrievalTrace:
+    """Everything a search decided, for ``rag-search``; ``retrieve`` keeps only ``chunks``.
+
+    Attributes:
+        pasted_ratio: Share of pasted content in the message.
+        pasted_floor: Whether the message got nothing for being mostly pasted content.
+        lexical: "on", "off" (RAG_LEXICAL=false or no reader) or "no disponible" (failed).
+        anchors: Anchors of the request (only shown by rag-search, never logged).
+        anchors_found: Whether any anchor appears in the allowed sources (None: no filter).
+        candidates: Every candidate, in RRF order.
+        chunks: The fragments to send, numbered from 1.
+    """
+
+    pasted_ratio: float = 0.0
+    pasted_floor: bool = False
+    lexical: str = "off"
+    anchors: frozenset[str] = frozenset()
+    anchors_found: bool | None = None
+    candidates: list[Candidate] = field(default_factory=list)
+    chunks: list[RagChunk] = field(default_factory=list)
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return sum(x * y for x, y in zip(a, b, strict=False)) / norm if norm else 0.0
+
+
+def _ordinal(fragment_id: str) -> int:
+    """Position of a fragment in its file (ids are ``<path>#<n>``)."""
+    _, _, tail = fragment_id.rpartition("#")
+    return int(tail) if tail.isdigit() else 0
+
+
+async def _lexical_search(
+    lexical: LexicalReader,
+    rag: RagSearch,
+    settings: Settings,
+    query: LexicalQuery,
+    limit: int,
+) -> tuple[list[tuple[str, LexicalHit]], bool | None]:
+    """Lexical hits of the request in the sources public in the configuration now, best first,
+    and whether any anchor appears in them (None if no source could be searched).
+
+    A source whose lexical part was built at another commit than its vectors is skipped: it is
+    searched only semantically until rag-index (spec "Índice léxico").
+    """
+    public = [s.name for s in settings.rag_source_list if s.visibility == "public"]
+    if not public:
+        return [], None
+    chroma = {s.source: s for s in await rag.index.sources()}
+    versions = await lexical.versions()
+    searchable = [
+        name
+        for name in public
+        if name in chroma
+        and name in versions
+        and versions[name] == chroma[name].source_version
+        and chroma[name].embed_model == rag.embedder.model
+    ]
+    if not searchable:
+        return [], None
+    terms = fts_match_expression(query.terms)
+    anchor_expr = fts_match_expression(sorted(query.anchors))
+    hits: list[tuple[str, LexicalHit]] = []
+    found = False
+    for name in searchable:
+        if terms is not None:
+            hits.extend((name, hit) for hit in await lexical.search(name, terms, limit))
+        if anchor_expr is not None and not found:
+            found = bool(await lexical.search(name, anchor_expr, 1))
+    hits.sort(key=lambda item: item[1].bm25)  # lower is better
+    return hits[:limit], found
+
+
+async def trace_retrieval(
+    rag: RagSearch,
+    query: str,
+    settings: Settings,
+    feedback: FeedbackRepository | None,
+    *,
+    allow_private: bool,
+) -> RetrievalTrace:
+    """Run the hybrid search and record every decision (``retrieve`` and ``rag-search``).
+
+    Args:
+        rag: The index, the embedder and the lexical reader (None: semantic only).
+        query: The user's message.
+        settings: Configuration (sources, thresholds, limits).
+        feedback: Ratings repository, to check and read the corrections (None: no corrections).
+        allow_private: Whether private sources may be sent.
+
+    Returns:
+        The trace, with the fragments to send.
+
+    Raises:
+        Exception: Whatever the embedder or the semantic index raise (``retrieve`` catches it).
+            A failing lexical search never raises: it goes on semantic only.
+    """
+    trace = RetrievalTrace()
+    sources = [
+        s.name for s in settings.rag_source_list if allow_private or s.visibility == "public"
+    ]
+    if allow_private and feedback is not None:
+        sources.append(CORRECTIONS_SOURCE)
+    message = query.strip()
+    text = message[:MAX_QUERY_CHARS]
+    if not sources or not text:
+        return trace
+    parts = split_message(message)
+    trace.pasted_ratio = parts.pasted_ratio
+    if parts.pasted_ratio > settings.rag_pasted_max_ratio:
+        trace.pasted_floor = True
+        return trace
+
+    limit = settings.rag_top_k * _OVERFETCH
+    vector = await rag.embedder.embed_query(text)
+    semantic = await rag.index.search(sources, rag.embedder.model, vector, limit=limit)
+
+    lexical_query = parse_query(parts.request)
+    trace.anchors = lexical_query.anchors
+    lexical_hits: list[tuple[str, LexicalHit]] = []
+    lexical_found: bool | None = None
+    if settings.rag_lexical and rag.lexical is not None:
+        try:
+            lexical_hits, lexical_found = await _lexical_search(
+                rag.lexical, rag, settings, lexical_query, limit
+            )
+            trace.lexical = "on" if lexical_found is not None else "no disponible"
+        except Exception as exc:  # LexicalIndexError or anything else: semantic only
+            # Only the error's type: the terms are the user's message.
+            logger.warning(
+                "RAG: lexical search unavailable, semantic only (%s)", type(exc).__name__
+            )
+            lexical_hits, lexical_found = [], None
+            trace.lexical = "no disponible"
+
+    candidates: dict[tuple[str, str], Candidate] = {}
+    for rank, hit in enumerate(semantic, 1):
+        candidates[(hit.source, hit.fragment_id)] = Candidate(
+            hit.source,
+            hit.fragment_id,
+            hit.path,
+            hit.heading,
+            score=hit.score,
+            semantic_rank=rank,
+            rrf=1 / (RRF_K + rank),
+            hit=hit,
+        )
+    lexical_only: dict[str, list[str]] = {}
+    for rank, (source, lexical_hit) in enumerate(lexical_hits, 1):
+        key = (source, lexical_hit.fragment_id)
+        candidate = candidates.get(key)
+        if candidate is None:
+            candidate = candidates[key] = Candidate(
+                source, lexical_hit.fragment_id, lexical_hit.path, lexical_hit.heading
+            )
+            lexical_only.setdefault(source, []).append(lexical_hit.fragment_id)
+        candidate.lexical_rank = rank
+        candidate.rrf += 1 / (RRF_K + rank)
+    for source, ids in lexical_only.items():
+        for stored in await rag.index.fragments(source, rag.embedder.model, ids):
+            candidate = candidates[(source, stored.id)]
+            candidate.score = _cosine(stored.vector, vector)
+            candidate.hit = SearchHit(
+                source=source,
+                fragment_id=stored.id,
+                text=stored.text,
+                path=stored.path,
+                heading=stored.heading,
+                url=stored.url,
+                visibility=stored.visibility,
+                source_version=stored.source_version,
+                score=candidate.score,
+            )
+    ordered = sorted(candidates.values(), key=lambda c: (-c.rrf, -(c.score or 0.0)))
+    trace.candidates = ordered
+
+    # Visibility and corrections: every candidate, the lexical-only ones too.
+    alive: list[Candidate] = []
+    for candidate in ordered:
+        hit = candidate.hit
+        if hit is None:
+            candidate.dropped = DROP_MISSING
+            continue
+        candidate.visibility = _visibility(hit, settings)
+        if candidate.visibility == "private" and not allow_private:
+            candidate.dropped = DROP_PRIVATE
+            continue
+        body = hit.text
+        if hit.source == CORRECTIONS_SOURCE:
+            body = (await _correction(hit, feedback) if feedback else None) or ""
+        if not body.strip():
+            candidate.dropped = DROP_EMPTY
+            continue
+        candidate.body = body
+        candidate.anchors = anchors_in(f"{hit.heading}\n{body}", lexical_query.anchors)
+        alive.append(candidate)
+
+    # Anchors: only with a working lexical search (RAG_LEXICAL=false is the old behaviour).
+    if lexical_query.anchors and lexical_found is not None:
+        found = lexical_found or any(c.anchors for c in alive)
+        trace.anchors_found = found
+        kept: list[Candidate] = []
+        for candidate in alive:
+            strong = (candidate.score or 0.0) >= settings.rag_strong_score
+            if strong or (found and candidate.anchors):
+                kept.append(candidate)
+            else:
+                candidate.dropped = DROP_ANCHORS if found else DROP_NO_ANCHOR_MATCH
+        alive = kept
+
+    best = max((c.score or 0.0 for c in alive), default=0.0)
+    kept = []
+    for candidate in alive:
+        score = candidate.score or 0.0
+        if score < settings.rag_min_score:
+            candidate.dropped = DROP_MIN_SCORE
+        elif score < best - settings.rag_score_margin:
+            candidate.dropped = DROP_MARGIN
+        else:
+            kept.append(candidate)
+
+    # One entry per section: same source, visibility, path and heading, in file order.
+    sections: dict[tuple[str, str, str, str], list[Candidate]] = {}
+    for candidate in kept:
+        key = (candidate.source, candidate.visibility, candidate.path, candidate.heading)
+        sections.setdefault(key, []).append(candidate)
+
+    spent = 0
+    for members in sections.values():  # in RRF order of their best member
+        if len(trace.chunks) >= settings.rag_top_k:
+            for candidate in members:
+                candidate.dropped = DROP_TOP_K
+            continue
+        in_file = sorted(members, key=lambda c: _ordinal(c.fragment_id))
+        body = "\n\n".join(c.body.strip() for c in in_file)
+        cost = text_tokens(body) + FRAGMENT_OVERHEAD_TOKENS
+        if spent + cost > settings.rag_max_tokens:
+            for candidate in members:
+                candidate.dropped = DROP_MAX_TOKENS  # a shorter, less relevant one may fit
+            continue
+        first = members[0]
+        hit = first.hit
+        if hit is None:  # never: candidates without a hit were dropped above
+            continue
+        spent += cost
+        n = len(trace.chunks) + 1
+        for candidate in members:
+            candidate.n = n
+        trace.chunks.append(
+            RagChunk(
+                n=n,
+                source=first.source,
+                visibility=first.visibility,
+                path=first.path,
+                heading="Tu corrección" if first.source == CORRECTIONS_SOURCE else first.heading,
+                url=hit.url if first.visibility == "public" else "",
+                score=max(c.score or 0.0 for c in members),
+                source_version=hit.source_version,
+                text=body,
+            )
+        )
+    return trace
 
 
 async def retrieve(
@@ -72,9 +402,9 @@ async def retrieve(
     """The fragments to send with a message, most relevant first and numbered from 1.
 
     Args:
-        rag: The index and the embedder (the backend's RAG runtime).
+        rag: The index, the embedder and the lexical reader (the backend's RAG runtime).
         query: The user's message.
-        settings: Configuration (sources, threshold, limits).
+        settings: Configuration (sources, thresholds, limits).
         feedback: Ratings repository, to check and read the corrections (None: no corrections).
         allow_private: Whether private sources may be sent (a local model, or the cloud switch
             on).
@@ -82,50 +412,10 @@ async def retrieve(
     Returns:
         The fragments, with their text; empty if none passes or anything fails.
     """
-    sources = [
-        s.name for s in settings.rag_source_list if allow_private or s.visibility == "public"
-    ]
-    if allow_private and feedback is not None:
-        sources.append(CORRECTIONS_SOURCE)
-    text = query.strip()[:MAX_QUERY_CHARS]
-    if not sources or not text:
-        return []
     try:
-        vector = await rag.embedder.embed_query(text)
-        hits = await rag.index.search(
-            sources, rag.embedder.model, vector, limit=settings.rag_top_k * _OVERFETCH
-        )
-        chunks: list[RagChunk] = []
-        spent = 0
-        for hit in hits:  # best first
-            if hit.score < settings.rag_min_score or len(chunks) >= settings.rag_top_k:
-                break
-            visibility = _visibility(hit, settings)
-            if visibility == "private" and not allow_private:
-                continue
-            body = hit.text
-            if hit.source == CORRECTIONS_SOURCE:
-                body = (await _correction(hit, feedback) if feedback else None) or ""
-            if not body.strip():
-                continue
-            cost = text_tokens(body) + FRAGMENT_OVERHEAD_TOKENS
-            if spent + cost > settings.rag_max_tokens:
-                continue  # a shorter, less relevant one may still fit
-            spent += cost
-            chunks.append(
-                RagChunk(
-                    n=len(chunks) + 1,
-                    source=hit.source,
-                    visibility=visibility,
-                    path=hit.path,
-                    heading="Tu corrección" if hit.source == CORRECTIONS_SOURCE else hit.heading,
-                    url=hit.url if visibility == "public" else "",
-                    score=hit.score,
-                    source_version=hit.source_version,
-                    text=body,
-                )
-            )
-        return chunks
+        return (
+            await trace_retrieval(rag, query, settings, feedback, allow_private=allow_private)
+        ).chunks
     except AppError as exc:
         logger.warning("RAG: no fragments for this message (%s)", exc.message)
     except Exception as exc:  # the chat never breaks because of the RAG
