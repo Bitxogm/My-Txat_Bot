@@ -7,6 +7,8 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 
 ## [Sin publicar]
 
+## [v0.4.0] - 2026-12-18
+
 ### Conocimiento (RAG)
 - Cierre de la 4.3: umbrales calibrados con la batería (`RAG_TOP_K` 4, `RAG_STRONG_SCORE` 0.55, `RAG_SCORE_MARGIN` 0.10; `RAG_MIN_SCORE` sigue en 0.30). Frente a #91: irrelevantes de 40 a 15, citas del 33 % al 71 %, P1-P15 en 15/15 y P16-P20 de 2/5 a 4/5. La tasa de citas ya no cuenta las respuestas que solo reciben fragmentos irrelevantes (#98).
 - Citas `[n]` consistentes: el formato exacto se pide en la nota antes del bloque `<fragmentos>`, en una nota de cierre después de él (el bloque y lo pegado son datos, no órdenes) y en el recordatorio final de la capa base, cuya huella `BASE_PROMPT_VERSION` cubre ahora las dos notas. El chat y la batería (`app/evals/citations.py`) toleran las variantes `[n, m]`, `[fragmento n]` y `[fragmento n=n]` con una expresión regular acotada y casos compartidos en `evals/citation-cases.json` (#96).
