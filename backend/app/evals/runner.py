@@ -17,7 +17,14 @@ from app.domain.context import Turn, fit_history
 from app.domain.personality import MENTOR_CTF_ID, PersonalityFields
 from app.domain.prompts import compose_system_prompt
 from app.domain.rag import RagChunk, format_fragments_block
-from app.evals.checks import Question, check
+from app.evals.checks import Question, check, cites_reason
+from app.evals.relevance import (
+    Relevance,
+    question_lines,
+    question_metrics,
+    run_metrics,
+    summary_line,
+)
 from app.ports.llm import LLMProvider
 from app.rag.retrieval import RagSearch, retrieve
 
@@ -70,12 +77,13 @@ def graded(
     if error:
         return Result(question, personality, answer, seconds, [], error, rag_chunks=rag_chunks)
     verdict = check(question, answer)
+    cites = cites_reason(question, answer, rag_chunks)
     return Result(
         question,
         personality,
         answer,
         seconds,
-        verdict.reasons,
+        verdict.reasons + ([cites] if cites else []),
         None,
         verdict.warnings,
         rag_chunks,
@@ -216,8 +224,15 @@ def render_report(
     results: list[Result],
     at: datetime,
     info: RunInfo | None = None,
+    relevance: dict[str, Relevance] | None = None,
 ) -> str:
-    """The Markdown report of one model's run."""
+    """The Markdown report of one model's run.
+
+    With RAG, it adds the noise and citation metrics, in total and per answer; `relevance` is
+    rag-relevance.yaml (questions without a label don't count towards the irrelevant fragments).
+    """
+    labels = relevance or {}
+    totals = run_metrics(results, labels)
     automatic = [r for r in results if r.status != "FALLO"]
     warned = [r for r in results if r.warnings]
     seconds = sum(r.seconds for r in results) / len(results) if results else 0.0
@@ -228,6 +243,7 @@ def render_report(
         f"{at:%Y-%m-%d %H:%M} · {len(automatic)}/{len(results)} superan las comprobaciones"
         f" automáticas · {len(warned)} con avisos · {seconds:.1f} s de media{_info_text(info)}",
         "",
+        *([summary_line(totals), ""] if totals else []),
         "| # | Personalidad | Resultado | Motivo | Avisos | Segundos | Longitud |",
         "| --- | --- | --- | --- | --- | ---: | ---: |",
     ]
@@ -252,5 +268,8 @@ def render_report(
             lines += [f"**Revisar a mano:** {r.question.manual}", ""]
         if r.rag_chunks is not None:
             lines += ["**Fragmentos**", "", *_fragment_lines(r.rag_chunks), ""]
+            metrics = question_metrics(r, labels)
+            if metrics is not None:
+                lines += ["**Medidas RAG**", "", *question_lines(metrics), ""]
         lines += ["**Respuesta**", "", r.answer or f"_(error: {r.error})_", ""]
     return "\n".join(lines)

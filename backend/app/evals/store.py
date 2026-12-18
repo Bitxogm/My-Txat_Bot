@@ -13,6 +13,7 @@ from typing import Any
 
 from app.domain.rag import RagChunk
 from app.evals.checks import Question
+from app.evals.relevance import Relevance, metrics_to_json, question_metrics, run_metrics
 from app.evals.runner import Result, RunInfo, graded
 
 
@@ -60,8 +61,11 @@ def run_to_json(
     at: datetime,
     results: list[Result],
     info: RunInfo | None = None,
+    relevance: dict[str, Relevance] | None = None,
 ) -> str:
-    """The JSON saved next to a report, with the raw answers (for --recheck)."""
+    """The JSON saved next to a report, with the raw answers (for --recheck) and, with RAG, the
+    metrics of the report (informative: --recheck recomputes them from the fragments)."""
+    labels = relevance or {}
     return json.dumps(
         {
             "model": model,
@@ -72,6 +76,7 @@ def run_to_json(
             "base_version": info.base_version if info else None,
             "memory": info.memory if info else None,
             "rag": info.rag if info else None,
+            "rag_metrics": metrics_to_json(run_metrics(results, labels)),
             "answers": [
                 {
                     "id": r.question.id,
@@ -80,6 +85,7 @@ def run_to_json(
                     "seconds": round(r.seconds, 2),
                     "error": r.error,
                     "rag_chunks": _chunks_to_json(r.rag_chunks),
+                    "rag_metrics": metrics_to_json(question_metrics(r, labels)),
                 }
                 for r in results
             ],

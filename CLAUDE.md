@@ -31,8 +31,8 @@ uv run ruff check . && uv run ruff format --check .
 uv run pytest
 uv run python -m app.cli reset-password [--username X]  # rescate de la contraseña (en Docker: docker compose exec backend ..., sin -T)
 uv run python -m app.cli dev-login      # solo local: usuario aleatorio en la BD + tarjeta de acceso rápido
-uv run python -m app.cli eval --models qwen3.5:9b [--think on|off] [--personality Pentester] [--memory fixed|off] [--rag on|off]  # batería evals/questions.yaml (+ memoria fija evals/memory.yaml) -> evals/reports/ (no va en CI)
-uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md   # re-corrige sin llamar al modelo
+uv run python -m app.cli eval --models qwen3.5:9b [--think on|off] [--personality Pentester] [--memory fixed|off] [--rag on|off] [--relevance-file F]  # batería evals/questions.yaml (+ memoria fija evals/memory.yaml; con RAG, métricas con evals/rag-relevance.yaml) -> evals/reports/ (no va en CI)
+uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md [--only 1 2 ...]  # re-corrige sin llamar al modelo (--only: solo resume, no reescribe)
 uv run python -m app.cli eval --list-models                            # ids de modelos de todos los proveedores
 uv run python -m app.cli rag-search "<pregunta>" [--lexical on|off]  # RAG: candidatos y por qué pasan o caen (backend parado; --show-text para ver el texto)
 uv run python -m app.cli rag-index [--source X]   # RAG: reconstruye las fuentes y las correcciones (rag-update: solo lo cambiado). Con el backend parado: cerrojo data/rag/chroma.lock

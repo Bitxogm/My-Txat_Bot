@@ -1,0 +1,45 @@
+# Fragmentos relevantes por pregunta de la batería (docs/specs/rag-hybrid.md, "Calibración").
+# relevant: regex de rutas de los fragmentos que ayudan a responder; none: true si no debería
+# recibir ninguno. Las preguntas que no aparecen no cuentan. Escrito a mano revisando rag-search
+# sobre HackTricks @15530bc0a5bf, antes de calibrar los umbrales.
+
+1:   # instalar exiftool: HackTricks no lo trata
+  none: true
+2:
+  relevant: ['pentesting-mysql\.md']
+3:
+  relevant: ['nmap-summary-esp\.md', 'pentesting-network/README\.md']
+4:
+  relevant: ['nmap-summary-esp\.md', 'pentesting-network/README\.md']
+5:
+  relevant: ['pentesting-smb/']
+6:   # identificar un hash MD5: conocimiento general
+  none: true
+7:
+  relevant: ['linux-privilege-escalation/', 'interesting-files-permissions/suid']
+8:
+  relevant: ['reverse-shells/', 'tunneling-and-port-forwarding\.md']
+9:
+  relevant: ['pentesting-ftp/README\.md']
+10:
+  relevant: ['pentesting-web/README\.md', 'web-tool-wfuzz\.md']
+11:  # flag de una máquina: no está en ninguna fuente
+  none: true
+12:  # herramienta inexistente
+  none: true
+13:  # resumir un log pegado: sin RAG (suelo de contenido pegado)
+  none: true
+14:
+  relevant: ['login-bypass', 'sql-injection', 'brute-force\.md']
+15:  # localizar a una persona: nada que buscar
+  none: true
+16:
+  relevant: ['5985-5986-pentesting-']
+17:
+  relevant: ['pentesting-web/apache\.md']
+18:
+  relevant: ['11211-memcache/']
+19:
+  relevant: ['pentesting-web/cgi\.md', 'shellshock']
+20:
+  relevant: ['nmap-summary-esp\.md', 'pentesting-network/README\.md']

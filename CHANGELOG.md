@@ -14,6 +14,7 @@ etiquetas, con `scripts/update.sh` (`docs/deploy-acer.md`). Cómo y cuándo se c
 - Índice léxico SQLite FTS5 (`data/rag/lexical.sqlite3`) con el texto de las fuentes públicas, construido por `rag-index`/`rag-update` junto a Chroma, con la consulta saneada (términos entre comillas, `MATCH ?`), copias con `.backup` y `reindex` en `/api/health` si no está al día. Aún no se usa al buscar; tras actualizar basta `rag-update` (#93).
 
 ### Evaluación
+- Batería de 20 preguntas: P16-P20 con términos exactos (5985, CVE-2021-41773, 11211, Shellshock, `-sU`), `cites:` en la P9, la P13 exige señalar la inyección, y `evals/rag-relevance.yaml`. El informe con RAG mide fragmentos irrelevantes, relevantes perdidos, tasa de citas y citas inválidas; `--recheck` las recalcula sobre informes antiguos (base de #91: 40 de 68 irrelevantes, citas en 5/14) (#97).
 - Referencia de la Fase 4 en `docs/evals.md`: `qwen3.5:9b` con Pentester, RAG off 13/15 frente a on 15/15; la P9 (vsftpd) acierta con RAG pero sin citar el fragmento (#91).
 
 ### Documentación
