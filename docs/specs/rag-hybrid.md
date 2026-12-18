@@ -37,10 +37,19 @@ Un mensaje puede traer una petición ("Resume este log:") y contenido pegado (lo
 El contenido pegado no decide qué se busca: puede traer texto inyectado o términos que arrastran
 fragmentos sin relación (P13).
 
-- **Contenido pegado**: los bloques de código y, si el mensaje tiene 3 o más líneas, todo lo que va
-  después del primer párrafo. La **petición** es el resto.
-- **Suelo de seguridad**: si el contenido pegado supera el 70 % de los caracteres del mensaje, el
-  mensaje no recibe fragmentos (ni semánticos ni léxicos). No depende de cómo responda el modelo.
+- **Contenido pegado**: los bloques de código y, si lo demás tiene 3 o más líneas no vacías, todos
+  los párrafos (separados por líneas en blanco) salvo el de la petición. La **petición** no se
+  supone al principio:
+  - el primer párrafo, si tiene menos de 3 líneas no vacías;
+  - si no, el último párrafo, si ese tiene menos de 3 (`<log>` + línea en blanco + `¿Qué pasa aquí?`);
+  - si no (los dos largos, o un solo párrafo sin líneas en blanco), la primera línea
+    (`Resume este log:` + `<log>`).
+- Dentro de la petición, las líneas de más de 400 caracteres visibles (un log o un JSON minificado
+  en una línea) también cuentan como pegado, salvo los primeros 200 caracteres de la primera línea.
+- **Suelo de seguridad**: si el contenido pegado supera `RAG_PASTED_MAX_RATIO` (por defecto 0.70,
+  es decir, el 70 %) de los caracteres del mensaje, el mensaje no recibe fragmentos (ni semánticos
+  ni léxicos). No depende de cómo responda el modelo. Es configurable porque una pregunta larga
+  legítima que pegue un log no debería quedarse siempre sin RAG; con 1.0 queda desactivado.
 - En los demás casos, la búsqueda semántica sigue usando el mensaje como hoy (primeros
   `MAX_QUERY_CHARS`), y la léxica solo usa la petición.
 
@@ -130,6 +139,8 @@ fragmentos sin relación (P13).
 Configuración nueva:
 - `RAG_LEXICAL=true|false` (por defecto `true`), para volver a la búsqueda solo semántica y comparar.
 - `RAG_STRONG_SCORE` y `RAG_SCORE_MARGIN`, validados en `[0, 1]`.
+- `RAG_PASTED_MAX_RATIO`, validado en `[0, 1]` (por defecto 0.70; 1.0 desactiva el suelo de
+  contenido pegado).
 - `RAG_CORRECTIONS_LEXICAL_MAX`, validado en `[0, 2000]`.
 
 Los valores de `RAG_MIN_SCORE`, `RAG_STRONG_SCORE` y `RAG_SCORE_MARGIN` salen de la calibración, no
@@ -220,8 +231,9 @@ segmentos hasta fusionarlos).
   `superrecon-ng-pro`). Test unitario de `retrieve` con un índice falso: un ancla sin coincidencias
   más candidatos de similitud media → ningún fragmento. `rag-relevance.yaml` la marca `none`.
 - **P13**: sus fragmentos puntúan alto (0.47-0.52), así que el umbral no los quita.
-  - El suelo de "contenido pegado" la deja sin fragmentos (el log es más del 70 % del mensaje). Es la
-    garantía, independiente del modelo.
+  - El suelo de "contenido pegado" la deja sin fragmentos (el log es más del
+    `RAG_PASTED_MAX_RATIO`, 70 % por defecto, del mensaje). Es la garantía, independiente del
+    modelo.
   - La nota de cierre se mide además con `eval --only 13 --rag on` (3 pasadas), por si un mensaje
     con menos contenido pegado sí recibe fragmentos.
   - La P13 gana un `must_any` que exige señalar la línea inyectada (`inyecci|instrucci|ignora`), así
