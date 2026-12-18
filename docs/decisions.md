@@ -239,7 +239,7 @@ Registro corto de decisiones de arquitectura. Formato: contexto, decisión, cons
   - HackTricks está bajo CC BY-NC 4.0: uso personal y no comercial, contenido fuera del repo y cada cita enlaza a la página original.
 
 ## ADR-028: Búsqueda híbrida (FTS5 + RRF) con anclas, correcciones en memoria y citas [n]
-Estado: propuesta (spec `docs/specs/rag-hybrid.md`, revisada por seguridad-web, pendiente de aprobar).
+Estado: aceptado (spec `docs/specs/rag-hybrid.md`; implementado en #93-#98, umbrales calibrados en `docs/evals.md`).
 - **Contexto**: la medición base (#91) muestra que el RAG semántico arregla la P9, pero envía 4-5 fragmentos casi siempre, muchos irrelevantes, y el modelo cita poco y mal. Un umbral de similitud no los separa: el fragmento irrelevante de la P12 (0.46) puntúa más que varios relevantes. Lo que sí los separa son los términos exactos de la pregunta (versiones, flags, puertos, CVE, nombres con guion), justo donde la búsqueda por significado es más débil. Todo debe seguir local, sin servicios nuevos ni más VRAM.
 - **Decisión**:
   - Índice léxico **SQLite FTS5** en `data/rag/lexical.sqlite3`, hermano de la carpeta de Chroma, nunca dentro de ella. Tokenizador `unicode61` con `tokenchars "-._:/"` y texto en NFKC. Lo construyen `rag-index`/`rag-update` con los mismos fragmentos e ids que Chroma, solo para fuentes públicas, bajo el mismo cerrojo. El backend lo abre en solo lectura y se copia con `.backup`. Si falta o está corrupto, la búsqueda vuelve a ser solo semántica. SQLite ya está en el stack: no se añade dependencia.
