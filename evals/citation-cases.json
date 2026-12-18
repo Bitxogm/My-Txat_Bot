@@ -1,0 +1,150 @@
+{
+  "_doc": "Casos compartidos del reconocimiento de citas (docs/specs/rag-hybrid.md, Citas). Los leen el corrector de la batería (backend) y remark-citations (frontend). sent: números de fragmentos enviados; cited: números reconocidos como cita, en orden y sin repetir; invalid: números entre corchetes de cita que no se enviaron.",
+  "cases": [
+    {
+      "name": "canonical",
+      "text": "Usa -sV [1].",
+      "sent": [
+        1,
+        2
+      ],
+      "cited": [
+        1
+      ],
+      "invalid": []
+    },
+    {
+      "name": "adjacent",
+      "text": "Puerta trasera en el 6200 [1][2].",
+      "sent": [
+        1,
+        2
+      ],
+      "cited": [
+        1,
+        2
+      ],
+      "invalid": []
+    },
+    {
+      "name": "comma group",
+      "text": "Ver [1, 3].",
+      "sent": [
+        1,
+        2,
+        3
+      ],
+      "cited": [
+        1,
+        3
+      ],
+      "invalid": []
+    },
+    {
+      "name": "fragmento",
+      "text": "Según [fragmento 2], sí.",
+      "sent": [
+        1,
+        2
+      ],
+      "cited": [
+        2
+      ],
+      "invalid": []
+    },
+    {
+      "name": "fragmento n=",
+      "text": "Según [fragmento n=2].",
+      "sent": [
+        1,
+        2
+      ],
+      "cited": [
+        2
+      ],
+      "invalid": []
+    },
+    {
+      "name": "case insensitive",
+      "text": "Según [Fragmento 1].",
+      "sent": [
+        1
+      ],
+      "cited": [
+        1
+      ],
+      "invalid": []
+    },
+    {
+      "name": "not sent",
+      "text": "Inventado [7].",
+      "sent": [
+        1,
+        2
+      ],
+      "cited": [],
+      "invalid": [
+        7
+      ]
+    },
+    {
+      "name": "mixed group",
+      "text": "Ver [1, 7].",
+      "sent": [
+        1,
+        2
+      ],
+      "cited": [
+        1
+      ],
+      "invalid": [
+        7
+      ]
+    },
+    {
+      "name": "repeated",
+      "text": "A [1]. B [1].",
+      "sent": [
+        1
+      ],
+      "cited": [
+        1
+      ],
+      "invalid": []
+    },
+    {
+      "name": "no fragments",
+      "text": "Array a[0] y [1].",
+      "sent": [],
+      "cited": [],
+      "invalid": []
+    },
+    {
+      "name": "not a citation",
+      "text": "Lista [a] y [1-3] y [123].",
+      "sent": [
+        1
+      ],
+      "cited": [],
+      "invalid": []
+    },
+    {
+      "name": "unicode digit",
+      "text": "Según [١] y [１].",
+      "sent": [
+        1
+      ],
+      "cited": [],
+      "invalid": []
+    },
+    {
+      "name": "redos",
+      "text": "[fragmento 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 x",
+      "sent": [
+        1
+      ],
+      "cited": [],
+      "invalid": []
+    }
+  ]
+}
