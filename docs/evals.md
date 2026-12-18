@@ -113,6 +113,12 @@ Otros cambios con RAG on:
 - Siguen apareciendo flags inventados (P4 `--port`, P8), con o sin RAG.
 - +31 % de tiempo medio por la búsqueda y el contexto extra.
 
+Ruido de esta base, recalculado con `eval --recheck --only 1..15` y `evals/rag-relevance.yaml`
+(PR 5 de la 4.3): **68 fragmentos enviados, 40 irrelevantes (59 %)**, 0 relevantes perdidos, citas en
+5/14 respuestas con fragmentos (36 %), 0 citas inválidas. Con las reglas nuevas (`cites:` en la P9 y
+señalar la inyección en la P13), esta pasada con RAG queda en 13/15. El objetivo de la 4.3 es 20
+irrelevantes como mucho, con una tasa de citas de al menos el 70 %.
+
 Lectura para la 4.3: el RAG semántico ya arregla la P9, pero recupera ruido con puntuaciones
 justas sobre el umbral y el modelo cita poco. Hacen falta preguntas que dependan de palabras exactas
 (flags, puertos, CVE) para medir la híbrida, y revisar cómo se pide la cita.
