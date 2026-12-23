@@ -254,7 +254,7 @@ def dev_login(root: Path = REPO_ROOT, force: bool = False) -> int:
     Host only: in the container there is no frontend/ to write to.
 
     Refuses with APP_ENV=production, and refuses to replace a user it didn't create (or
-    AUTH_* in .env still waiting to be imported) unless `force` is set: on the Acer, ./data
+    AUTH_* in .env still waiting to be imported) unless `force` is set: on the Kali instance, ./data
     is the database in use.
 
     Args:
@@ -291,7 +291,7 @@ def dev_login(root: Path = REPO_ROOT, force: bool = False) -> int:
         if not force:
             sys.stderr.write(
                 "La base de datos ya tiene un usuario que no creó dev-login (o backend/.env tiene"
-                " AUTH_* pendientes de importar). En el Acer, ./data es la base de datos de uso:"
+                " AUTH_* pendientes de importar). En la Kali, ./data es la base de datos de uso:"
                 " no lo sustituyo. Usa --force solo si es una base de datos de pruebas.\n"
             )
             return 1
