@@ -366,7 +366,7 @@ def test_dev_login_does_not_replace_a_real_user_without_force(
     seed(dev_db(root), username="alice")
 
     assert cli.dev_login(root) == 1
-    assert "Acer" in capsys.readouterr().err
+    assert "Kali" in capsys.readouterr().err
     user = stored(dev_db(root))
     assert user is not None and (user.username, user.password_hash) == ("alice", TEST_PASSWORD_HASH)
     assert not (root / "frontend" / ".env.local").exists()
