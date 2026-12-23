@@ -8,6 +8,7 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 ## [Sin publicar]
 
 ### Documentación
+- Spec de la 4.2 (`docs/specs/rag-sources.md`) y ADR-029: GTFOBins, OWASP WSTG/MASTG, páginas man y writeups con cargadores por formato y visibilidad `local` (#102).
 - Cambio de hardware: un solo equipo, el Aorus (RTX 3060 12 GB, 64 GB de RAM) con Kali (instancia de uso) y Ubuntu (desarrollo); la GTX 1070 murió y el Acer queda parado. `docs/deploy-acer.md` pasa a `docs/deploy.md` (despliegue en la Kali, datos de Ubuntu leyendo su disco), y se ajustan `CLAUDE.md`, `architecture.md`, el roadmap y el README (#100).
 
 ## [v0.4.0] - 2026-12-18
