@@ -41,7 +41,8 @@ class OllamaProvider:
         self._keep_alive = keep_alive
         # Capabilities per model name, with the digest they were read for (/api/show is a
         # request per model; a re-pulled tag gets a new digest and is read again).
-        self._capabilities: dict[str, tuple[str, frozenset[str]]] = {}
+        # Per model: (digest, capabilities, runs on a remote host such as ollama.com).
+        self._capabilities: dict[str, tuple[str, frozenset[str], bool]] = {}
 
     async def is_available(self) -> bool:
         try:
@@ -69,35 +70,52 @@ class OllamaProvider:
         models: list[ModelInfo] = []
         for raw in raw_models:
             info = _to_model_info(raw)
-            capabilities = await self._capabilities_of(info.name, str(raw.get("digest", "")))
+            capabilities, remote = await self._show(info.name, str(raw.get("digest", "")))
             if _embeddings_only(capabilities):
                 continue  # embeddinggemma & co. (the RAG's): they can't chat
-            models.append(dataclasses.replace(info, vision="vision" in capabilities))
+            models.append(
+                dataclasses.replace(
+                    info, vision="vision" in capabilities, remote=remote is not False
+                )
+            )
         return models
 
     async def supports_vision(self, model: str) -> bool:
         return "vision" in await self._capabilities_of(model, digest=None)
 
+    async def is_remote(self, model: str) -> bool:
+        # Unknown (no such model, Ollama down) counts as remote: it fails closed.
+        _, remote = await self._show(model, digest=None)
+        return remote is not False
+
     async def _capabilities_of(self, model: str, digest: str | None) -> frozenset[str]:
-        """Ollama's capabilities for a model ("completion", "vision", "tools"...). Cached per
-        name; `digest` (from /api/tags) invalidates a stale entry. Empty if unknown."""
+        capabilities, _ = await self._show(model, digest)
+        return capabilities
+
+    async def _show(self, model: str, digest: str | None) -> tuple[frozenset[str], bool | None]:
+        """Ollama's capabilities for a model ("completion", "vision", "tools"...) and whether it
+        runs on a remote host: a cloud model, or an alias of one made with `ollama create`
+        (``remote_host`` / ``remote_model`` in /api/show). Cached per name; `digest` (from
+        /api/tags) invalidates a stale entry. Empty and None (unknown) if it can't be read."""
         cached = self._capabilities.get(model)
         if cached and (digest is None or cached[0] == digest):
-            return cached[1]
+            return cached[1], cached[2]
         try:
             response = await self._client.post("/api/show", json={"model": model})
             raw = response.json() if response.status_code == httpx.codes.OK else {}
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Ollama /api/show failed for a model: %s", type(exc).__name__)
-            return frozenset()
-        values = raw.get("capabilities") if isinstance(raw, dict) else None
+            return frozenset(), None
+        if not isinstance(raw, dict) or response.status_code != httpx.codes.OK:
+            return frozenset(), None
+        values = raw.get("capabilities")
         capabilities = (
             frozenset(str(c) for c in values) if isinstance(values, list) else frozenset()
         )
-        if response.status_code == httpx.codes.OK:
-            # Only models that exist get cached, so the cache stays as small as the model list.
-            self._capabilities[model] = (digest or "", capabilities)
-        return capabilities
+        remote = bool(raw.get("remote_host") or raw.get("remote_model"))
+        # Only models that exist get cached, so the cache stays as small as the model list.
+        self._capabilities[model] = (digest or "", capabilities, remote)
+        return capabilities, remote
 
     async def stream_chat(
         self,

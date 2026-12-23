@@ -441,7 +441,7 @@ def run_evals(
                     results.append(result)
                 run_info = RunInfo(
                     provider=info.provider,
-                    local=not info.remote,
+                    local=not info.remote and settings.is_local_model(model),
                     base_version=BASE_PROMPT_VERSION,
                     memory=memory_label(memory),
                     rag=rag_label(settings, chunks_of(results), lexical=index.lexical is not None)
@@ -474,7 +474,8 @@ def list_models() -> int:
     from app.core.errors import AppError
 
     async def run() -> int:
-        llm, clients = build_llm_provider(get_settings())
+        settings = get_settings()
+        llm, clients = build_llm_provider(settings)
         try:
             models = await llm.list_models()
         except AppError as exc:
@@ -484,7 +485,7 @@ def list_models() -> int:
             for client in clients:
                 await client.aclose()
         for m in sorted(models, key=lambda m: (m.provider, m.name)):
-            where = "nube" if m.remote else "local"
+            where = "nube" if m.remote or not settings.is_local_model(m.name) else "local"
             vision = " · ve imágenes" if m.vision else ""
             sys.stdout.write(f"{m.name}  [{m.provider}, {where}{vision}]\n")
         return 0

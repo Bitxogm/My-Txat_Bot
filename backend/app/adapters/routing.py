@@ -71,6 +71,12 @@ class RoutingLLMProvider:
             return await self._remotes[prefix].supports_vision(rest)
         return await self._local.supports_vision(model)
 
+    async def is_remote(self, model: str) -> bool:
+        prefix, sep, rest = model.partition("/")
+        if sep and prefix in self._remotes:
+            return await self._remotes[prefix].is_remote(rest)
+        return await self._local.is_remote(model)
+
     def stream_chat(
         self,
         model: str,

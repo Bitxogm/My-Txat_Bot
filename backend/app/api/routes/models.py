@@ -45,7 +45,7 @@ async def list_models(
                 family=m.family,
                 parameter_size=m.parameter_size,
                 quantization=m.quantization,
-                remote=m.remote,
+                remote=m.remote or not settings.is_local_model(m.name),
                 vision=m.vision,
                 provider=m.provider,
             )

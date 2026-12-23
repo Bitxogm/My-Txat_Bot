@@ -267,3 +267,35 @@ async def test_an_embedding_model_cannot_chat() -> None:
 
     assert "/api/chat" not in calls
     assert [c async for c in provider.stream_chat("qwen3.5:9b", message)] == ["ok"]
+
+
+async def test_cloud_models_and_their_aliases_are_remote_by_api_show() -> None:
+    shown = {
+        "qwen3.5:9b": {"capabilities": ["completion"]},
+        "gpt-oss:120b-cloud": {"capabilities": ["completion"], "remote_host": "https://ollama.com"},
+        "mi-alias:latest": {"capabilities": ["completion"], "remote_model": "gpt-oss:120b"},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": n} for n in shown]})
+        model = json.loads(request.content)["model"]
+        if model not in shown:
+            return httpx.Response(404, json={"error": "model not found"})
+        return httpx.Response(200, json=shown[model])
+
+    provider = provider_with(httpx.MockTransport(handler))
+
+    remote = {m.name: m.remote for m in await provider.list_models()}
+    assert remote == {"qwen3.5:9b": False, "gpt-oss:120b-cloud": True, "mi-alias:latest": True}
+    assert await provider.is_remote("qwen3.5:9b") is False
+    assert await provider.is_remote("mi-alias:latest") is True
+    # Unknown, or Ollama down: fails closed.
+    assert await provider.is_remote("no-existe:1b") is True
+
+
+async def test_is_remote_fails_closed_when_ollama_is_down() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    assert await provider_with(httpx.MockTransport(refuse)).is_remote("qwen3.5:9b") is True

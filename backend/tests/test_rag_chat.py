@@ -542,3 +542,29 @@ async def test_the_cloud_switch_for_private_sources(client: httpx.AsyncClient) -
     assert (await client.get("/api/feedback/rag-settings")).json()["send_private_to_remote"]
     bad = await client.put("/api/feedback/rag-settings", json={"send_private_to_remote": "yes"})
     assert bad.status_code == 422
+
+
+@pytest.mark.parametrize("cloud_model", ["gpt-oss:120b-cloud", "mi-alias:latest"])
+async def test_ollama_cloud_models_get_no_private_fragments_nor_private_replies(
+    client: httpx.AsyncClient,
+    fake_llm: FakeLLMProvider,
+    wired: FastAPI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cloud_model: str,
+) -> None:
+    # A cloud tag is told by its id; an alias made with `ollama create` from a cloud model only
+    # by what Ollama says (/api/show remote_host), here the fake's remote_models.
+    fake_llm.remote_models = {"mi-alias:latest"}
+    wired.state.settings = rag_settings(tmp_path, monkeypatch, visibility="private")
+    fake_llm.chunks = ["Según tu fuente privada: SECRETO"]
+    conversation_id = await conversation(client)
+    await client.post(f"/api/conversations/{conversation_id}/messages", json={"content": "ftp"})
+    assert "<fragmentos>" in fake_llm.calls[-1][1][-1].content
+
+    cloud = {"content": "¿Y el ftp?", "model": cloud_model}
+    await client.post(f"/api/conversations/{conversation_id}/messages", json=cloud)
+    sent = [m.content for m in fake_llm.calls[-1][1]]
+    assert "<fragmentos>" not in sent[-1]
+    assert not any("SECRETO" in m for m in sent)
+    assert sent[2].startswith("[Respuesta omitida")
