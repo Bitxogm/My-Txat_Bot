@@ -256,3 +256,29 @@ Estado: aceptado (spec `docs/specs/rag-hybrid.md`; implementado en #93-#98, umbr
   - Las anclas son una heurística: una pregunta con números irrelevantes (fechas de un log) puede filtrar fragmentos útiles. Se acepta y se mide; `RAG_LEXICAL=false` vuelve a lo anterior.
   - Cambia la capa base (instrucciones de cita): las mediciones nuevas se comparan con la base de #91 re-medida, no con tablas de otra huella.
   - La parte léxica aumenta la probabilidad de recuperar texto imperativo literal (las páginas de prompt injection de HackTricks). Se mitiga limitando los términos a la petición y dejando sin RAG los mensajes que son sobre todo contenido pegado. La barrera sigue siendo de prompt (ADR-027).
+
+## ADR-029: Más fuentes del RAG con cargadores por formato y visibilidad `local`
+Estado: propuesta (spec `docs/specs/rag-sources.md`, revisada por seguridad-web, pendiente de aprobar).
+- **Contexto**: la 4.2 añade GTFOBins, OWASP WSTG, OWASP MASTG, páginas man del Kali y writeups propios a HackTricks. Tienen formatos distintos (YAML sin markdown en GTFOBins, texto renderizado en man). Los writeups son personales y Void quiere que nunca lleguen a un modelo de la nube. Hoy `private` sí puede ir a la nube con el interruptor `rag_private_to_remote` (ADR-027).
+- **Decisión**:
+  - **Un cargador por formato**: `markdown` (por defecto, ahora sin *front matter* YAML), `gtfobins` (YAML con `safe_load` → secciones por función) y `man` (texto ya renderizado → secciones `NAME`/`SYNOPSIS`/`OPTIONS`…). Todos alimentan el mismo troceador, Chroma, FTS5 y la búsqueda híbrida de ADR-028. Nueva variable `RAG_SOURCE_<N>_FORMAT`, y `_LABEL` para el nombre que ve el usuario.
+  - **Todo lo que lee el backend sigue en `data/rag/sources/`**: scripts del host bajan (`rag-fetch.sh`, commit fijado y *sparse checkout*), renderizan (`rag-fetch-man.sh`, lista blanca fija, `man --` sin shell) o copian (`rag-sync-writeups.sh`, solo `*.md` y sin enlaces). El backend nunca ejecuta `man` ni lee rutas del home.
+  - **Visibilidad `local`**: nunca sale a la nube, ni con el interruptor encendido, ni en los fragmentos ni en el historial.
+    - El gancho de la 4.3 pasa de `allow_private` a un nivel por petición, con el orden `public` < `private` < `local` y una sola función `allowed`.
+    - Lo desconocido, o una fuente sin `_VISIBILITY`, cuenta como `local`.
+    - La visibilidad de lo guardado (historial, correcciones) se recalcula con la configuración actual.
+  - **`is_local_model` falla cerrada**: Ollama solo es local con un host privado y una etiqueta sin `-cloud`/`:cloud`, y un proveedor solo con `_LOCAL`. Cierra un hueco que ya existía para la memoria y las correcciones.
+  - **Índice léxico aparte para lo `local`** (`lexical-local.sqlite3`, `secure_delete`), reconstruido desde cero y abierto solo con nivel `local`. Las correcciones siguen sin índice persistente.
+  - GTFOBins con `SafeLoader` en Python, sin alias y con esquema estricto. Las páginas man se renderizan con `env -i` y rutas absolutas, y los scripts del host escriben en una carpeta temporal que sustituyen al final.
+  - MASTG solo con sus carpetas de testing y conocimiento (`tests`, `tests-beta`, `techniques`, `knowledge`, `tools`, `best-practices`).
+- **Alternativas descartadas**:
+  - montar en el contenedor carpetas del home (amplía lo que el backend puede leer);
+  - ejecutar `man`/`groff` desde el backend (más superficie, y las páginas del contenedor no son las del Kali);
+  - dejar los writeups como `private` (el interruptor los mandaría a la nube);
+  - un pipeline por fuente.
+- **Consecuencias**:
+  - Unos 4 500 fragmentos más (+25 %): minutos de embeddings en la 3060 y decenas de MB de índice. Las preguntas de P1-P20 tienen más candidatos que pueden colarse como ruido, y se mide.
+  - Tres scripts más en el host, y cada fuente pide `rag-update` tras bajarla.
+  - El texto de los writeups queda en `data/rag/sources/writeups/`, en el índice léxico y en las copias (permisos 600), igual que la base de datos.
+  - La batería necesita `eval --private on` (solo modelos locales) y un writeup ficticio versionado como fuente propia (`evalfixture`) para medir P25.
+  - Toda vía de salida futura (búsqueda web en la 4.4, memoria propuesta por el modelo) respeta el mismo nivel.
