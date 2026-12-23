@@ -1,16 +1,26 @@
-# Despliegue en la torre Acer
+# Despliegue en la Kali del Aorus
 
-Guía para montar Txat en la torre Acer (Kali, RTX 3060 12 GB, 16 GB de RAM) como **instancia de uso**:
-la que se usa de verdad y donde se acumulan las valoraciones, la memoria y el dataset. La X570 (Ubuntu)
-queda solo para desarrollo, con datos de prueba (`app.cli dev-login`).
+Guía para montar Txat en la Kali del Aorus como **instancia de uso**: la que se usa de verdad y donde
+se acumulan las valoraciones, la memoria y el dataset.
 
-Todo corre en el Acer en Docker: frontend, backend y Ollama (perfil `ollama` del Compose). Ollama va
+**Equipo**: el Aorus (placa X570) es la única máquina. Tiene una RTX 3060 de 12 GB y 64 GB de RAM, y
+arranca dos sistemas:
+- **Kali**, en su propio SSD: pruebas y uso. Aquí corre Txat según esta guía y aquí vive `data/`.
+- **Ubuntu**: desarrollo y diseño, con datos de prueba (`app.cli dev-login`).
+
+La misma 3060 sirve al sistema que esté arrancado; nunca corren los dos a la vez. Cada sistema tiene
+su propio Docker, así que los modelos de Ollama se descargan en cada uno por separado.
+
+La torre **Acer está parada** (sin GPU discreta) y ya no es el host de despliegue. Esta guía se
+llamaba `docs/deploy-acer.md`; los pasos son los mismos, ahora en la Kali.
+
+Todo corre en la Kali en Docker: frontend, backend y Ollama (perfil `ollama` del Compose). Ollama va
 en Docker y no instalado en el host porque, con Docker Engine nativo (no Docker Desktop),
 `host.docker.internal` apunta a `docker0` y no al `127.0.0.1` del host. Con Ollama en el Compose, el
 backend lo alcanza por la red interna (`http://ollama:11434`) y Ollama solo se publica en
 `127.0.0.1`.
 
-Los comandos con `sudo` los ejecuta Void en el Acer. Se dan desde la carpeta del repo salvo que se
+Los comandos con `sudo` los ejecuta Void en la Kali. Se dan desde la carpeta del repo salvo que se
 diga otra cosa. La carpeta puede estar donde se quiera: los ejemplos usan `~/My-Txat_Bot`, pero ni la
 guía ni los scripts (`scripts/update.sh`, `scripts/backup.sh`) dependen de esa ruta.
 
@@ -63,8 +73,8 @@ guía ni los scripts (`scripts/update.sh`, `scripts/backup.sh`) dependen de esa 
 ## 3. Configuración
 
 El usuario y la contraseña no van en ningún fichero: se crean desde la app en el primer arranque
-(sección 4) y el secreto de sesión se genera solo (ADR-026). La clave de Groq sí puede ser la de la
-X570.
+(sección 4) y el secreto de sesión se genera solo (ADR-026). La clave de Groq sí puede ser la de
+Ubuntu.
 
 1. Variables de Compose:
    ```bash
@@ -74,7 +84,7 @@ X570.
    ```bash
    cp backend/.env.example backend/.env
    ```
-3. UID/GID del usuario del Acer, para que el contenedor pueda escribir en `data/`. Apuntar los dos
+3. UID/GID del usuario de la Kali, para que el contenedor pueda escribir en `data/`. Apuntar los dos
    números:
    ```bash
    id -u && id -g
@@ -96,7 +106,7 @@ X570.
    OLLAMA_KEEP_ALIVE=30m                       # el modelo sigue cargado 30 min tras responder
    OLLAMA_NUM_CTX=8192                         # 16384 cabe en 12 GB con un 9B, a costa de VRAM
    COOKIE_SECURE=false                         # true solo con HTTPS
-   # Groq (opcional; la clave puede ser la de la X570)
+   # Groq (opcional; la clave puede ser la de Ubuntu)
    PROVIDERS=groq
    PROVIDER_GROQ_BASE_URL=https://api.groq.com/openai/v1
    PROVIDER_GROQ_API_KEY=gsk_…
@@ -124,7 +134,7 @@ servicio). Si lo que cambia es `SESSION_SECRET`, se cierran todas las sesiones.
 
 ## 4. Publicar en la LAN
 
-1. IP de LAN del Acer (la de la interfaz con `UP`, p. ej. `192.168.1.x`):
+1. IP de LAN del Aorus arrancado en Kali (la de la interfaz con `UP`, p. ej. `192.168.1.x`):
    ```bash
    ip -br addr
    ```
@@ -132,7 +142,7 @@ servicio). Si lo que cambia es `SESSION_SECRET`, se cierran todas las sesiones.
    en todas las interfaces (incluidas VPN o Docker). El backend y Ollama siguen solo en `127.0.0.1`.
    Conviene fijar esa IP en el router (reserva DHCP), si no puede cambiar.
 3. Bajar la imagen de Ollama más reciente y levantar todo, Ollama incluido. El `pull` explícito
-   importa si el Acer ya tenía una imagen `ollama/ollama` antigua en caché: `up` la reutilizaría y
+   importa si la Kali ya tenía una imagen `ollama/ollama` antigua en caché: `up` la reutilizaría y
    los modelos nuevos fallarían al descargarse (ver "Problemas habituales", error 412):
    ```bash
    docker compose --profile ollama pull ollama && docker compose --profile ollama up -d --build
@@ -153,7 +163,7 @@ servicio). Si lo que cambia es `SESSION_SECRET`, se cierran todas las sesiones.
       ```bash
       docker compose logs backend | grep "SETUP CODE" | tail -n 1
       ```
-   2. Abrir la app (`http://<IP de LAN>:5173`, o `http://127.0.0.1:5173` en el propio Acer). Sale
+   2. Abrir la app (`http://<IP de LAN>:5173`, o `http://127.0.0.1:5173` en la propia Kali). Sale
       "Crear usuario y contraseña": pegar el código y elegir usuario y contraseña (mínimo 12
       caracteres). Al crearlo, entra directamente.
    3. A partir de aquí, la app pide el login normal. La contraseña se cambia en la página "Cuenta"
@@ -169,8 +179,9 @@ servicio). Si lo que cambia es `SESSION_SECRET`, se cierran todas las sesiones.
 ## 5. Modelos
 
 Con 12 GB de VRAM caben enteros `qwen3.5:9b` (~6,6 GB) y `gemma4:12b` (~8 GB), uno cargado a la vez.
-El Qwen3.6 MoE (`qwen3.6:35b-a3b`, 22 GB) deja los expertos en la RAM: con 16 GB no cabe con holgura
-junto al sistema y Docker. Solo tras ampliar a 32 GB (`docs/roadmap.md`, "Despliegue en el Acer").
+El Qwen3.6 MoE (`qwen3.6:35b-a3b`, 22 GB) deja los expertos en la RAM: con 64 GB cabe junto al
+sistema y Docker, más lento que un modelo entero en la VRAM (`docs/research/moe-offload.md`). Es
+opcional: `docker compose --profile ollama exec ollama ollama pull qwen3.6:35b-a3b`.
 
 1. Descargar el modelo por defecto (si da `412` / "requires a newer version of Ollama", la imagen
    de Ollama es antigua: repetir el `pull ollama` de la sección 4.3 y recrear con
@@ -216,8 +227,8 @@ backend lo bloquea mientras corre, `data/rag/chroma.lock`).
    ```bash
    scripts/rag-fetch-hacktricks.sh
    ```
-4. Indexar con el backend parado (en la X570 tardó ~12 min con una GTX 1070: ~18 700 fragmentos,
-   ~220 MB en `data/rag/`; en la 3060 debería tardar menos):
+4. Indexar con el backend parado (en Ubuntu tardó ~12 min con la antigua GTX 1070: ~18 700
+   fragmentos, ~220 MB en `data/rag/`; con la 3060 debería tardar menos):
    ```bash
    docker compose --profile ollama stop backend
    docker compose --profile ollama run --rm backend python -m app.cli rag-index
@@ -241,64 +252,74 @@ backend lo bloquea mientras corre, `data/rag/chroma.lock`).
 Para subir de versión HackTricks (cuando una PR cambie el commit fijado): paso 3 y, con el backend
 parado, `rag-update` en lugar de `rag-index`.
 
-## 6. Traer los datos de la X570 (opcional, una sola vez)
+## 6. Traer los datos de Ubuntu (opcional, una sola vez)
 
-Solo si se quieren conservar en el Acer las conversaciones, valoraciones y ficheros de la X570. Si no,
-el Acer empieza limpio. Después de esto, la X570 vuelve a datos de prueba.
+Solo si se quieren conservar en la Kali las conversaciones, valoraciones y ficheros de Ubuntu. Si no,
+la Kali empieza limpia. Después de esto, Ubuntu vuelve a datos de prueba. Los dos sistemas no corren a
+la vez, así que la copia se hace desde la Kali leyendo el disco de Ubuntu.
 
-1. En la **X570**, parar el backend para que SQLite no esté escribiendo mientras se copia (Ctrl+C en el
+1. En **Ubuntu**, parar el backend antes de apagar, para que SQLite cierre la base (Ctrl+C en el
    `uvicorn` de desarrollo, o esto si corre en Docker):
    ```bash
    docker compose stop backend
    ```
-2. En el **Acer**, parar el backend también:
+   Apagar y arrancar en Kali.
+2. En la **Kali**, parar el backend también:
    ```bash
    docker compose --profile ollama stop backend
    ```
-3. Desde la **X570**, copiar `data/` al Acer. Es la carpeta `data/` de la raíz del repo; si el
-   `backend/.env` de la X570 apunta `DATABASE_URL` a otra ruta, usar esa (`acer` = nombre o IP del
-   Acer en la LAN, usuario el del Acer; las rutas, las de cada repo, p. ej.
-   `~/Desktop/My-Txat_Bot` y `~/My-Txat_Bot`):
+3. Localizar la partición de Ubuntu (la `ext4` que no es la raíz de Kali) y montarla de solo lectura:
    ```bash
-   rsync -av --delete <repo en la X570>/data/ <usuario>@<acer>:<repo en el Acer>/data/
+   lsblk -f
    ```
-   `--delete` deja `data/` del Acer igual que el de la X570: solo sirve si el Acer no tiene datos
-   propios todavía.
-4. En el **Acer**, que el dueño de `data/` sea el usuario de `APP_UID`/`APP_GID`:
+   ```bash
+   sudo mkdir -p /mnt/ubuntu && sudo mount -o ro /dev/<partición> /mnt/ubuntu
+   ```
+   Si la partición de Ubuntu está cifrada, es más sencillo copiar `data/` desde Ubuntu a un disco USB
+   (ext4) y, en la Kali, usar el USB como origen en el paso 4.
+4. Copiar `data/` de Ubuntu a la Kali. Es la carpeta `data/` de la raíz del repo de Ubuntu; si su
+   `backend/.env` apunta `DATABASE_URL` a otra ruta, usar esa (p. ej.
+   `/mnt/ubuntu/home/<usuario>/Desktop/My-Txat_Bot/data/`):
+   ```bash
+   rsync -av --delete <repo de Ubuntu en /mnt/ubuntu>/data/ data/
+   ```
+   `--delete` deja `data/` de la Kali igual que el de Ubuntu: solo sirve si la Kali no tiene datos
+   propios todavía. Después, desmontar: `sudo umount /mnt/ubuntu`.
+5. En la **Kali**, que el dueño de `data/` sea el usuario de `APP_UID`/`APP_GID`:
    ```bash
    ls -ln data data/uploads | head
    ```
    Si no coincide: `sudo chown -R $(id -u):$(id -g) data`.
-5. Arrancar y comprobar en el log que aplica las migraciones pendientes (si las hay) y arranca sin
+6. Arrancar y comprobar en el log que aplica las migraciones pendientes (si las hay) y arranca sin
    errores:
    ```bash
    docker compose --profile ollama up -d backend && docker compose logs --tail 30 backend
    ```
-   Después, abrir la app: las conversaciones de la X570 están en la barra lateral, la página
-   "Correcciones" muestra sus valoraciones y la página "Memoria", sus memorias. Si la base de la X570
-   era anterior a la memoria, el Acer le aplica aquí las migraciones que falten (crea la entrada de
+   Después, abrir la app: las conversaciones de Ubuntu están en la barra lateral, la página
+   "Correcciones" muestra sus valoraciones y la página "Memoria", sus memorias. Si la base de Ubuntu
+   era anterior a la memoria, la Kali le aplica aquí las migraciones que falten (crea la entrada de
    Entorno por defecto); las respuestas anteriores quedan con la memoria "desconocida" en el
-   dataset, como en la X570.
-6. **Justo después del paso 5**: la base de la X570 trae su usuario de desarrollo (el de
-   `dev-login`, cuya contraseña está en claro en el `frontend/.env.local` de la X570) y sustituye al
-   que se creó en la sección 4. Hasta cambiarla, el Acer acepta en la LAN esa contraseña. Poner una
-   nueva solo del Acer (sin `-T`, para que no se vea al escribirla):
+   dataset, como en Ubuntu.
+7. **Justo después del paso 6**: la base de Ubuntu trae su usuario de desarrollo (el de
+   `dev-login`, cuya contraseña está en claro en el `frontend/.env.local` de Ubuntu) y sustituye al
+   que se creó en la sección 4. Hasta cambiarla, la Kali acepta en la LAN esa contraseña. Poner una
+   nueva solo de la Kali (sin `-T`, para que no se vea al escribirla):
    ```bash
    docker compose exec backend python -m app.cli reset-password --username <usuario>
    ```
    Esto quita además la marca de `dev-login` y cierra todas las sesiones. Si en cambio la app muestra
-   "Crear usuario y contraseña" (la base de la X570 no tenía usuario), `reset-password` responde "No
+   "Crear usuario y contraseña" (la base de Ubuntu no tenía usuario), `reset-password` responde "No
    hay usuario": repetir el paso 5 de la sección 4 con el código nuevo del log.
 
-   Secreto de sesión: si la X570 no tenía `SESSION_SECRET` en su `.env`, la base trae también su
-   secreto generado. Para no compartirlo, antes del paso 5 (con el backend parado) poner un
-   `SESSION_SECRET` propio en el `backend/.env` del Acer (32 caracteres o más, p. ej. `openssl rand
+   Secreto de sesión: si Ubuntu no tenía `SESSION_SECRET` en su `.env`, la base trae también su
+   secreto generado. Para no compartirlo, antes del paso 6 (con el backend parado) poner un
+   `SESSION_SECRET` propio en el `backend/.env` de la Kali (32 caracteres o más, p. ej. `openssl rand
    -base64 48`), que tiene prioridad sobre el guardado. Si se pone con el backend ya levantado, hay
    que recrearlo para que lo lea (`docker compose --profile ollama up -d backend`, cierra todas las
-   sesiones). No quitarlo después: sin él, el backend vuelve a usar el de la X570 que sigue en la
+   sesiones). No quitarlo después: sin él, el backend vuelve a usar el de Ubuntu que sigue en la
    base.
-7. Los permisos de `data/` vienen de la X570 con el `rsync -a`, y guarda el hash de la contraseña y
-   quizá el secreto: dejarla solo para el usuario del Acer (el contenedor corre con su mismo UID):
+8. Los permisos de `data/` vienen de Ubuntu con el `rsync -a`, y guarda el hash de la contraseña y
+   quizá el secreto: dejarla solo para el usuario de la Kali (el contenedor corre con su mismo UID):
    ```bash
    chmod 700 data
    ```
@@ -350,8 +371,8 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```bash
    crontab -l | grep backup.sh
    ```
-   Si el Acer está apagado a las 04:00, ese día no hay copia (cron no recupera las que se pierden):
-   elegir una hora a la que esté encendido.
+   Si a las 04:00 el Aorus está apagado o arrancado en Ubuntu, ese día no hay copia (cron no
+   recupera las que se pierden): elegir una hora a la que suela estar en Kali.
 6. Comprobar que cron la ejecuta. Antes de esperar a la noche, probarlo con el entorno mínimo que
    usa cron (sin el `PATH` ni la carpeta de la sesión), desde la carpeta del repo:
    ```bash
@@ -363,8 +384,9 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```
    Si no hay línea nueva, ver si cron la lanzó: `journalctl -u cron --since yesterday | grep backup`
    (sale `CMD (…backup.sh…)` si la lanzó; entonces el error está en `backup.log`).
-7. Llevar `~/txat-backups` a otro disco o equipo de vez en cuando (un disco USB, la X570): una copia en
-   el mismo disco no sirve si el disco falla. Las copias llevan el hash de la contraseña y quizá el
+7. Llevar `~/txat-backups` a otro disco de vez en cuando (un disco USB, o el disco de Ubuntu montado
+   como en la sección 6, esta vez con escritura): una copia en el mismo disco no sirve si el disco
+   falla. Las copias llevan el hash de la contraseña y quizá el
    secreto de sesión: en un disco FAT/exFAT pierden los permisos 600, así que mejor ext4 o un disco
    cifrado.
 
@@ -393,7 +415,7 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
 
 ## 8. Actualizar
 
-El Acer solo se actualiza a **etiquetas de versión** (`vX.Y.Z`, ver `CHANGELOG.md`), nunca a `main`.
+La Kali solo se actualiza a **etiquetas de versión** (`vX.Y.Z`, ver `CHANGELOG.md`), nunca a `main`.
 Las crea Claude al cerrar cada release, cuando Void la pide (`CLAUDE.md`, "Versiones").
 
 1. Ver qué cambia en la versión nueva:
@@ -466,11 +488,11 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
 - **`port is already allocated` al levantar.** Otro proceso usa el puerto (5173, 8000 u 11434). Ver
   cuál con `ss -ltnp | grep -E ':(5173|8000|11434)'`. Si es un Ollama instalado en el host, pararlo
   (o cambiar `OLLAMA_PORT` en `.env`); para la app, cambiar `FRONTEND_PORT`.
-- **No carga desde otro equipo, pero sí en el Acer.** `BIND_ADDR` sigue en `127.0.0.1`, la IP de LAN
-  cambió (fijarla en el router) o hay un cortafuegos en el Acer (`sudo ufw status` si se usa ufw).
+- **No carga desde otro equipo, pero sí en la Kali.** `BIND_ADDR` sigue en `127.0.0.1`, la IP de LAN
+  cambió (fijarla en el router) o hay un cortafuegos en la Kali (`sudo ufw status` si se usa ufw).
 - **El login funciona pero vuelve a pedirlo enseguida.** `COOKIE_SECURE=true` con HTTP: el navegador
   descarta la cookie. Dejarlo en `false` mientras no haya HTTPS.
-- **Olvidé la contraseña.** Desde el Acer, sin `-T` (con `-T` la contraseña se vería al escribirla):
+- **Olvidé la contraseña.** Desde la Kali, sin `-T` (con `-T` la contraseña se vería al escribirla):
   `docker compose exec backend python -m app.cli reset-password`. Cierra todas las sesiones.
 - **"Código incorrecto" con el código bueno, o no recuerdo el código.** Tras 5 fallos el código deja
   de valer. Reiniciar el backend saca uno nuevo: `docker compose restart backend` y

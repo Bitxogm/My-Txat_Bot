@@ -7,8 +7,8 @@ se escribirá al empezar la Fase 6.
 
 - **PyTorch** como base, con **Transformers** (Hugging Face) para cargar el modelo base de 7-9B.
 - **PEFT** (LoRA): solo se entrenan adaptadores pequeños, no los pesos del modelo.
-- **bitsandbytes** en 4 bits (QLoRA): el modelo base cuantizado cabe en los 12 GB de la RTX 3060 del
-  Acer.
+- **bitsandbytes** en 4 bits (QLoRA): el modelo base cuantizado cabe en los 12 GB de la RTX 3060 (ahora
+  en el Aorus; el Acer está parado).
 - **TRL** (`SFTTrainer`): ajuste supervisado sobre pares pregunta/respuesta derivados del JSONL de
   valoraciones (`docs/feedback-export.md`): la pregunta, y como respuesta la corrección (si la hay)
   o la respuesta con 👍.

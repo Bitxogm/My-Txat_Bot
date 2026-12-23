@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Actualiza la instancia de uso (torre Acer) a una etiqueta de versión (docs/deploy-acer.md, sección 8).
+# Actualiza la instancia de uso (la Kali del Aorus) a una etiqueta de versión (docs/deploy.md, sección 8).
 #
 #   scripts/update.sh v0.2.0
 #
