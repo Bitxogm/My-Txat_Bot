@@ -98,6 +98,9 @@ class OpenAICompatibleProvider:
     async def supports_vision(self, model: str) -> bool:
         return model in self._vision and self._is_allowed(model)
 
+    async def is_remote(self, model: str) -> bool:
+        return not self._local
+
     def _is_allowed(self, model: str) -> bool:
         return not self._allowed or model in self._allowed
 

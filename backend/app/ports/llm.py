@@ -24,6 +24,11 @@ class LLMProvider(Protocol):
         """True if `model` accepts images. False when unknown or the server is down."""
         ...
 
+    async def is_remote(self, model: str) -> bool:
+        """True if `model` runs on a third-party service, whatever its id says (e.g. an Ollama
+        alias of a cloud model). True when it can't be told: it fails closed."""
+        ...
+
     def stream_chat(
         self,
         model: str,

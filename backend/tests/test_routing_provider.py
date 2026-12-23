@@ -23,6 +23,9 @@ class Stub:
             raise ModelUnavailableError()
         return [ModelInfo(name=m, size_bytes=0, remote=self.name != "local") for m in self._models]
 
+    async def is_remote(self, model: str) -> bool:
+        return self.name != "local"
+
     async def stream_chat(
         self,
         model: str,
@@ -80,3 +83,12 @@ async def test_health_reflects_local_only() -> None:
     router = RoutingLLMProvider(Stub("local", [], fail=True), [Stub("groq", [])])
 
     assert await router.is_available() is False
+
+
+async def test_is_remote_asks_the_provider_the_model_belongs_to() -> None:
+    routing = RoutingLLMProvider(Stub("local", ["qwen:9b"]), [Stub("groq", ["gpt"])])
+
+    assert await routing.is_remote("groq/gpt") is True
+    assert await routing.is_remote("qwen:9b") is False
+    # An unknown prefix goes to the local provider (Ollama), like the chat.
+    assert await routing.is_remote("otro/modelo") is False

@@ -220,6 +220,10 @@ La 4.2 lo cierra con una sola función, **`is_local_model(model)`, que falla cer
 - **Modelo de un proveedor**: según su `provider.local`.
 - **Cualquier otro caso**: remoto.
 
+Después, el servidor tiene la última palabra (`LLMProvider.is_remote`). Un alias creado con
+`ollama create` desde un modelo de la nube no se distingue por el nombre, pero Ollama lo dice en
+`/api/show` (`remote_host` / `remote_model`). Si no se puede saber, cuenta como remoto.
+
 "Local" incluye la LAN y Tailscale, como ya acepta `_LOCAL`. La usan:
 - el chat (la memoria y el RAG);
 - el historial;

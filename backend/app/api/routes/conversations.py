@@ -443,8 +443,9 @@ async def send_message(
     if needs_osint_catalog(snapshot.id):
         reference = format_osint_catalog(await osint_sources.list_all(active_only=True))
     # The user's memory (ADR-025) goes to local models; to cloud ones only if the user allowed it.
-    provider = settings.provider_for(model)
-    remote = provider is not None and not provider.local
+    # Fails closed (rag-sources spec): by its id and settings (Ollama's cloud tags, a remote
+    # Ollama, a provider without _LOCAL), then by what the server says (an alias of a cloud model).
+    remote = not settings.is_local_model(model) or await llm.is_remote(model)
     injected: list[MemorySnapshot] = []
     if not remote or await app_settings.memory_to_remote():
         injected = sent_memories(await memories.in_use(datetime.now(UTC)))

@@ -50,9 +50,20 @@ def _bool(value: str, key: str) -> bool:
 _TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 
 
+def is_ollama_cloud_model(model: str) -> bool:
+    """Whether an Ollama model id is one of its cloud models (``gpt-oss:120b-cloud``,
+    ``x:cloud``, ``x-cloud``), which Ollama runs on ollama.com instead of on this machine."""
+    name, _, tag = model.strip().lower().partition(":")
+    return tag == "cloud" or tag.endswith("-cloud") or name.endswith("-cloud")
+
+
 def _is_private_host(host: str) -> bool:
     """Loopback, private (RFC 1918), Tailscale (100.64.0.0/10, *.ts.net) or a single-label
-    name such as host.docker.internal or localhost: never a public internet host."""
+    name such as host.docker.internal or localhost: never a public internet host.
+
+    A single-label name is trusted because the operator writes it (`ollama` in the Compose); a
+    resolv.conf ``search`` domain could still map it elsewhere (docs/security.md).
+    """
     host = host.lower().rstrip(".")
     if host in ("localhost", "host.docker.internal") or host.endswith((".ts.net", ".local")):
         return True
@@ -445,6 +456,29 @@ class Settings(BaseSettings):
         if not sep:
             return None
         return next((p for p in self._providers if p.name == prefix), None)
+
+    def is_local_model(self, model: str) -> bool:
+        """Whether a model runs on our own machines, failing closed (docs/specs/rag-sources.md).
+
+        A provider model is local only with its ``_LOCAL=true``. Anything else goes to Ollama
+        (the same rule as ``RoutingLLMProvider``), which is local only if ``OLLAMA_BASE_URL``
+        points at a private host (loopback, LAN, Tailscale) and the tag isn't one of Ollama's
+        cloud models (``…-cloud`` / ``…:cloud``, run on ollama.com through the local server).
+        Decides what may leave: the memory, private RAG sources and their replies.
+
+        Args:
+            model: The model id, as the chat and the battery use it.
+
+        Returns:
+            True only if nothing sent to it leaves the user's own machines.
+        """
+        provider = self.provider_for(model)
+        if provider is not None:
+            return provider.local
+        host = urlsplit(self.ollama_base_url).hostname
+        if not host or not _is_private_host(host):
+            return False
+        return not is_ollama_cloud_model(model)
 
     @property
     def is_production(self) -> bool:
