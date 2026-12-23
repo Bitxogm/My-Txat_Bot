@@ -8,7 +8,7 @@ Chatbot personal sobre Ollama (local), con proveedores compatibles con OpenAI op
 ## Stack
 - **Backend**: Python 3.12, FastAPI (async), pydantic-settings, Ruff, pytest. SQLite (aiosqlite); ChromaDB solo con RAG. pypdf y Pillow para adjuntos, siempre en el proceso aislado.
 - **Frontend**: Vite, React, TypeScript (strict), Tailwind, shadcn/ui, Sonner, vite-plugin-pwa, ESLint, Prettier, Vitest.
-- **Modelos**: Ollama, servicio aparte. El backend lo alcanza por `OLLAMA_BASE_URL` (puerto 11434; en la misma máquina: `127.0.0.1` en desarrollo, `host.docker.internal` o `ollama` desde Docker). Opcional: varios proveedores compatibles con OpenAI (`PROVIDERS` + `PROVIDER_<NOMBRE>_*`, ADR-019), p. ej. Groq gratuito y LM Studio local (`_LOCAL=true`). `CLOUD_*` está obsoleto.
+- **Modelos**: Ollama, servicio aparte. El backend lo alcanza por `OLLAMA_BASE_URL` (puerto 11434, siempre en la misma máquina: en desarrollo (Ubuntu), el Ollama del host en `127.0.0.1`; en la instancia de uso (Kali), el del Compose en `http://ollama:11434`; `host.docker.internal` solo con Docker Desktop). Opcional: varios proveedores compatibles con OpenAI (`PROVIDERS` + `PROVIDER_<NOMBRE>_*`, ADR-019), p. ej. Groq gratuito y LM Studio local (`_LOCAL=true`). `CLOUD_*` está obsoleto.
 - **Infra**: Docker Compose. Perfil `ollama` para levantar Ollama local con GPU NVIDIA.
 
 ## Estructura
@@ -85,13 +85,13 @@ Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; 
 9. Cuando Void diga que ha mergeado: `git switch main && git pull`, borrar la rama local (`git branch -D <rama>`: con squash merge git no la ve como mergeada; comprobar antes que la PR está en `MERGED`) y actualizar "Fase actual" si aplica.
 
 ### Versiones
-- Etiquetas semánticas `vMAJOR.MINOR.PATCH` en `main`. Antes de 1.0: MINOR para funcionalidades o migraciones de base de datos, PATCH para fixes y documentación. La instancia de uso (Acer) solo se actualiza a etiquetas, con `scripts/update.sh <etiqueta>` (`docs/deploy-acer.md`).
+- Etiquetas semánticas `vMAJOR.MINOR.PATCH` en `main`. Antes de 1.0: MINOR para funcionalidades o migraciones de base de datos, PATCH para fixes y documentación. La instancia de uso (Kali del Aorus) solo se actualiza a etiquetas, con `scripts/update.sh <etiqueta>` (`docs/deploy.md`).
 - Cada PR añade su línea en `CHANGELOG.md`, sección `[Sin publicar]`, con su número.
 - **Las releases las hace Claude enteras** cuando Void pide una versión:
   1. PR `chore(release): vX.Y.Z` (rama `chore/release-vX.Y.Z`) que pasa `[Sin publicar]` a `[vX.Y.Z] - fecha`; el número sale de lo que contiene.
   2. Avisar a Void y esperar a que la mergee (Claude nunca mergea).
   3. Tras el merge, comprobar que la PR está en `MERGED` y: `git switch main && git pull && git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`. La etiqueta va sobre el commit de la release en `main`; nunca se mueve ni se borra una ya publicada.
-  4. Dar a Void el resumen para actualizar el Acer: `scripts/update.sh vX.Y.Z` y lo propio de la versión (variables nuevas, pasos manuales, cómo comprobarlo).
+  4. Dar a Void el resumen para actualizar la Kali: `scripts/update.sh vX.Y.Z` y lo propio de la versión (variables nuevas, pasos manuales, cómo comprobarlo).
 
 `main` está protegida en GitHub (PR obligatoria, checks "Secret scan" y "Backend (Ruff + pytest)", historial lineal, solo squash merge).
 
@@ -109,9 +109,12 @@ Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; 
 `mobile` y `telefonia-ia` no aplican a este proyecto.
 
 ## Despliegue y hardware
-- Despliegue previsto: una sola máquina, la torre Acer (RTX 3060 12 GB), con todo dentro (frontend, backend, Ollama). Los servicios se hablan por `127.0.0.1` / `host.docker.internal`. Techo práctico de la GPU: modelos 7-14B cuantizados (Q4/Q5), un modelo cargado a la vez, contexto moderado (los MoE grandes, a medias con CPU).
+- Un solo equipo, el **Aorus (X570)**: una RTX 3060 de 12 GB y 64 GB de RAM, con arranque dual. La misma 3060 sirve al sistema arrancado; nunca corren los dos a la vez.
+  - **Kali** (SSD propio): pruebas y uso. Instancia de uso con todo en Docker (frontend, backend y Ollama con el perfil `ollama`); aquí se acumulan los datos de aprendizaje. Guía: `docs/deploy.md`.
+  - **Ubuntu**: desarrollo y diseño, con datos de prueba (`dev-login`) y Ollama en el host en `127.0.0.1`.
+- Techo práctico de la GPU: modelos 7-14B cuantizados (Q4/Q5) enteros en la VRAM, un modelo cargado a la vez, contexto moderado. Los MoE grandes (`qwen3.6:35b-a3b`) van a medias con CPU: los 64 GB de RAM les dan sitio, pero son más lentos.
 - Todos los modelos locales en **un solo motor, Ollama**, porque comparten la única GPU. Ollama decide qué modelo ocupa la VRAM y cambia entre ellos solo; dos motores (Ollama + LM Studio) no se ven entre sí y el segundo falla por falta de memoria (ADR-020). Un GGUF descargado con LM Studio se importa con un `Modelfile` (`FROM <modelo>.gguf` + `FROM <mmproj>.gguf` para la visión) y `ollama create`.
-- X570 (Ubuntu) es la máquina de desarrollo (Docker Desktop); puede recibir 2x RTX 3060 más adelante.
+- La torre **Acer está parada** (sin GPU discreta) y ya no es el host de despliegue. La GTX 1070 de la X570 murió: las medidas de tiempos con ella en `docs/evals.md` y `docs/research/` son de esa GPU.
 - Acceso: la LAN de casa (`BIND_ADDR` = IP de LAN). Tailscale es opcional y se decide al desplegar: solo si se quiere acceso desde fuera de casa o HTTPS fácil para instalar la PWA en el móvil.
 
 ## Seguridad (trampas activas)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copia diaria de data/ de la instancia de uso (docs/deploy-acer.md, sección 7). Pensado para cron.
+# Copia diaria de data/ de la instancia de uso (docs/deploy.md, sección 7). Pensado para cron.
 #
 #   scripts/backup.sh
 #

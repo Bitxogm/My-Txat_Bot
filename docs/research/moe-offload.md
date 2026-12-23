@@ -3,6 +3,10 @@
 Fecha: 2026-11-24. Solo lectura: no se ha instalado ni descargado nada. Las cifras de terceros
 están marcadas como tales; las de "medido" salen de los logs de Ollama de la X570.
 
+> **Hardware actualizado (2026-12-23)**: la GTX 1070 murió y la RTX 3060 está ahora en la X570
+> (Aorus, 64 GB), que es el único equipo (Kali para el uso, Ubuntu para desarrollo). El Acer está
+> parado. Las medidas de abajo son de la 1070 y las conclusiones sobre el Acer ya no aplican.
+
 ## Resumen y recomendación
 
 - **Ollama ya hace el offload de expertos.** Desde la 0.30 sirve los GGUF con el `llama-server` de

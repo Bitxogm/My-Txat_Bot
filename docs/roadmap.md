@@ -62,14 +62,15 @@ Objetivo: respuestas basadas en documentación real, con citas de los fragmentos
 
 ## Fase 6: Modelo propio (fine-tuning)
 Cuando haya unos cientos de ejemplos valorados.
-- [ ] *(mejora)* QLoRA con Unsloth en el Acer (RTX 3060) de un modelo base de 7-9B, con las preguntas y correcciones acumuladas (Fases 3 y 4). Solo cuando haya datos suficientes
+- [ ] *(mejora)* QLoRA con Unsloth en el Aorus (RTX 3060, desde la Kali) de un modelo base de 7-9B, con las preguntas y correcciones acumuladas (Fases 3 y 4). Solo cuando haya datos suficientes
   - Stack previsto ([nota](research/fine-tuning-stack.md)): PyTorch + Transformers + PEFT (LoRA) + bitsandbytes (QLoRA) + TRL (`SFTTrainer` sobre el JSONL de valoraciones), con Unsloth como primera opción en la RTX 3060. Salida en GGUF a Ollama como `txat-void:vN`, comparada con el modelo base en la batería y descartada si sale peor. Descartados TensorFlow y scikit-learn para entrenar; scikit-learn sí para analizar el dataset
 - [ ] Importación a Ollama como modelo propio versionado (`txat-void:vN`), comparable con el original y reversible
 - [ ] Si Ollama añade Qwen3.8-Flash-Next u otro MoE mayor a su biblioteca, probarlo con `ollama pull` y la batería frente a `qwen3.6:35b-a3b`, sin cambiar de motor ([Plan B](research/moe-offload.md#plan-b))
 
 ## Fase 7: Extras
 - [ ] Voz: faster-whisper (STT) + Piper (TTS)
-- [x] Backups automáticos de `data/`: `scripts/backup.sh` (base de datos, uploads e índice del RAG) y su guía de cron en `docs/deploy-acer.md`. Queda programar el cron en el Acer
+- [x] Backups automáticos de `data/`: `scripts/backup.sh` (base de datos, uploads e índice del RAG) y su guía de cron en `docs/deploy.md`. Queda programar el cron en la Kali
 
-## Despliegue en el Acer
-- [ ] Ampliar el Acer a 32 GB de RAM es requisito para el despliegue: con 16 GB, `qwen3.6:35b-a3b` (22 GB, expertos en RAM) no cabe con holgura junto al sistema y Docker (`docs/research/moe-offload.md`)
+## Despliegue
+El despliegue es en la Kali del Aorus (RTX 3060 12 GB, 64 GB de RAM; `docs/deploy.md`). El Acer está parado.
+- [x] ~~Ampliar el Acer a 32 GB de RAM~~: ya no aplica. Con los 64 GB del Aorus, `qwen3.6:35b-a3b` (22 GB, expertos en RAM) cabe junto al sistema y Docker (`docs/research/moe-offload.md`)

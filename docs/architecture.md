@@ -22,7 +22,7 @@ Ollama (puerto 11434, GPU: todos los modelos locales, ADR-020)
 - **backend**: FastAPI asíncrono. Orquesta conversaciones, personalidades, ficheros y llamadas al modelo.
 - **Ollama**: servicio aparte en la misma máquina (instalado en el host, o en el Compose con el perfil `ollama`). Escucha solo en `127.0.0.1`; el backend en Docker llega por `host.docker.internal` (Docker Desktop lo reenvía al loopback del host) o por `ollama:11434`.
 - **Un solo motor local (ADR-020)**: todos los modelos locales en Ollama, que comparte la GPU entre ellos cargando y descargando al cambiar de modelo. LM Studio u otro servidor local solo si tiene su propia GPU o máquina.
-- **Despliegue previsto**: una sola máquina (torre Acer, RTX 3060 12 GB) con todo dentro. Acceso por la LAN de casa (frontend en `BIND_ADDR`); backend, Ollama y LM Studio solo en `127.0.0.1`. Tailscale es opcional (acceso desde fuera de casa o HTTPS para la PWA).
+- **Despliegue**: una sola máquina, la Kali del Aorus (RTX 3060 12 GB, 64 GB de RAM), con todo dentro en Docker (`docs/deploy.md`); Ubuntu, en el mismo equipo, es el entorno de desarrollo. Acceso por la LAN de casa (frontend en `BIND_ADDR`); backend, Ollama y LM Studio solo en `127.0.0.1`. Tailscale es opcional (acceso desde fuera de casa o HTTPS para la PWA).
 - **Proveedores compatibles con OpenAI (opcionales, ADR-019)**: los de `PROVIDERS`, cada uno con su `PROVIDER_<NOMBRE>_*`. Remotos (Groq) o locales (`_LOCAL=true`: LM Studio, llama.cpp).
 - **Datos**: SQLite en `data/`, montado como volumen. Uploads en `data/uploads/`. Índice del RAG (ChromaDB embebido) y fuentes en `data/rag/`; los embeddings se calculan en Ollama (`embeddinggemma:300m`).
 
@@ -225,9 +225,10 @@ En el chat (ADR-025): bajo cada mensaje propio, "Recordar" (discreto hasta pasar
 
 ## Hardware
 
-| Máquina | GPU | Rol |
+| Máquina / sistema | GPU y RAM | Rol |
 | --- | --- | --- |
-| Acer (torre) | RTX 3060 12 GB | Despliegue previsto: todo en esta máquina |
-| X570 (Ubuntu, Docker Desktop) | Posible 2x RTX 3060 en el futuro | Desarrollo |
+| Aorus (X570) · Kali, SSD propio | RTX 3060 12 GB · 64 GB | Instancia de uso: Txat en Docker con Ollama; aquí se acumulan los datos |
+| Aorus (X570) · Ubuntu | La misma RTX 3060 | Desarrollo y diseño, datos de prueba |
+| Acer (torre) | Sin GPU discreta | Parada; ya no es host de despliegue |
 
-Con 12 GB de VRAM el techo práctico son modelos de 7-14B cuantizados (Q4/Q5) con contexto moderado. Modelos más grandes o varios a la vez no caben; el selector debe mostrar solo lo que Ollama tiene cargado o disponible.
+Los dos sistemas del Aorus comparten la GPU porque nunca arrancan a la vez. Con 12 GB de VRAM el techo práctico son modelos de 7-14B cuantizados (Q4/Q5) con contexto moderado; los MoE grandes (`qwen3.6:35b-a3b`) caben dejando los expertos en los 64 GB de RAM, más lentos. Modelos más grandes o varios a la vez no caben; el selector debe mostrar solo lo que Ollama tiene cargado o disponible.
