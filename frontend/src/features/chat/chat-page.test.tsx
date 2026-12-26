@@ -691,6 +691,7 @@ describe('ChatPage attachments', () => {
           {
             n: 1,
             source: 'hacktricks',
+            label: 'HackTricks',
             visibility: 'public',
             path: 'ftp.md',
             heading: 'FTP',
@@ -707,7 +708,7 @@ describe('ChatPage attachments', () => {
     await user.type(messageBox(), 'ftp{Enter}');
 
     expect(await screen.findByText('Fuentes (1)')).toBeInTheDocument();
-    expect(await screen.findByTitle('[1] hacktricks · FTP')).toHaveTextContent('[1]');
+    expect(await screen.findByTitle('[1] HackTricks · FTP')).toHaveTextContent('[1]');
   });
 
   it('warns that a cloud model answers without the private sources', async () => {

@@ -267,6 +267,7 @@ async def test_fragments_go_with_the_message_but_are_never_stored(
     assert [s["n"] for s in sources] == [1, 2]
     assert sources[0]["url"] == "https://book.test/en/ftp.html"
     assert "text" not in sources[0]
+    assert sources[0]["label"] == "hacktricks"  # without _LABEL, the source's name
     sent = user_message(fake_llm)
     assert sent.startswith("[Fragmentos de documentación")
     assert "puerto 6200" in sent and sent.endswith("¿vsftpd 2.3.4?")
@@ -568,3 +569,27 @@ async def test_ollama_cloud_models_get_no_private_fragments_nor_private_replies(
     assert "<fragmentos>" not in sent[-1]
     assert not any("SECRETO" in m for m in sent)
     assert sent[2].startswith("[Respuesta omitida")
+
+
+async def test_sources_show_their_configured_label_and_the_model_gets_the_name(
+    client: httpx.AsyncClient,
+    fake_llm: FakeLLMProvider,
+    wired: FastAPI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = {"RAG_SOURCE_HACKTRICKS_LABEL": "Hack Tricks"}
+    wired.state.settings = rag_settings(tmp_path, monkeypatch, env=env)
+    conversation_id = await conversation(client)
+    response = await client.post(
+        f"/api/conversations/{conversation_id}/messages", json={"content": "¿vsftpd 2.3.4?"}
+    )
+    sent = parse_sse(response.text)[0][1]["sources"]  # type: ignore[index]
+    assert (sent[0]["source"], sent[0]["label"]) == ("hacktricks", "Hack Tricks")
+    assert 'fuente="hacktricks"' in fake_llm.calls[-1][1][-1].content
+
+    # Stored replies take the current label, or the plain name once the source is gone.
+    monkeypatch.delenv("RAG_SOURCES")
+    wired.state.settings = make_settings()
+    stored = (await client.get(f"/api/conversations/{conversation_id}")).json()
+    assert stored["messages"][-1]["sources"][0]["label"] == "hacktricks"

@@ -4,6 +4,7 @@ families (ADR-019).
 
 import ipaddress
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -26,12 +27,16 @@ RESERVED_PROVIDER_NAMES = frozenset({"ollama"})
 DEFAULT_PROVIDER_CONTEXT_TOKENS = 6000
 _PROVIDER_PREFIX = "provider_"
 
-# RAG sources (ADR-027): RAG_SOURCES=hacktricks and RAG_SOURCE_<NAME>_PATH/_VISIBILITY/_URL.
+# RAG sources (ADR-027): RAG_SOURCES=hacktricks and RAG_SOURCE_<NAME>_PATH/_VISIBILITY/_URL,
+# plus the optional _FORMAT and _LABEL (ADR-029).
 _RAG_SOURCE_PREFIX = "rag_source_"
 LEXICAL_INDEX_FILE = "lexical.sqlite3"
 # Built-in source names: the corrections live in the database, never in a folder.
 RESERVED_RAG_SOURCE_NAMES = frozenset({"corrections"})
 RagVisibility = Literal["public", "private"]
+# One loader per format (adapters/rag/files.py).
+RagFormat = Literal["markdown", "gtfobins"]
+MAX_RAG_LABEL_CHARS = 40
 
 
 def _csv(value: str) -> list[str]:
@@ -121,7 +126,7 @@ class ProviderConfig(BaseModel):
 
 
 class RagSourceConfig(BaseModel):
-    """One folder of markdown indexed for the RAG (ADR-027), declared in RAG_SOURCE_<NAME>_*.
+    """One folder indexed for the RAG (ADR-027, ADR-029), declared in RAG_SOURCE_<NAME>_*.
 
     The path is only checked lexically here; adapters/rag/files.py resolves it and refuses
     anything outside RAG_SOURCES_DIR when reading.
@@ -135,6 +140,29 @@ class RagSourceConfig(BaseModel):
     visibility: RagVisibility = "private"
     # Public URL template with {path} (relative path without .md, README -> index); "" = none.
     url_template: str = ""
+    format: RagFormat = "markdown"
+    # What the user sees in "Fuentes"; the model always gets the name.
+    label: str = ""
+
+
+def _checked_label(variable: str, label: str) -> str:
+    # No control or format characters (bidi overrides, zero width): it could pass for another name.
+    if len(label) > MAX_RAG_LABEL_CHARS or any(
+        unicodedata.category(c)[0] == "C" or unicodedata.category(c) in ("Zl", "Zp") for c in label
+    ):
+        raise ValueError(
+            f"{variable} admite {MAX_RAG_LABEL_CHARS} caracteres como mucho, sin caracteres de"
+            " control"
+        )
+    return label
+
+
+def _checked_format(variable: str, value: str) -> RagFormat:
+    if value in ("", "markdown"):
+        return "markdown"
+    if value == "gtfobins":
+        return "gtfobins"
+    raise ValueError(f"{variable} debe ser markdown o gtfobins")
 
 
 def _checked_url_template(variable: str, template: str) -> str:
@@ -404,6 +432,8 @@ class Settings(BaseSettings):
             path=path,
             visibility="public" if visibility == "public" else "private",
             url_template=_checked_url_template(upper + "URL", template) if template else "",
+            format=_checked_format(upper + "FORMAT", var("format").lower()),
+            label=_checked_label(upper + "LABEL", var("label")) or name,
         )
 
     def _provider(self, name: str) -> ProviderConfig:
@@ -444,6 +474,11 @@ class Settings(BaseSettings):
     def rag_source_list(self) -> list[RagSourceConfig]:
         """Valid RAG folder sources from RAG_SOURCES (the broken ones are in config_warnings)."""
         return list(self._rag_sources)
+
+    @property
+    def rag_source_labels(self) -> dict[str, str]:
+        """Name shown for each configured RAG source (``RAG_SOURCE_<NAME>_LABEL``)."""
+        return {s.name: s.label for s in self._rag_sources}
 
     @property
     def config_warnings(self) -> list[str]:

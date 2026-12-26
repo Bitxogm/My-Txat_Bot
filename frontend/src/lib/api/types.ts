@@ -15,6 +15,8 @@ export interface HealthResponse {
 export interface RagSource {
   n: number;
   source: string;
+  /** Name of the source for the user (its RAG_SOURCE_<NAME>_LABEL, or `source`). */
+  label: string;
   visibility: string;
   path: string;
   heading: string;

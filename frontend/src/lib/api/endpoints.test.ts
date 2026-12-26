@@ -71,6 +71,7 @@ describe('streamChat', () => {
       {
         n: 1,
         source: 'hacktricks',
+        label: 'hacktricks', // an older backend sends none: the source's name
         visibility: 'public',
         path: 'ftp.md',
         heading: 'FTP',

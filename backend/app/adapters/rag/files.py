@@ -1,9 +1,12 @@
-"""Reading the markdown of a RAG source folder (ADR-027, docs/specs/rag.md).
+"""Reading a RAG source folder, one loader per format (ADR-027, ADR-029, docs/specs/rag.md).
 
 A source must resolve inside RAG_SOURCES_DIR. Walking it never follows symbolic links (in git a
 link is just a blob: a cloned repo could point one at data/txatbot.db or .env and get it indexed
-as a public source), reads only regular ``*.md`` files up to a size limit and opens each one with
+as a public source), reads only regular files up to a size limit and opens each one with
 O_NOFOLLOW, so a file swapped for a link between the check and the read is refused too.
+
+Every loader yields markdown for the same chunker: ``markdown`` reads ``*.md``, ``gtfobins``
+converts the YAML entries (adapters/rag/gtfobins.py).
 
 Synchronous file I/O: callers run it off the event loop (``asyncio.to_thread``).
 """
@@ -12,9 +15,18 @@ import hashlib
 import logging
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.adapters.rag.gtfobins import (
+    BINARY_NAME,
+    MAX_YAML_BYTES,
+    GtfobinsError,
+    gtfobins_markdown,
+)
+from app.core.config import RagFormat
+from app.domain.rag import strip_front_matter
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +39,13 @@ class RagSourceError(Exception):
 
 @dataclass(frozen=True)
 class MarkdownFile:
-    """One markdown file of a source.
+    """One file of a source, as markdown.
 
     Attributes:
-        path: Path relative to the source folder, with ``/``.
-        text: Content, decoded as UTF-8 (invalid bytes replaced).
-        sha256: Hash of the raw bytes, to detect changes in ``rag-update``.
+        path: Path relative to the source folder, with ``/`` (gtfobins: the binary's name).
+        text: Content, decoded as UTF-8 (invalid bytes replaced) and converted by its loader.
+        sha256: Hash to detect changes in ``rag-update``: of the raw bytes, or of the converted
+            text when the loader changed it (so a better loader reindexes the file too).
     """
 
     path: str
@@ -110,8 +123,13 @@ def read_regular_file(path: Path, max_bytes: int = MAX_FILE_BYTES) -> bytes | No
         os.close(dir_fd)
 
 
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def iter_markdown_files(folder: Path) -> Iterator[MarkdownFile]:
-    """Every readable markdown file of a resolved source folder, in path order.
+    """Every readable markdown file of a resolved source folder, in path order, without its
+    YAML front matter (:func:`app.domain.rag.strip_front_matter`).
 
     Walks with directory file descriptors (``os.fwalk``) and opens each file relative to its
     folder's descriptor, so a folder swapped for a link during the walk is not followed.
@@ -137,13 +155,77 @@ def iter_markdown_files(folder: Path) -> Iterator[MarkdownFile]:
             if data is None:
                 skipped += 1
                 continue
+            raw = data.decode("utf-8", errors="replace")
+            text = strip_front_matter(raw)
             yield MarkdownFile(
                 path=(relative / name).as_posix(),
-                text=data.decode("utf-8", errors="replace"),
-                sha256=hashlib.sha256(data).hexdigest(),
+                text=text,
+                sha256=_sha256(data if text == raw else text.encode()),
             )
     if skipped:
         logger.warning(
             "RAG source: %d markdown entries skipped (links, not regular, hard links or > 1 MB)",
             skipped,
         )
+
+
+def iter_gtfobins_files(folder: Path) -> Iterator[MarkdownFile]:
+    """Every GTFOBins entry of a resolved ``_gtfobins`` folder, by binary name, as markdown.
+
+    Entries have no extension (``.md`` in older commits). Only the files right in the folder are
+    read, with the same rules as :func:`iter_markdown_files`; the ones with an unexpected name or
+    content are left out (logged, without content).
+
+    Args:
+        folder: The folder returned by :func:`resolve_source_dir`.
+
+    Yields:
+        The converted entries.
+    """
+    skipped: list[str] = []
+    seen: set[str] = set()
+    dir_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in sorted(os.listdir(dir_fd)):
+            if name.startswith("."):
+                continue
+            binary = name.removesuffix(".md")
+            if not BINARY_NAME.fullmatch(binary) or binary in seen:
+                skipped.append("nombre no válido o repetido")
+                continue
+            data = _read_regular(name, dir_fd, MAX_YAML_BYTES)
+            if data is None:
+                skipped.append(f"{binary}: enlace, no regular o > 256 KB")
+                continue
+            try:
+                text = gtfobins_markdown(binary, data.decode("utf-8", errors="replace"))
+            except GtfobinsError as exc:
+                skipped.append(f"{binary}: {exc}")
+                continue
+            seen.add(binary)
+            yield MarkdownFile(path=binary, text=text, sha256=_sha256(text.encode()))
+    finally:
+        os.close(dir_fd)
+    if skipped:
+        logger.warning(
+            "RAG source: %d GTFOBins entries skipped (%s)", len(skipped), "; ".join(skipped[:10])
+        )
+
+
+_LOADERS: dict[RagFormat, Callable[[Path], Iterator[MarkdownFile]]] = {
+    "markdown": iter_markdown_files,
+    "gtfobins": iter_gtfobins_files,
+}
+
+
+def iter_source_files(folder: Path, source_format: RagFormat) -> Iterator[MarkdownFile]:
+    """Every readable file of a resolved source folder, as markdown.
+
+    Args:
+        folder: The folder returned by :func:`resolve_source_dir`.
+        source_format: ``RAG_SOURCE_<NAME>_FORMAT``.
+
+    Returns:
+        The files, from the loader of that format.
+    """
+    return _LOADERS[source_format](folder)

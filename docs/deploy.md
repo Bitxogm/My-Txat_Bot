@@ -225,7 +225,7 @@ backend lo bloquea mientras corre, `data/rag/chroma.lock`).
 3. Bajar HackTricks (solo el markdown, ~30 MB, al commit fijado). Se ejecuta en el host, no en el
    contenedor:
    ```bash
-   scripts/rag-fetch-hacktricks.sh
+   scripts/rag-fetch.sh hacktricks
    ```
 4. Indexar con el backend parado (en Ubuntu tardó ~12 min con la antigua GTX 1070: ~18 700
    fragmentos, ~220 MB en `data/rag/`; con la 3060 debería tardar menos):
@@ -249,8 +249,34 @@ backend lo bloquea mientras corre, `data/rag/chroma.lock`).
    docker compose --profile ollama up -d backend
    ```
 
-Para subir de versión HackTricks (cuando una PR cambie el commit fijado): paso 3 y, con el backend
-parado, `rag-update` en lugar de `rag-index`.
+Para subir de versión una fuente (cuando una PR cambie el commit fijado): `scripts/rag-fetch.sh
+<fuente>` y, con el backend parado, `rag-update` en lugar de `rag-index`.
+
+### Añadir GTFOBins
+
+478 binarios, 773 fragmentos, menos de un minuto de indexado en la 3060.
+
+1. En `backend/.env`, añadir `gtfobins` a `RAG_SOURCES` y sus variables:
+   ```bash
+   RAG_SOURCES=hacktricks,gtfobins
+   RAG_SOURCE_GTFOBINS_PATH=./data/rag/sources/gtfobins/_gtfobins
+   RAG_SOURCE_GTFOBINS_FORMAT=gtfobins
+   RAG_SOURCE_GTFOBINS_VISIBILITY=public
+   RAG_SOURCE_GTFOBINS_LABEL=GTFOBins
+   RAG_SOURCE_GTFOBINS_URL=https://gtfobins.github.io/gtfobins/{path}/
+   ```
+2. Bajarla en el host:
+   ```bash
+   scripts/rag-fetch.sh gtfobins
+   ```
+3. Indexar lo nuevo con el backend parado:
+   ```bash
+   docker compose --profile ollama stop backend
+   docker compose --profile ollama run --rm backend python -m app.cli rag-update
+   docker compose --profile ollama up -d backend
+   ```
+4. En la app: «tengo sudo sobre less, ¿cómo consigo una shell?». «Fuentes» muestra «GTFOBins · less >
+   shell» con el enlace a su página.
 
 ## 6. Traer los datos de Ubuntu (opcional, una sola vez)
 

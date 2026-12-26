@@ -3,9 +3,9 @@ import type { CitationLabel } from './markdown/remark-citations';
 
 export const CORRECTIONS = 'corrections';
 
-/** The name a source shows: "Tu corrección" for the user's own, else its configured name. */
+/** The name a source shows: "Tu corrección" for the user's own, else its configured label. */
 export function sourceName(source: RagSource): string {
-  return source.source === CORRECTIONS ? 'Tu corrección' : source.source;
+  return source.source === CORRECTIONS ? 'Tu corrección' : source.label || source.source;
 }
 
 const NONE: CitationLabel[] = [];

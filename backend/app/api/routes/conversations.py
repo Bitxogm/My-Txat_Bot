@@ -3,6 +3,7 @@ attachments).
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated
@@ -144,20 +145,23 @@ class MessageFeedback(BaseModel):
 
 class RagSourceOut(BaseModel):
     """A fragment a reply was sent, for its [n] citations (docs/specs/rag.md). No text: a
-    correction links to its rating by message id (``path``)."""
+    correction links to its rating by message id (``path``). ``label`` is the source's name for
+    the user, from the current configuration (its plain name if it is no longer there)."""
 
     n: int
     source: str
+    label: str
     visibility: str
     path: str
     heading: str
     url: str
 
     @classmethod
-    def of(cls, c: RagChunk) -> "RagSourceOut":
+    def of(cls, c: RagChunk, labels: Mapping[str, str]) -> "RagSourceOut":
         return cls(
             n=c.n,
             source=c.source,
+            label=labels.get(c.source, c.source),
             visibility=c.visibility,
             path=c.path,
             heading=c.heading,
@@ -182,6 +186,8 @@ class MessageOut(BaseModel):
         m: StoredMessage,
         attachments: list[Attachment] | None = None,
         feedback: Feedback | None = None,
+        *,
+        source_labels: Mapping[str, str],
     ) -> "MessageOut":
         return cls(
             id=m.id,
@@ -191,7 +197,7 @@ class MessageOut(BaseModel):
             created_at=m.created_at,
             feedback=MessageFeedback.of(feedback) if feedback else None,
             sources=(
-                [RagSourceOut.of(c) for c in m.generation.rag_chunks]
+                [RagSourceOut.of(c, source_labels) for c in m.generation.rag_chunks]
                 if m.generation and m.generation.rag_chunks is not None
                 else None
             ),
@@ -333,6 +339,7 @@ async def get_conversation(
     repo: Repo,
     attachments: Attachments,
     feedback: Annotated[FeedbackRepository, Depends(get_feedback_repository)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> ConversationDetail:
     """A conversation with its messages, their files and their ratings."""
     conversation = await _require(repo, conversation_id)
@@ -341,7 +348,15 @@ async def get_conversation(
     ratings = await feedback.for_conversation(conversation_id)
     return ConversationDetail(
         **ConversationOut.of(conversation).model_dump(),
-        messages=[MessageOut.of(m, by_message.get(m.id), ratings.get(m.id)) for m in messages],
+        messages=[
+            MessageOut.of(
+                m,
+                by_message.get(m.id),
+                ratings.get(m.id),
+                source_labels=settings.rag_source_labels,
+            )
+            for m in messages
+        ],
     )
 
 
@@ -567,7 +582,7 @@ async def send_message(
         on_finish=save_reply,
         params=params,
         on_early_error=undo_turn,
-        sources=[RagSourceOut.of(c).model_dump() for c in chunks],
+        sources=[RagSourceOut.of(c, settings.rag_source_labels).model_dump() for c in chunks],
     )
     # Only once the model has started answering does the conversation take its model and title.
     await repo.update(

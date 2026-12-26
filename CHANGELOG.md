@@ -7,6 +7,9 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+### Conocimiento (RAG)
+- GTFOBins como fuente: `scripts/rag-fetch.sh gtfobins` lo baja a un commit fijado y el cargador `gtfobins` convierte cada YAML en una sección por función, con sus contextos (sudo, SUID, capabilities). Variables nuevas y opcionales `RAG_SOURCE_<N>_FORMAT` y `_LABEL` (el nombre en «Fuentes»). El cargador markdown quita el *front matter* y aprovecha su `title`. `scripts/rag-fetch-hacktricks.sh` sigue funcionando (#104).
+
 ### Seguridad
 - Qué cuenta como modelo local lo decide una sola función que falla cerrada (`Settings.is_local_model`). Los modelos de la nube de Ollama (`…-cloud`, `…:cloud`) y un `OLLAMA_BASE_URL` público ya no reciben la memoria ni las fuentes privadas sin su interruptor, y el selector y la batería los marcan como «nube». Un alias de un modelo de la nube creado con `ollama create` se detecta por `/api/show` (`remote_host`) (#103).
 
