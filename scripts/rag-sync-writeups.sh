@@ -3,7 +3,10 @@
 # (docs/specs/rag-sources.md, ADR-029). Se ejecuta en el host. Después, con el backend parado:
 # app.cli rag-update. Lo que ya no esté en la carpeta desaparece también de la copia.
 #
-#   scripts/rag-sync-writeups.sh <carpeta>
+#   scripts/rag-sync-writeups.sh [--allow-empty] <carpeta>
+#
+# Con una carpeta sin ningún .md no toca la copia anterior (suele ser una ruta equivocada), salvo con
+# --allow-empty: así se quita el último writeup.
 #
 # No copia ficheros ni carpetas ocultos, enlaces, ficheros especiales ni nada que no sea .md. La
 # carpeta es un argumento a propósito: no se guarda en ningún fichero del repo, que es público.
@@ -16,7 +19,12 @@ REPO="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=scripts/lib/rag-sources.sh
 source "$REPO/scripts/lib/rag-sources.sh"
 
-[[ $# -eq 1 && -n "$1" && "$1" != -* ]] || die "uso: scripts/rag-sync-writeups.sh <carpeta>"
+ALLOW_EMPTY=0
+if [[ $# -eq 2 && "$1" == --allow-empty ]]; then
+  ALLOW_EMPTY=1
+  shift
+fi
+[[ $# -eq 1 && -n "$1" && "$1" != -* ]] || die "uso: scripts/rag-sync-writeups.sh [--allow-empty] <carpeta>"
 
 # A host:path is only a local name here: it has to exist, and rsync gets the absolute path.
 src="$(realpath -e -- "$1" 2>/dev/null)" || die "no existe la carpeta $1"
@@ -41,7 +49,8 @@ rag_begin writeups
   -- "$src/" "$NEW/" || die "rsync ha fallado; la copia anterior sigue igual"
 
 count="$(find "$NEW" -type f -name '*.md' | wc -l)"
-[[ "$count" -gt 0 ]] || die "no hay ningún .md en $src; la copia anterior sigue igual"
+[[ "$count" -gt 0 || "$ALLOW_EMPTY" -eq 1 ]] \
+  || die "no hay ningún .md en $src; la copia anterior sigue igual (--allow-empty para vaciarla)"
 
 rag_commit
 echo "==> Listo: $count writeups en $SOURCES/writeups"

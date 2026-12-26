@@ -85,6 +85,8 @@ class OllamaProvider:
 
     async def is_remote(self, model: str) -> bool:
         # Unknown (no such model, Ollama down) counts as remote: it fails closed.
+        # Never from the cache: `ollama create` can turn a local name into a cloud alias.
+        self._capabilities.pop(model, None)
         _, remote = await self._show(model, digest=None)
         return remote is not False
 

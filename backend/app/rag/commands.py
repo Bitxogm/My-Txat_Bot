@@ -26,6 +26,7 @@ from app.core.errors import ModelNotFoundError, ModelUnavailableError
 from app.ports.vector_index import IndexModelMismatchError
 from app.rag.corrections import CORRECTIONS, sync_corrections
 from app.rag.indexing import IndexReport, index_source, rebuild_local_lexical
+from app.rag.visibility import require_local_embedder
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,11 @@ async def _index_all(
 ) -> int:
     index = ChromaVectorIndex(settings.rag_index_dir)
     await index.drop_leftovers()
+    # Sources taken out of RAG_SOURCES. One with a mistake in its variables is still there.
+    retired = await index.drop_sources_except({CORRECTIONS, *settings.rag_source_names})
+    if retired:
+        await index.compact()
+        say(f"Fuera del índice, ya no están en RAG_SOURCES: {', '.join(retired)}")
     lexical_path, local_path = settings.rag_lexical_path, settings.rag_local_lexical_path
     if lexical_path is None or local_path is None:
         say("El índice léxico debe quedar dentro de data/: no se indexa nada.")
@@ -194,6 +200,39 @@ async def _index_all(
     return status
 
 
+async def _index_folder(
+    settings: Settings,
+    source: RagSourceConfig,
+    embedder: OllamaEmbedder,
+    index: ChromaVectorIndex,
+    full: bool,
+    say: Callable[[str], None],
+    lexical: LexicalWriter,
+) -> IndexReport:
+    if source.visibility != "public":
+        await require_local_embedder(settings, embedder)
+    return await index_source(
+        source,
+        settings.rag_sources_dir,
+        embedder,
+        index,
+        full=full,
+        progress=say,
+        lexical=lexical,
+    )
+
+
+async def _sync(
+    settings: Settings,
+    feedback: SqliteFeedbackRepository,
+    embedder: OllamaEmbedder,
+    index: ChromaVectorIndex,
+    full: bool,
+) -> IndexReport:
+    await require_local_embedder(settings, embedder)
+    return await sync_corrections(feedback, embedder, index, full=full)
+
+
 async def _index_sources(
     settings: Settings,
     index: ChromaVectorIndex,
@@ -217,15 +256,7 @@ async def _index_sources(
             say(f"==> {source.name} ({source.visibility}) con {embedder.model}")
             if not await _report(
                 source.name,
-                index_source(
-                    source,
-                    settings.rag_sources_dir,
-                    embedder,
-                    index,
-                    full=full,
-                    progress=say,
-                    lexical=lexical,
-                ),
+                _index_folder(settings, source, embedder, index, full, say, lexical),
                 say,
             ):
                 status = 1
@@ -239,7 +270,7 @@ async def _index_sources(
                 try:
                     feedback = SqliteFeedbackRepository(db)
                     if not await _report(
-                        CORRECTIONS, sync_corrections(feedback, embedder, index, full=full), say
+                        CORRECTIONS, _sync(settings, feedback, embedder, index, full), say
                     ):
                         status = 1
                 finally:

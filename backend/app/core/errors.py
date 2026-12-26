@@ -185,6 +185,13 @@ class ModelUnavailableError(AppError):
     message = "El servidor de modelos no está disponible"
 
 
+class RemoteEmbedderError(ModelUnavailableError):
+    message = (
+        "El modelo de embeddings (RAG_EMBED_MODEL en OLLAMA_BASE_URL) no es local, o no se puede"
+        " comprobar: no se le envía contenido privado"
+    )
+
+
 class MessageNotFoundError(AppError):
     status_code = HTTPStatus.NOT_FOUND
     code = "MESSAGE_NOT_FOUND"

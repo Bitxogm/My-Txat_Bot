@@ -99,8 +99,10 @@
   caído, hasta que vuelva) su vector sigue en el disco. Un embedding se puede invertir en parte. Al
   recuperar, cada corrección se comprueba contra la base de datos, así que nunca se envía una
   borrada.
-- Para embeber, el texto de las correcciones va a `OLLAMA_BASE_URL`. Si Ollama está en otra
-  máquina, sale de esta: tenerlo en cuenta igual que con el chat.
+- Para embeber, el texto de las fuentes va a `OLLAMA_BASE_URL`. Lo que no es público (writeups,
+  correcciones, fuentes privadas) solo se embebe si `RAG_EMBED_MODEL` es local con la misma regla que
+  el chat (`is_local_model` y `/api/show`); si no, o si no se puede saber, no se indexa y se avisa.
+  Un Ollama de la LAN o Tailscale cuenta como local.
 - Cerrojo del índice (`data/rag/chroma.lock`): el backend lo mantiene y `rag-index`/`rag-update` se
   niegan si está cogido. Es un `flock`, que solo se ve dentro del mismo kernel: con Docker Desktop,
   un comando lanzado en el host no ve el cerrojo del backend del contenedor. Los comandos se
@@ -120,12 +122,13 @@
   - Lo decide `allowed` en las fuentes buscadas, en cada candidato y en el historial, y lo
     desconocido cuenta como `local`. Una fuente sin `_VISIBILITY` es `local`.
   - Vale también para lo que las cita: las respuestas escritas con ellas, las posteriores del mismo
-    chat que escribió un modelo local (pueden resumirlas) y sus correcciones. Al modelo de la nube
-    le llega «[Respuesta omitida…]».
+    chat (pueden resumirlas, y no se guarda qué vio cada modelo) y sus correcciones. Al modelo de
+    la nube le llega «[Respuesta omitida…]».
   - No llevan enlaces: `_URL` se descarta, y una fuente que pasa a `local` pierde los que ya tenía.
   - En disco están en `data/rag/sources/writeups`, en Chroma y en `lexical-local.sqlite3` (0600,
     `secure_delete`). Con cualquier cambio, `rag-update` rehace la fuente y el índice léxico enteros
-    y compacta Chroma, así que lo borrado no queda en ellos. Sí queda en las copias ya hechas.
+    y compacta Chroma, así que lo borrado no queda en ellos; quitar la fuente de `RAG_SOURCES` borra su
+    colección. Sí queda en las copias ya hechas.
   - `rag-sync-writeups.sh` no sigue enlaces, no copia ocultos y no acepta el home, el repo ni un
     destino remoto; `rsync` corre con el entorno limpio.
   - Queda fuera lo que el usuario escriba o pegue a mano en el chat (o en la memoria), y el export

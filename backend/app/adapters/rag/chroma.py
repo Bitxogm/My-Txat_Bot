@@ -14,6 +14,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import Collection as Names
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -207,6 +208,21 @@ class ChromaVectorIndex:
                 db.execute("VACUUM")
 
         await self._run(work)
+
+    async def drop_sources_except(self, keep: Names[str]) -> list[str]:
+        def work() -> list[str]:
+            names = {c.name for c in self._client.list_collections()}
+            kept = {_collection_name(source) for source in keep}
+            stale = sorted(
+                n
+                for n in names - kept
+                if n.startswith(_PREFIX) and not n.endswith(_TEMPORARY_SUFFIX)
+            )
+            for name in stale:
+                self._client.delete_collection(name)
+            return [n.removeprefix(_PREFIX) for n in stale]
+
+        return await self._run(work)
 
     async def drop_leftovers(self) -> list[str]:
         def work() -> list[str]:

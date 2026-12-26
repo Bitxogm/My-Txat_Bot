@@ -1,6 +1,6 @@
 """Port for the RAG vector index (ADR-027): one collection of fragments per source."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Protocol
@@ -126,6 +126,11 @@ class VectorIndex(Protocol):
 
     async def compact(self) -> None:
         """Rewrite the index's storage so rows already deleted leave no trace in free pages."""
+        ...
+
+    async def drop_sources_except(self, keep: Collection[str]) -> list[str]:
+        """Delete the collections of sources not in `keep` (compact() afterwards leaves no trace
+        of them). Returns their names."""
         ...
 
     async def drop_leftovers(self) -> list[str]:

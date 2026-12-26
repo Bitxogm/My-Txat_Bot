@@ -8,8 +8,25 @@ replies and corrections written while it was ``private``.
 from collections.abc import Iterable
 
 from app.core.config import Settings, is_ollama_cloud_model
+from app.core.errors import RemoteEmbedderError
 from app.domain.rag import CORRECTIONS_SOURCE, RagChunk, ReplyUse, Visibility, strictest
+from app.ports.embeddings import Embedder
 from app.ports.feedback import FeedbackRepository
+
+
+async def require_local_embedder(settings: Settings, embedder: Embedder) -> None:
+    """Check, before embedding anything not public, that its text stays on our own machines:
+    indexing sends every fragment to the embeddings model.
+
+    Args:
+        settings: Configuration (``is_local_model``).
+        embedder: The embeddings model about to be used.
+
+    Raises:
+        RemoteEmbedderError: It isn't local, or it can't be told.
+    """
+    if not settings.is_local_model(embedder.model) or await embedder.is_remote():
+        raise RemoteEmbedderError
 
 
 class EffectiveVisibility:
@@ -69,8 +86,11 @@ class EffectiveVisibility:
         """Of each reply of a conversation, given in order.
 
         A reply may quote its own fragments and also the earlier replies its model was sent: a
-        summary of an answer about a writeup has no fragments, but still tells the writeup. Only
-        a cloud model never saw them (it got PRIVATE_REPLY_OMITTED instead).
+        summary of an answer about a writeup has no fragments, but still tells the writeup. A
+        ``local`` one is inherited by every later reply, whatever model wrote it: whether it saw
+        the writeup depended on the configuration of that moment, which isn't stored. ``private``
+        isn't inherited by the replies of a cloud model, or a cloud chat would lose its own
+        history after a single correction.
 
         Args:
             replies: Every reply of the conversation up to the one that matters.
@@ -82,7 +102,9 @@ class EffectiveVisibility:
         carried: Visibility = "public"
         for reply in replies:
             own = [await self.chunk(c) for c in reply.chunks or ()]
-            seen = "public" if self._ran_in_the_cloud(reply.model) else carried
+            seen = carried
+            if carried == "private" and self._ran_in_the_cloud(reply.model):
+                seen = "public"
             visibility = strictest(seen, *own)
             carried = strictest(carried, visibility)
             result.append(visibility)

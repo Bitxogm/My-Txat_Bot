@@ -501,6 +501,11 @@ class Settings(BaseSettings):
         return list(self._rag_sources)
 
     @property
+    def rag_source_names(self) -> frozenset[str]:
+        """Every name in RAG_SOURCES, also the ones left out for a mistake."""
+        return frozenset(_csv(self.rag_sources.lower()))
+
+    @property
     def rag_sources_by_name(self) -> dict[str, RagSourceConfig]:
         """The valid RAG folder sources by name (their label and links, in "Fuentes")."""
         return {s.name: s for s in self._rag_sources}

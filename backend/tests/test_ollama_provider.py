@@ -299,3 +299,12 @@ async def test_is_remote_fails_closed_when_ollama_is_down() -> None:
         raise httpx.ConnectError("refused")
 
     assert await provider_with(httpx.MockTransport(refuse)).is_remote("qwen3.5:9b") is True
+
+
+async def test_is_remote_sees_a_name_recreated_from_a_cloud_model() -> None:
+    shown: dict[str, object] = {"capabilities": ["completion"]}
+    provider = provider_with(httpx.MockTransport(lambda _: httpx.Response(200, json=shown)))
+    assert await provider.is_remote("mio") is False
+
+    shown["remote_host"] = "https://ollama.com"  # ollama create mio, now from a cloud model
+    assert await provider.is_remote("mio") is True

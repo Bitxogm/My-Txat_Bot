@@ -76,10 +76,24 @@ def test_a_deleted_writeup_disappears_and_an_empty_folder_changes_nothing(
     result = sync(tmp_path, str(folder))
     assert result.returncode == 1 and "ningún .md" in result.stderr
     assert copied(tmp_path) == ["htb/lame.md"]
+    assert sync(tmp_path, "--allow-empty", str(folder)).returncode == 0
+    assert copied(tmp_path) == []
 
 
 @pytest.mark.parametrize(
-    "args", [[], [""], ["a", "b"], ["-x"], ["--delete"], ["host:ruta"], ["rsync://h/x"], ["/"]]
+    "args",
+    [
+        [],
+        [""],
+        ["a", "b"],
+        ["-x"],
+        ["--delete"],
+        ["--allow-empty"],
+        ["--allow-empty", "-x"],
+        ["host:ruta"],
+        ["rsync://h/x"],
+        ["/"],
+    ],
 )
 def test_bad_arguments_are_refused(tmp_path: Path, folder: Path, args: list[str]) -> None:
     assert sync(tmp_path, *args).returncode == 1

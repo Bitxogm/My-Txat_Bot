@@ -50,7 +50,7 @@ writeups, ADR-029), que no debe salir a la nube. Antes de subir el fichero a un 
 fine-tuning en la nube), pídelo con `GET /api/feedback/export?exclude_local=true`. Quita las
 valoraciones de:
 - respuestas escritas con una fuente `local`, según la configuración actual;
-- respuestas posteriores de la misma conversación escritas por un modelo local, que pueden resumirlas;
+- respuestas posteriores de la misma conversación, que pueden resumirlas;
 - respuestas con una fuente que ya no está en `RAG_SOURCES` o con una corrección ya borrada, porque no
   se puede comprobar.
 

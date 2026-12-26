@@ -16,6 +16,7 @@ from app.ports.feedback import FeedbackRepository
 from app.ports.vector_index import VectorIndex
 from app.rag.corrections import CorrectionsSync, sync_corrections
 from app.rag.indexing import IndexReport
+from app.rag.visibility import require_local_embedder
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,7 @@ async def start_rag(settings: Settings, feedback: FeedbackRepository) -> RagRunt
     )
 
     async def run_sync() -> IndexReport:
+        await require_local_embedder(settings, embedder)  # they are never public
         return await sync_corrections(feedback, embedder, index, full=False)
 
     corrections = CorrectionsSync(run_sync)

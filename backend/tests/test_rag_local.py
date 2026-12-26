@@ -104,31 +104,40 @@ async def test_a_reply_without_fragments_inherits_what_its_model_saw(
     replies = [
         clean,
         writeup,
-        ReplyUse(CLOUD, ()),  # it got the omitted note, not the writeup
-        ReplyUse("gpt-oss:120b-cloud", ()),
+        ReplyUse(CLOUD, ()),  # what it saw depended on that moment's settings
         ReplyUse("qwen", ()),  # a summary
         ReplyUse(None, None),
     ]
     assert await effective.replies(replies) == [
         "public",
         "local",
-        "public",
-        "public",
+        "local",
         "local",
         "local",
     ]
+    # Private isn't inherited by a cloud reply, or a cloud chat would lose its own history.
+    private = [ReplyUse("qwen", (chunk("corrections", "private", "x"),)), ReplyUse(CLOUD, ())]
+    monkeypatch.setattr(effective, "_corrections", {"x": "private"})
+    assert await effective.replies(private) == ["private", "public"]
+    assert await effective.replies([private[0], ReplyUse("qwen", ())]) == ["private", "private"]
 
 
 # --- retrieval -------------------------------------------------------------------------------
 
 
 class NeverOpened:
-    """A local lexical reader that fails the test if it is used."""
+    """A local lexical reader that records any use (the search swallows what it raises)."""
+
+    def __init__(self) -> None:
+        self.used = 0
 
     async def versions(self) -> dict[str, str]:
-        raise AssertionError("the local index was opened")
+        self.used += 1
+        return {"writeups": ""}
 
-    search = versions
+    async def search(self, *_: object) -> list[object]:
+        self.used += 1
+        return []
 
 
 WRITEUPS = {
@@ -168,6 +177,9 @@ async def test_a_local_source_never_reaches_a_cloud_level(
     assert {c.source for c in trace.candidates} == {"hacktricks"}
     assert trace.lexical == "on" and trace.chunks
     assert SECRET not in "".join(c.text for c in trace.chunks)
+    assert rag.lexical_local.used == 0
+    await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, level="local")  # type: ignore[arg-type]
+    assert rag.lexical_local.used > 0  # the spy does see a use
 
 
 async def test_a_local_model_gets_the_writeups_also_by_exact_term(
@@ -295,10 +307,29 @@ async def test_with_the_switch_on_nothing_of_a_writeup_leaves(
     assert "<fragmentos>" not in sent[-1]  # the system prompt names the tag
     assert sum(m.startswith("[Respuesta omitida") for m in sent) == 2
 
-    # The cloud's own reply stays in its history: it never saw the writeup.
+    # Later replies of the cloud are left out too: what each model saw isn't stored.
     await send(client, chat, "sigue", model)
     sent = [m.content for m in fake_llm.calls[-1][1]]
-    assert "Respuesta de la nube" in sent and not any(SECRET in m for m in sent)
+    assert "Respuesta de la nube" not in sent and not any(SECRET in m for m in sent)
+
+
+async def test_a_cloud_summary_from_when_it_was_private_does_not_leave_again(
+    client: httpx.AsyncClient,
+    fake_llm: FakeLLMProvider,
+    wired: FastAPI,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wired.state.settings = local_settings(tmp_path, monkeypatch, "private")
+    chat = await conversation(client)
+    fake_llm.chunks = [SECRET]
+    await send(client, chat, "ftp")
+    wired.state.settings = wired.state.settings.model_copy(update={"rag_min_score": 1.0})
+    await send(client, chat, "resúmelo", CLOUD)  # allowed then: private, switch on
+
+    wired.state.settings = local_settings(tmp_path, monkeypatch)
+    await send(client, chat, "¿y?", "gpt-oss:120b-cloud")
+    assert not any(SECRET in m.content for m in fake_llm.calls[-1][1])
 
 
 async def test_a_source_turned_local_loses_its_links_in_older_replies(
@@ -418,6 +449,79 @@ async def test_an_edited_writeup_leaves_no_trace_and_no_change_embeds_nothing(
 
     monkeypatch.setattr(commands, "OllamaEmbedder", lambda *a, **k: FakeEmbedder(fail=True))
     assert await commands.run(settings, full=False, out=io.StringIO()) == 0
+
+
+async def test_a_failed_compaction_is_repeated_by_the_next_update(
+    writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = command_settings(tmp_path)
+    assert await commands.run(settings, full=True, out=io.StringIO()) == 0
+    (writeups / "blue.md").unlink()
+
+    async def broken(self: ChromaVectorIndex) -> None:
+        raise sqlite3.OperationalError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ChromaVectorIndex, "compact", broken)
+        with pytest.raises(sqlite3.OperationalError):
+            await commands.run(settings, full=False, out=io.StringIO())
+
+    assert await commands.run(settings, full=False, out=io.StringIO()) == 0
+    assert on_disk(tmp_path / "data/rag", "borrame-blue") == []
+
+
+@pytest.mark.parametrize("before", ["private", "public"])
+async def test_what_was_deleted_before_being_local_goes_too(
+    writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
+    monkeypatch.setenv("RAG_SOURCE_WRITEUPS_VISIBILITY", before)
+    assert await commands.run(command_settings(tmp_path), full=True, out=io.StringIO()) == 0
+    (writeups / "blue.md").unlink()
+    assert await commands.run(command_settings(tmp_path), full=False, out=io.StringIO()) == 0
+
+    monkeypatch.setenv("RAG_SOURCE_WRITEUPS_VISIBILITY", "local")
+    assert await commands.run(command_settings(tmp_path), full=False, out=io.StringIO()) == 0
+    assert on_disk(tmp_path / "data/rag", "borrame-blue") == []
+
+
+async def test_a_retired_source_leaves_the_index_but_a_mistaken_one_stays(
+    writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert await commands.run(command_settings(tmp_path), full=True, out=io.StringIO()) == 0
+    for name in ("lame.md", "blue.md"):
+        (writeups / name).unlink()
+
+    monkeypatch.setenv("RAG_SOURCE_WRITEUPS_VISIBILITY", "pública")
+    await commands.run(command_settings(tmp_path), full=False, out=io.StringIO())
+    assert on_disk(tmp_path / "data/rag/chroma", "borrame-blue") == ["chroma.sqlite3"]
+
+    monkeypatch.setenv("RAG_SOURCES", "")
+    out = io.StringIO()
+    assert await commands.run(command_settings(tmp_path), full=False, out=out) == 0
+    assert "ya no están en RAG_SOURCES: writeups" in out.getvalue()
+    assert on_disk(tmp_path / "data/rag", "borrame-blue") == []
+
+
+@pytest.mark.parametrize("why", ["host", "tag", "alias"])
+@pytest.mark.parametrize("visibility", ["local", "private"])
+async def test_nothing_but_public_goes_to_a_remote_embeddings_model(
+    writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str, visibility: str
+) -> None:
+    monkeypatch.setenv("RAG_SOURCE_WRITEUPS_VISIBILITY", visibility)
+    embedder = FakeEmbedder("x:cloud" if why == "tag" else MODEL)
+    embedder.remote = why == "alias"
+    monkeypatch.setattr(commands, "OllamaEmbedder", lambda *a, **k: embedder)
+    host = "https://ollama.example.com" if why == "host" else "http://127.0.0.1:11434"
+    settings = command_settings(tmp_path, ollama_base_url=host)
+    out = io.StringIO()
+
+    assert await commands.run(settings, full=True, out=out) == 1
+    assert embedder.embedded == [] and "no es local" in out.getvalue()
+
+    monkeypatch.setenv("RAG_SOURCE_WRITEUPS_VISIBILITY", "public")
+    settings = command_settings(tmp_path, ollama_base_url=host)
+    assert await commands.run(settings, full=True, out=io.StringIO()) == 0
+    assert embedder.embedded
 
 
 @pytest.mark.parametrize("change", ["public", "removed"])

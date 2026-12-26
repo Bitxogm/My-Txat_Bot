@@ -363,11 +363,12 @@ interruptor «Enviar mis fuentes privadas a modelos de la nube» encendido.
    scripts/rag-sync-writeups.sh ~/writeups
    ```
 3. Indexar con el backend parado, como en el paso 3 de GTFOBins. Repetir los pasos 2 y 3 al añadir,
-   cambiar o borrar writeups: con cualquier cambio la fuente se rehace entera, para que lo borrado no
+   cambiar o borrar writeups (para borrar el último, `--allow-empty` antes de la carpeta): con cualquier cambio la fuente se rehace entera, para que lo borrado no
    deje rastro en el índice. En las copias de seguridad ya hechas sí sigue.
 4. En la app, con un modelo local, preguntar algo de un writeup: «Fuentes» muestra «writeup propio ·
    …», sin enlace. Después, en la misma conversación y con un modelo de la nube, «Fuentes» no muestra
-   ningún writeup y el modelo no sabe nada de lo anterior.
+   ningún writeup y el modelo no recibe las respuestas anteriores desde la que usó el writeup. Para
+   seguir con un modelo de la nube, mejor un chat nuevo.
 
 ## 6. Traer los datos de Ubuntu (opcional, una sola vez)
 
@@ -523,7 +524,7 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```
    Y el índice del RAG, si la copia lo tiene (si sale incompleto, `rag-index` lo rehace):
    ```bash
-   rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
+   rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 data/rag/lexical-local.sqlite3-journal && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
    ```
 4. Arrancar y comprobar en la app:
    ```bash
