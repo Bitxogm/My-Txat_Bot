@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Funciones de SQLite compartidas por scripts/update.sh y scripts/backup.sh (se cargan con source).
-# Las copias necesitan python3.
+# Necesitan python3.
 
 _SAFE_COPY="$(dirname "${BASH_SOURCE[0]}")/safe_copy.py"
 
@@ -11,13 +11,12 @@ sqlite_backup() {
 }
 
 # sqlite_check FICHERO: imprime el resultado de PRAGMA integrity_check ("ok" si está sana).
+# Nunca con el cliente sqlite3: la comprobación evalúa el esquema de la base, que puede venir de un
+# backend comprometido, y el cliente trae edit() y writefile(), que ejecutan programas y escriben
+# ficheros (también con -safe).
 sqlite_check() {
-  if command -v sqlite3 >/dev/null; then
-    sqlite3 "$1" "PRAGMA integrity_check;"
-  else
-    python3 -I -c 'import sqlite3, sys
+  python3 -I -c 'import sqlite3, sys
 print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[0])' "$1"
-  fi
 }
 
 # rag_index_archive CARPETA_DATA DESTINO.tar.gz: empaqueta el índice del RAG (data/rag/chroma) si

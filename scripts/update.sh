@@ -73,7 +73,7 @@ HELP
   if [[ -f "$DEST/txatbot.db" ]]; then
     cat >&2 <<HELP
   3. Restaurar la base de datos (la nueva versión puede haberla migrado y la anterior no la entiende):
-       cp "$DEST/txatbot.db" $DB && rm -f $DB-wal $DB-shm
+       rm -f $DB $DB-journal $DB-wal $DB-shm && cp "$DEST/txatbot.db" $DB
 HELP
   fi
   if [[ -f "$DEST/uploads.tar.gz" ]]; then
@@ -85,7 +85,7 @@ HELP
   if [[ -f "$DEST/rag-index.tar.gz" ]]; then
     cat >&2 <<HELP
   4b. Restaurar el índice del RAG (con el backend parado):
-       rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 data/rag/lexical-local.sqlite3-journal && tar -C data/rag -xzf "$DEST/rag-index.tar.gz"
+       [ ! -L data/rag ] && rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 data/rag/lexical-local.sqlite3-journal && tar -C data/rag -xzf "$DEST/rag-index.tar.gz"
 HELP
   fi
   cat >&2 <<HELP

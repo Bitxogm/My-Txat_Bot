@@ -516,9 +516,10 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```bash
    docker compose --profile ollama stop backend
    ```
-2. Sustituir la base y quitar los ficheros WAL de la anterior:
+2. Borrar la base actual con sus ficheros auxiliares y poner la de la copia (primero se borra: `cp`
+   escribiría a través de un enlace):
    ```bash
-   cp ~/txat-backups/2026-12-01/txatbot.db data/txatbot.db && rm -f data/txatbot.db-wal data/txatbot.db-shm
+   rm -f data/txatbot.db data/txatbot.db-journal data/txatbot.db-wal data/txatbot.db-shm && cp ~/txat-backups/2026-12-01/txatbot.db data/txatbot.db
    ```
 3. Restaurar los ficheros subidos:
    ```bash
@@ -526,7 +527,7 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```
    Y el índice del RAG, si la copia lo tiene (si sale incompleto, `rag-index` lo rehace):
    ```bash
-   rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 data/rag/lexical-local.sqlite3-journal && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
+   [ ! -L data/rag ] && rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 data/rag/lexical-local.sqlite3-journal && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
    ```
 4. Arrancar y comprobar en la app:
    ```bash

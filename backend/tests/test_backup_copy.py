@@ -245,3 +245,40 @@ def test_a_link_in_place_of_the_main_database_is_refused(data: Path) -> None:
     status, out = backup(data / "txatbot.db")
     assert status == 1 and not out.exists()
     assert backup(data / "no-existe.db")[0] == 1
+
+
+def test_the_check_never_runs_what_the_database_brings(tmp_path: Path) -> None:
+    """integrity_check evaluates the CHECKs, and edit() in the sqlite3 client runs a program."""
+    path = tmp_path / "copia.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.create_function("edit", 2, lambda _text, _command: 1, deterministic=True)
+        db.execute("CREATE TABLE t (x TEXT CHECK (edit(x, 'touch PWNED')))")
+        db.execute("INSERT INTO t VALUES ('a')")
+        db.commit()
+    client = tmp_path / "bin/sqlite3"
+    client.parent.mkdir()
+    client.write_text(f"#!/bin/sh\ntouch '{tmp_path}/PWNED'\necho ok\n")
+    client.chmod(0o755)
+
+    def check(file: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 (fixed script, test arguments)
+            [
+                "/bin/bash",
+                "-c",
+                'source "$1"; sqlite_check "$2"',
+                "-",
+                str(LIB / "sqlite.sh"),
+                str(file),
+            ],
+            env={"PATH": f"{client.parent}:/usr/bin:/bin"},
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+
+    assert check(path).stdout.strip() != "ok"
+    healthy = tmp_path / "sana.db"
+    database(healthy, "uno")
+    assert check(healthy).stdout.strip() == "ok"
+    assert not (tmp_path / "PWNED").exists()
