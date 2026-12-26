@@ -22,6 +22,7 @@ from app.domain.feedback import (
     RecentCorrections,
     TurnCopy,
 )
+from app.domain.rag import ReplyUse
 
 
 def _now() -> str:
@@ -152,6 +153,18 @@ class SqliteFeedbackRepository:
         ) as cursor:
             row = await cursor.fetchone()
         return _feedback(row) if row else None
+
+    async def replies_until(self, message_id: int) -> list[ReplyUse]:
+        async with self._db.execute(
+            "SELECT model, rag_chunks FROM messages WHERE role = 'assistant' AND id <= ?"
+            " AND conversation_id = (SELECT conversation_id FROM messages WHERE id = ?)"
+            " ORDER BY id",
+            (message_id, message_id),
+        ) as cursor:
+            return [
+                ReplyUse(row["model"], rag_chunks_from_json(row["rag_chunks"]))
+                for row in await cursor.fetchall()
+            ]
 
     async def for_conversation(self, conversation_id: str) -> dict[int, Feedback]:
         async with self._db.execute(

@@ -195,7 +195,7 @@ async def test_a_correction_with_the_exact_anchor_comes_through_the_lexical_half
     await sync_corrections(feedback, LowEmbedder("fake-embed"), rag.index, full=True)
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
 
-    trace = await trace_retrieval(rag, QUESTION, settings, feedback, allow_private=True)
+    trace = await trace_retrieval(rag, QUESTION, settings, feedback, level="local")
 
     found = candidate(trace, rated)
     assert found is not None
@@ -208,7 +208,7 @@ async def test_a_correction_with_the_exact_anchor_comes_through_the_lexical_half
 
     # Without the lexical half (RAG_LEXICAL=false) it stays out of the top.
     off = settings_for(tmp_path, monkeypatch, rag_top_k=2, rag_lexical=False)
-    chunks = await retrieve(rag, QUESTION, off, feedback, allow_private=True)
+    chunks = await retrieve(rag, QUESTION, off, feedback, level="local")
     assert CORRECTIONS_SOURCE not in {c.source for c in chunks}
 
 
@@ -221,11 +221,11 @@ async def test_without_private_sources_the_repository_is_not_read(
     await sync_corrections(feedback, LowEmbedder("fake-embed"), rag.index, full=True)
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
 
-    chunks = await retrieve(rag, QUESTION, settings, feedback, allow_private=False)
+    chunks = await retrieve(rag, QUESTION, settings, feedback, level="public")
 
     assert feedback.calls == []
     assert chunks and CORRECTIONS_SOURCE not in {c.source for c in chunks}
-    await retrieve(rag, QUESTION, settings, None, allow_private=True)
+    await retrieve(rag, QUESTION, settings, None, level="local")
     assert feedback.calls == []
 
 
@@ -239,10 +239,10 @@ async def test_a_deleted_correction_is_gone_and_never_reaches_the_lexical_file(
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
     lexical_file = tmp_path / "lexical.sqlite3"
     before = lexical_file.read_bytes()
-    assert await retrieve(rag, QUESTION, settings, feedback, allow_private=True)
+    assert await retrieve(rag, QUESTION, settings, feedback, level="local")
 
     await feedback.delete_by_message(rated)  # the index isn't synced yet: it still has it
-    trace = await trace_retrieval(rag, QUESTION, settings, feedback, allow_private=True)
+    trace = await trace_retrieval(rag, QUESTION, settings, feedback, level="local")
 
     found = candidate(trace, rated)
     assert found is None or (found.lexical_rank is None and found.n is None)
@@ -265,7 +265,7 @@ async def test_an_anchor_only_in_an_unsynced_edit_does_not_decide_the_anchor_fil
     await rerate(feedback, rated, stored.conversation_id, "Es nmap -sV")  # not synced
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
 
-    trace = await trace_retrieval(rag, QUESTION, settings, feedback, allow_private=True)
+    trace = await trace_retrieval(rag, QUESTION, settings, feedback, level="local")
 
     found = candidate(trace, rated)
     assert found is not None and found.lexical_rank == 1 and found.dropped == DROP_EMPTY
@@ -285,7 +285,7 @@ async def test_a_changed_correction_is_not_sent(
     await rerate(feedback, rated, stored.conversation_id, f"Es nmap -sV -p- {MARKER}")
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
 
-    trace = await trace_retrieval(rag, QUESTION, settings, feedback, allow_private=True)
+    trace = await trace_retrieval(rag, QUESTION, settings, feedback, level="local")
 
     found = candidate(trace, rated)
     assert found is not None and found.lexical_rank == 1  # the new text matches...
@@ -306,8 +306,8 @@ async def test_only_the_newest_corrections_enter_by_text(
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2, rag_corrections_lexical_max=2)
 
     with caplog.at_level(logging.INFO, logger="app.rag.retrieval"):
-        trace = await trace_retrieval(rag, QUESTION, settings, feedback, allow_private=True)
-        await trace_retrieval(rag, QUESTION, settings, feedback, allow_private=True)
+        trace = await trace_retrieval(rag, QUESTION, settings, feedback, level="local")
+        await trace_retrieval(rag, QUESTION, settings, feedback, level="local")
 
     oldest = candidate(trace, ids[0])
     assert oldest is None or oldest.lexical_rank is None
@@ -319,7 +319,7 @@ async def test_only_the_newest_corrections_enter_by_text(
 
     feedback.calls.clear()
     zero = settings_for(tmp_path, monkeypatch, rag_top_k=2, rag_corrections_lexical_max=0)
-    await trace_retrieval(rag, QUESTION, zero, feedback, allow_private=True)
+    await trace_retrieval(rag, QUESTION, zero, feedback, level="local")
     assert feedback.calls == []
 
 
@@ -347,7 +347,7 @@ async def test_a_failing_repository_leaves_the_sources(
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
 
     with caplog.at_level(logging.WARNING, logger="app.rag.retrieval"):
-        chunks = await retrieve(rag, QUESTION, settings, feedback, allow_private=True)
+        chunks = await retrieve(rag, QUESTION, settings, feedback, level="local")
 
     assert feedback.calls == [500]
     assert [c.path for c in chunks] == ["p0", "p1"]
@@ -365,7 +365,7 @@ async def test_regex_characters_in_the_message_do_not_break_the_search(
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
 
     trace = await trace_retrieval(
-        rag, "¿Qué hace .*( y [ con -sV? a+ (?=x) \\d", settings, feedback, allow_private=True
+        rag, "¿Qué hace .*( y [ con -sV? a+ (?=x) \\d", settings, feedback, level="local"
     )
 
     assert candidate(trace, rated).lexical_rank == 1  # type: ignore[union-attr]

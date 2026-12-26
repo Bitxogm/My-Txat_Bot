@@ -31,6 +31,11 @@ class Embedder(Protocol):
         """Embeddings model id; the index records it and never mixes vectors of two models."""
         ...
 
+    async def is_remote(self) -> bool:
+        """Whether the server says the model runs somewhere else (a cloud model or an alias of
+        one). Unknown counts as remote."""
+        ...
+
     async def embed_documents(self, documents: Sequence[EmbeddingDocument]) -> list[list[float]]:
         """One vector per document, in the same order (empty input, empty list)."""
         ...

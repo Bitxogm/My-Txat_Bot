@@ -14,6 +14,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import Collection as Names
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -23,6 +24,7 @@ from chromadb.api import ClientAPI
 from chromadb.api.models.Collection import Collection
 from chromadb.config import Settings as ChromaSettings
 
+from app.domain.rag import strictest
 from app.ports.vector_index import (
     IndexedFragment,
     IndexModelMismatchError,
@@ -71,8 +73,8 @@ def _metadata(fragment: IndexedFragment) -> dict[str, str]:
 
 
 def _visibility(value: object) -> Visibility:
-    # Anything unexpected in the stored metadata is treated as private (never sent out).
-    return "public" if value == "public" else "private"
+    # Anything unexpected in the stored metadata is local (never sent out).
+    return strictest(str(value))
 
 
 class ChromaVectorIndex:
@@ -206,6 +208,22 @@ class ChromaVectorIndex:
                 db.execute("VACUUM")
 
         await self._run(work)
+
+    async def drop_sources_except(self, keep: Names[str]) -> list[str]:
+        def work() -> list[str]:
+            names = {c.name for c in self._client.list_collections()}
+            # Only compared: a mistaken name of RAG_SOURCES may be here, so it isn't validated.
+            kept = {_PREFIX + source for source in keep}
+            stale = sorted(
+                n
+                for n in names - kept
+                if n.startswith(_PREFIX) and not n.endswith(_TEMPORARY_SUFFIX)
+            )
+            for name in stale:
+                self._client.delete_collection(name)
+            return [n.removeprefix(_PREFIX) for n in stale]
+
+        return await self._run(work)
 
     async def drop_leftovers(self) -> list[str]:
         def work() -> list[str]:

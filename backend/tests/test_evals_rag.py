@@ -48,7 +48,10 @@ async def test_ask_sends_only_public_fragments_and_keeps_them_without_text(
         env={"RAG_SOURCES": "hacktricks,notas", "RAG_SOURCE_NOTAS_PATH": str(tmp_path / "n")},
     )
     rag = SimpleNamespace(
-        index=await filled_index(tmp_path / "chroma"), embedder=FakeEmbedder(MODEL), lexical=None
+        index=await filled_index(tmp_path / "chroma"),
+        embedder=FakeEmbedder(MODEL),
+        lexical=None,
+        lexical_local=None,
     )
     llm = FakeLLMProvider()
     llm.chunks = [SPANISH]
@@ -77,7 +80,10 @@ async def test_the_report_and_the_json_keep_the_fragments(
 ) -> None:
     settings = rag_settings(tmp_path, monkeypatch)
     rag = SimpleNamespace(
-        index=await filled_index(tmp_path / "chroma"), embedder=FakeEmbedder(MODEL), lexical=None
+        index=await filled_index(tmp_path / "chroma"),
+        embedder=FakeEmbedder(MODEL),
+        lexical=None,
+        lexical_local=None,
     )
     llm = FakeLLMProvider()
     llm.chunks = [SPANISH]

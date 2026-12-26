@@ -8,6 +8,11 @@ hash changed and removes the ones that are gone.
 Public sources also go to the lexical index (FTS5, ADR-028) in the same pass, with the same
 fragments and ids, and both record the source's commit. An update whose lexical part is missing
 or at another commit than Chroma's rebuilds that part from every file (no embeddings needed).
+
+Local sources (ADR-029) leave no trace of what is deleted or edited out: an update that finds any
+change rebuilds the whole source, because Chroma's log keeps every write otherwise (the
+same reason as the corrections, rag/corrections.py), and their lexical index is always built anew
+by :func:`rebuild_local_lexical`.
 """
 
 import asyncio
@@ -20,11 +25,17 @@ from pathlib import Path
 
 from app.adapters.rag.files import (
     MarkdownFile,
+    RagSourceError,
     iter_source_files,
     read_regular_file,
     resolve_source_dir,
 )
-from app.adapters.rag.lexical import LexicalBatch, LexicalWriter
+from app.adapters.rag.lexical import (
+    LexicalBatch,
+    LexicalWriter,
+    remove_index,
+    replace_index,
+)
 from app.core.config import RagSourceConfig
 from app.domain.rag import chunk_markdown, public_url
 from app.ports.embeddings import Embedder, EmbeddingDocument
@@ -36,6 +47,9 @@ _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 # Chroma's version of a source while an update is half done (never a commit or ""): if the
 # update dies, it no longer matches the lexical index, so the next update rebuilds that part.
 _PENDING = "pending"
+# In front of the version of a source rebuilt as local. Without it (it was private or public until
+# now) an update rebuilds it: Chroma's log may still hold what was deleted back then.
+LOCAL_VERSION = "local:"
 
 Progress = Callable[[str], None]
 
@@ -204,10 +218,19 @@ async def index_source(
         lexical = None
 
     stored = {} if full else await index.file_hashes(source.name)
-    if full or not stored:
+    current = {f.path: f.sha256 for f in files}
+    local = source.visibility == "local"
+    if local and stored and stored == current:
+        versions = {s.source: s.source_version for s in await index.sources()}
+        if versions.get(source.name) != LOCAL_VERSION + version:
+            full = True
+    if full or not stored or (local and stored != current):
+        gone = len(set(stored) - set(current))
         async with AsyncExitStack() as stack:
             rebuild = await stack.enter_async_context(
-                index.rebuild_source(source.name, embedder.model, version)
+                index.rebuild_source(
+                    source.name, embedder.model, LOCAL_VERSION + version if local else version
+                )
             )
             batch = (
                 await stack.enter_async_context(lexical.rebuild_source(source.name, version))
@@ -218,11 +241,10 @@ async def index_source(
                 files, source, version, embedder, _both(rebuild.add, batch), pacer
             )
         return IndexReport(
-            source.name, True, len(files), len(files), 0, written,
+            source.name, True, len(files), len(files), gone, written,
             time.monotonic() - started, version,
         )  # fmt: skip
 
-    current = {f.path: f for f in files}
     changed = [f for f in files if stored.get(f.path) != f.sha256]
     removed = sorted(set(stored) - set(current))
     lexical_full = lexical is not None and await _lexical_behind(source.name, index, lexical)
@@ -250,11 +272,55 @@ async def index_source(
         written = await _write_in_steps(
             changed, source, version, embedder, _both(upsert, batch), pacer
         )
-        await index.set_source_version(source.name, version)
+        if not local:
+            await index.set_source_version(source.name, version)
     return IndexReport(
         source.name, False, len(files), len(changed), len(removed), written,
         time.monotonic() - started, version,
     )  # fmt: skip
+
+
+async def rebuild_local_lexical(
+    sources: Sequence[RagSourceConfig], sources_dir: str | Path, path: Path, index: VectorIndex
+) -> list[str]:
+    """Build the lexical index of the local sources from scratch, from their files (no
+    embeddings), and swap it in. Without local sources the file is deleted.
+
+    Args:
+        sources: Every configured source; only the local ones are used.
+        sources_dir: RAG_SOURCES_DIR.
+        path: ``Settings.rag_local_lexical_path``.
+        index: Vector index: only sources it holds are included.
+
+    Returns:
+        The sources left out because their folder can't be read.
+
+    Raises:
+        LexicalIndexError: The index can't be written; the previous one stays.
+    """
+    indexed = {s.source: s.source_version for s in await index.sources()}
+    local = [s for s in sources if s.visibility == "local" and s.name in indexed]
+    if not local:
+        await remove_index(path)
+        return []
+    skipped: list[str] = []
+    root = await asyncio.to_thread(lambda: Path(sources_dir).resolve(strict=True))
+    async with replace_index(path) as writer:
+        for source in local:
+            try:
+                files = await asyncio.to_thread(_read_files, root, source)
+            except RagSourceError:
+                skipped.append(source.name)
+                continue
+            version = indexed[source.name]
+            async with writer.rebuild_source(source.name, version) as batch:
+                for file in files:
+                    await batch.add(_fragments(source, file, version))
+    return skipped
+
+
+def _read_files(root: Path, source: RagSourceConfig) -> list[MarkdownFile]:
+    return list(iter_source_files(resolve_source_dir(root, source.path), source.format))
 
 
 def _both(

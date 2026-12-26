@@ -80,7 +80,7 @@
   - Un modelo de Ollama solo es local si `OLLAMA_BASE_URL` apunta a un host privado (loopback, LAN, Tailscale) y su etiqueta no es de la nube de Ollama (`…-cloud`, `…:cloud`, que se ejecutan en ollama.com).
   - Además, Ollama no puede marcarlo como remoto en `/api/show` (`remote_host`/`remote_model`). Así se detecta un alias de un modelo de la nube creado con `ollama create`. Si `/api/show` falla, cuenta como remoto.
   - Riesgo residual: un nombre de una sola etiqueta en `OLLAMA_BASE_URL` (p. ej. `ollama`) cuenta como privado. Lo pone el operador y no debe resolverse a un host público.
-  - Cualquier otro modelo cuenta como de la nube: no recibe la memoria ni las fuentes privadas sin su interruptor, y el selector y la batería lo marcan como «nube».
+  - Cualquier otro modelo cuenta como de la nube: no recibe la memoria ni las fuentes privadas sin su interruptor, ni las locales en ningún caso, y el selector y la batería lo marcan como «nube».
 
 ## Valoraciones (ADR-024)
 - Los cuatro endpoints (`/api/messages/{id}/feedback`, `/api/feedback`, `/api/feedback/export`) requieren sesión.
@@ -99,8 +99,11 @@
   caído, hasta que vuelva) su vector sigue en el disco. Un embedding se puede invertir en parte. Al
   recuperar, cada corrección se comprueba contra la base de datos, así que nunca se envía una
   borrada.
-- Para embeber, el texto de las correcciones va a `OLLAMA_BASE_URL`. Si Ollama está en otra
-  máquina, sale de esta: tenerlo en cuenta igual que con el chat.
+- Para embeber, el texto de las fuentes va a `OLLAMA_BASE_URL`. Lo que no es público (writeups,
+  correcciones, fuentes privadas) solo se embebe si `RAG_EMBED_MODEL` es local con la misma regla que
+  el chat (`is_local_model` y `/api/show`); si no, o si no se puede saber, no se indexa y se avisa.
+  Un Ollama de la LAN o Tailscale cuenta como local. Las preguntas también se embeben (hasta 2000
+  caracteres) y ahí no se comprueba: usar siempre un `RAG_EMBED_MODEL` local.
 - Cerrojo del índice (`data/rag/chroma.lock`): el backend lo mantiene y `rag-index`/`rag-update` se
   niegan si está cogido. Es un `flock`, que solo se ve dentro del mismo kernel: con Docker Desktop,
   un comando lanzado en el host no ve el cerrojo del backend del contenedor. Los comandos se
@@ -115,6 +118,24 @@
   en memoria, leídas de la BD en cada mensaje (solo con fuentes privadas permitidas) y comparadas
   por token, nunca con expresiones regulares del texto del usuario: nunca se escriben en disco, así
   que borrar una corrección la quita también de esa búsqueda.
+- Fuentes `local` (los writeups, ADR-029): nunca van a un modelo de la nube, tampoco con el
+  interruptor encendido.
+  - Lo decide `allowed` en las fuentes buscadas, en cada candidato y en el historial, y lo
+    desconocido cuenta como `local`. Una fuente sin `_VISIBILITY` es `local`.
+  - Vale también para lo que las cita: las respuestas escritas con ellas, las posteriores del mismo
+    chat (pueden resumirlas, y no se guarda qué vio cada modelo) y sus correcciones. Al modelo de
+    la nube le llega «[Respuesta omitida…]».
+  - Riesgo aceptado, solo de lo `private` (las correcciones): si un modelo de la nube resumió una con
+    el interruptor encendido, apagarlo no retira ese resumen del historial de ese chat.
+  - No llevan enlaces: `_URL` se descarta, y una fuente que pasa a `local` pierde los que ya tenía.
+  - En disco están en `data/rag/sources/writeups`, en Chroma y en `lexical-local.sqlite3` (0600,
+    `secure_delete`). Con cualquier cambio, `rag-update` rehace la fuente y el índice léxico enteros
+    y compacta Chroma, así que lo borrado no queda en ellos; quitar la fuente de `RAG_SOURCES` borra su
+    colección. Cada `rag-index`/`rag-update` compacta Chroma al final. Sí queda en las copias ya hechas.
+  - `rag-sync-writeups.sh` no sigue enlaces, no copia ocultos y no acepta el home, el repo ni un
+    destino remoto; `rsync` corre con el entorno limpio.
+  - Queda fuera lo que el usuario escriba o pegue a mano en el chat (o en la memoria), y el export
+    de valoraciones, que los incluye salvo con `exclude_local=true`.
 
 ## PWA (ADR-017)
 - El service worker solo precachea el shell estático (HTML, JS, CSS, fuentes, iconos). **Nunca maneja `/api`**: no hay ninguna ruta de `runtimeCaching` y `/api/` está fuera del `navigateFallback`. Conversaciones, adjuntos, miniaturas y sesión siempre vienen de la red.

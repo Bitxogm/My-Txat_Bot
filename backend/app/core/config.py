@@ -31,9 +31,11 @@ _PROVIDER_PREFIX = "provider_"
 # plus the optional _FORMAT and _LABEL (ADR-029).
 _RAG_SOURCE_PREFIX = "rag_source_"
 LEXICAL_INDEX_FILE = "lexical.sqlite3"
+# Apart from the public one: opened only for local models, rebuilt from scratch (ADR-029).
+LOCAL_LEXICAL_INDEX_FILE = "lexical-local.sqlite3"
 # Built-in source names: the corrections live in the database, never in a folder.
 RESERVED_RAG_SOURCE_NAMES = frozenset({"corrections"})
-RagVisibility = Literal["public", "private"]
+RagVisibility = Literal["public", "private", "local"]
 # One loader per format (adapters/rag/files.py).
 RagFormat = Literal["markdown", "gtfobins", "man"]
 MAX_RAG_LABEL_CHARS = 40
@@ -136,8 +138,9 @@ class RagSourceConfig(BaseModel):
 
     name: str
     path: str
-    # Private by default: a mistake keeps the source on local models instead of sending it out.
-    visibility: RagVisibility = "private"
+    # Local by default: a forgotten variable never sends the source to a cloud model, whatever
+    # the user's switch says.
+    visibility: RagVisibility = "local"
     # Public URL template with {path} (relative path without .md, README -> index); "" = none.
     url_template: str = ""
     format: RagFormat = "markdown"
@@ -155,6 +158,16 @@ def _checked_label(variable: str, label: str) -> str:
             " control"
         )
     return label
+
+
+def _checked_visibility(variable: str, value: str) -> RagVisibility:
+    if value in ("", "local"):
+        return "local"
+    if value == "public":
+        return "public"
+    if value == "private":
+        return "private"
+    raise ValueError(f"{variable} debe ser public, private o local")
 
 
 def _checked_format(variable: str, value: str) -> RagFormat:
@@ -408,7 +421,15 @@ class Settings(BaseSettings):
     def rag_lexical_path(self) -> Path | None:
         """The lexical index (FTS5, ADR-028): ``lexical.sqlite3`` next to RAG_INDEX_DIR, never
         inside Chroma's folder. None unless both are inside the database's folder (data/)."""
-        path = Path(self.rag_index_dir).parent / LEXICAL_INDEX_FILE
+        return self._beside_the_index(LEXICAL_INDEX_FILE)
+
+    @property
+    def rag_local_lexical_path(self) -> Path | None:
+        """The lexical index of the ``local`` sources (ADR-029), next to the public one."""
+        return self._beside_the_index(LOCAL_LEXICAL_INDEX_FILE)
+
+    def _beside_the_index(self, file: str) -> Path | None:
+        path = Path(self.rag_index_dir).parent / file
         if not self.rag_index_dir_is_valid or not self._is_inside_data(str(path)):
             return None
         return path
@@ -425,14 +446,16 @@ class Settings(BaseSettings):
         path = var("path")
         if not path:
             raise ValueError(f"falta {upper}PATH")
-        visibility = var("visibility").lower() or "private"
-        if visibility not in ("public", "private"):
-            raise ValueError(f"{upper}VISIBILITY debe ser public o private")
+        visibility = _checked_visibility(upper + "VISIBILITY", var("visibility").lower())
         template = var("url")
+        if template and visibility == "local":
+            # A link would take the path of a local file to another site.
+            self._config_warnings.append(f"{upper}URL is ignored: a local source has no links")
+            template = ""
         return RagSourceConfig(
             name=name,
             path=path,
-            visibility="public" if visibility == "public" else "private",
+            visibility=visibility,
             url_template=_checked_url_template(upper + "URL", template) if template else "",
             format=_checked_format(upper + "FORMAT", var("format").lower()),
             label=_checked_label(upper + "LABEL", var("label")) or name,
@@ -478,9 +501,14 @@ class Settings(BaseSettings):
         return list(self._rag_sources)
 
     @property
-    def rag_source_labels(self) -> dict[str, str]:
-        """Name shown for each configured RAG source (``RAG_SOURCE_<NAME>_LABEL``)."""
-        return {s.name: s.label for s in self._rag_sources}
+    def rag_source_names(self) -> frozenset[str]:
+        """Every name in RAG_SOURCES, also the ones left out for a mistake."""
+        return frozenset(_csv(self.rag_sources.lower()))
+
+    @property
+    def rag_sources_by_name(self) -> dict[str, RagSourceConfig]:
+        """The valid RAG folder sources by name (their label and links, in "Fuentes")."""
+        return {s.name: s for s in self._rag_sources}
 
     @property
     def config_warnings(self) -> list[str]:
@@ -510,8 +538,17 @@ class Settings(BaseSettings):
             True only if nothing sent to it leaves the user's own machines.
         """
         provider = self.provider_for(model)
-        if provider is not None:
-            return provider.local
+        return provider.local if provider is not None else self.is_local_ollama_model(model)
+
+    def is_local_ollama_model(self, model: str) -> bool:
+        """``is_local_model`` for what always goes to Ollama, whatever its name (embeddings).
+
+        Args:
+            model: The model id in Ollama.
+
+        Returns:
+            True only if ``OLLAMA_BASE_URL`` is private and the tag isn't a cloud one.
+        """
         host = urlsplit(self.ollama_base_url).hostname
         if not host or not _is_private_host(host):
             return False

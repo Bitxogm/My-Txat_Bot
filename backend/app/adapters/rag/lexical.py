@@ -4,7 +4,8 @@
 One FTS5 table per public source (``src_<name>``), with the same fragment ids as Chroma, plus a
 table with the commit each source was indexed at. Only public sources: FTS5 keeps deleted rows in
 its segments until they are merged, so private text (corrections, private sources) could stay on
-disk after being deleted.
+disk after being deleted. The ``local`` sources have their own file, ``lexical-local.sqlite3``,
+never updated in place: :func:`replace_index` builds it anew and swaps it in (ADR-029).
 
 Two modes:
 
@@ -246,7 +247,7 @@ class LexicalReader:
 # --- writing (rag-index / rag-update) ----------------------------------------------------------
 
 
-def _open_for_writing(path: Path) -> sqlite3.Connection:
+def _open_for_writing(path: Path, secure_delete: bool) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         # O_NOFOLLOW: a planted link is refused instead of written through.
@@ -266,6 +267,8 @@ def _open_for_writing(path: Path) -> sqlite3.Connection:
     _same_file(db, path, identity)
     try:
         db.execute("PRAGMA journal_mode = DELETE")
+        if secure_delete:
+            db.execute("PRAGMA secure_delete = ON")
         # VACUUM's temporary copy goes next to the file: /tmp is a small tmpfs in the container.
         # This PRAGMA is deprecated and global to the process (every connection): acceptable in
         # the short-lived indexing CLI, never in the backend (the reader doesn't use it).
@@ -283,8 +286,74 @@ def _open_for_writing(path: Path) -> sqlite3.Connection:
     return db
 
 
+def _remove(path: Path) -> None:
+    """Delete an index file and its sidecars; a link is removed, never followed."""
+    for suffix in ("", *_SIDECARS):
+        try:
+            os.unlink(path.with_name(path.name + suffix))
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise LexicalIndexError(type(exc).__name__) from exc
+
+
+async def remove_index(path: Path) -> None:
+    """Delete a lexical index (no source uses it any more), and any half-built copy.
+
+    Args:
+        path: The index file.
+
+    Raises:
+        LexicalIndexError: It can't be deleted.
+    """
+    await asyncio.to_thread(_remove, path)
+    await asyncio.to_thread(_remove, _building(path))
+
+
+def _building(path: Path) -> Path:
+    return path.with_name(path.name + ".new")
+
+
+@asynccontextmanager
+async def replace_index(path: Path) -> AsyncIterator["LexicalWriter"]:
+    """Build a lexical index from scratch and swap it in when the block ends without errors, so
+    nothing of the previous one stays in its pages. On an error the previous one stays.
+
+    Args:
+        path: The index file (``Settings.rag_local_lexical_path``).
+
+    Yields:
+        The writer of the new file (0600, ``secure_delete``).
+
+    Raises:
+        LexicalIndexError: The file can't be written or replaced.
+    """
+    building = _building(path)
+    await asyncio.to_thread(_remove, building)
+    writer = await LexicalWriter.open(building, secure_delete=True)
+    try:
+        try:
+            yield writer
+            await writer.compact()
+        finally:
+            await writer.close()
+
+        def swap() -> None:
+            try:
+                for suffix in _SIDECARS:  # one left behind would be applied to the new file
+                    path.with_name(path.name + suffix).unlink(missing_ok=True)
+                os.replace(building, path)
+            except OSError as exc:
+                raise LexicalIndexError(type(exc).__name__) from exc
+
+        await asyncio.to_thread(swap)
+    except BaseException:
+        await asyncio.to_thread(_remove, building)
+        raise
+
+
 class LexicalWriter:
-    """Write access to ``lexical.sqlite3``; only for the indexing commands."""
+    """Write access to a lexical index; only for the indexing commands."""
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
@@ -292,11 +361,12 @@ class LexicalWriter:
         self._dirty = False
 
     @classmethod
-    async def open(cls, path: str | Path) -> "LexicalWriter":
+    async def open(cls, path: str | Path, *, secure_delete: bool = False) -> "LexicalWriter":
         """Open (or create, with 0600) the lexical index for writing.
 
         Args:
             path: ``lexical.sqlite3`` (``Settings.rag_lexical_path``).
+            secure_delete: Overwrite what is deleted with zeros.
 
         Returns:
             The writer.
@@ -304,7 +374,7 @@ class LexicalWriter:
         Raises:
             LexicalIndexError: The path is a link, not a regular file or not a usable database.
         """
-        return cls(await asyncio.to_thread(_open_for_writing, Path(path)))
+        return cls(await asyncio.to_thread(_open_for_writing, Path(path), secure_delete))
 
     async def _run(self, work: Callable[[sqlite3.Connection], T]) -> T:
         async with self._lock:

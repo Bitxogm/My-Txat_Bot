@@ -1,4 +1,4 @@
-"""The RAG pieces the running backend holds: index lock, Chroma, the lexical index (read only),
+"""The RAG pieces the running backend holds: index lock, Chroma, the lexical indexes (read only),
 embedder and corrections sync."""
 
 import asyncio
@@ -16,6 +16,7 @@ from app.ports.feedback import FeedbackRepository
 from app.ports.vector_index import VectorIndex
 from app.rag.corrections import CorrectionsSync, sync_corrections
 from app.rag.indexing import IndexReport
+from app.rag.visibility import LocalOnlyEmbedder
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +30,17 @@ class RagRuntime:
     corrections: CorrectionsSync
     # Opened on first use; a missing or broken file only leaves the search semantic (ADR-028).
     lexical: LexicalReader | None
+    # Only opened by a search of a local model (ADR-029).
+    lexical_local: LexicalReader | None
     _lock: IndexLock
     _client: httpx.AsyncClient
 
     async def close(self) -> None:
         """Stop the background sync, close the HTTP client and release the index."""
         await self.corrections.close()
-        if self.lexical is not None:
-            await self.lexical.close()
+        for reader in (self.lexical, self.lexical_local):
+            if reader is not None:
+                await reader.close()
         await self._client.aclose()
         self._lock.release()
 
@@ -86,11 +90,15 @@ async def start_rag(settings: Settings, feedback: FeedbackRepository) -> RagRunt
     )
 
     async def run_sync() -> IndexReport:
-        return await sync_corrections(feedback, embedder, index, full=False)
+        # They are never public.
+        local_only = LocalOnlyEmbedder(settings, embedder)
+        return await sync_corrections(feedback, local_only, index, full=False)
 
     corrections = CorrectionsSync(run_sync)
     corrections.schedule()  # picks up ratings changed while the backend was down
     logger.info("RAG on: index at %s, embeddings with %s", settings.rag_index_dir, embedder.model)
     lexical_path = settings.rag_lexical_path
     lexical = LexicalReader(lexical_path) if lexical_path is not None else None
-    return RagRuntime(index, embedder, corrections, lexical, lock, client)
+    local_path = settings.rag_local_lexical_path
+    lexical_local = LexicalReader(local_path) if local_path is not None else None
+    return RagRuntime(index, embedder, corrections, lexical, lexical_local, lock, client)

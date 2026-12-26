@@ -29,13 +29,13 @@ def test_rag_source_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert source.url_template == "https://book.hacktricks.wiki/en/{path}.html"
 
 
-def test_rag_source_is_private_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rag_source_is_local_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RAG_SOURCES", "notes")
     monkeypatch.setenv("RAG_SOURCE_NOTES_PATH", "data/rag/sources/notes")
 
     [source] = settings().rag_source_list
 
-    assert source.visibility == "private"
+    assert source.visibility == "local"
     assert source.url_template == ""
 
 
@@ -44,8 +44,20 @@ def test_rag_source_is_private_by_default(monkeypatch: pytest.MonkeyPatch) -> No
     [
         ({}, "falta"),
         ({"RAG_SOURCE_NOTES_VISIBILITY": "publica"}, "VISIBILITY"),
-        ({"RAG_SOURCE_NOTES_URL": "http://example.test/{path}"}, "https"),
-        ({"RAG_SOURCE_NOTES_URL": "https://example.test/page"}, "{path}"),
+        (
+            {
+                "RAG_SOURCE_NOTES_URL": "http://example.test/{path}",
+                "RAG_SOURCE_NOTES_VISIBILITY": "public",
+            },
+            "https",
+        ),
+        (
+            {
+                "RAG_SOURCE_NOTES_URL": "https://example.test/page",
+                "RAG_SOURCE_NOTES_VISIBILITY": "private",
+            },
+            "{path}",
+        ),
     ],
 )
 def test_broken_rag_source_is_left_out_with_a_warning(

@@ -143,7 +143,7 @@ async def ask(
     budget, params = context_for(model, personality.params, settings)
     chunks: list[RagChunk] = []
     if rag is not None:
-        chunks = await retrieve(rag, question.question, settings, None, allow_private=False)
+        chunks = await retrieve(rag, question.question, settings, None, level="public")
     used = None if rag is None else tuple(replace(c, text="") for c in chunks)
     text = format_fragments_block(chunks, question.question)
     for attempt in range(1, RATE_LIMIT_RETRIES + 1):

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.adapters.ollama.provider import OllamaProvider
 from app.core.errors import ModelNotFoundError, ModelUnavailableError
 from app.ports.embeddings import EmbeddingDocument
 
@@ -80,6 +81,9 @@ class OllamaEmbedder:
     @property
     def model(self) -> str:
         return self._model
+
+    async def is_remote(self) -> bool:
+        return await OllamaProvider(self._client).is_remote(self._model)
 
     async def embed_documents(self, documents: Sequence[EmbeddingDocument]) -> list[list[float]]:
         texts = [self._prompts.document(d) for d in documents]

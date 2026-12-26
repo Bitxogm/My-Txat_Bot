@@ -279,6 +279,12 @@ Después, el servidor tiene la última palabra (`LLMProvider.is_remote`). Un ali
   `PRIVATE_REPLY_OMITTED`.
   - Así una respuesta guardada cuando los writeups estaban como `private` (p. ej. por olvidar
     `_VISIBILITY`) no sale a la nube cuando pasan a `local`.
+  - **Respuestas derivadas** (añadido al implementarlo): una respuesta sin fragmentos puede resumir
+    otra que sí usó un writeup. Por eso cada respuesta hereda la visibilidad de las anteriores de su
+    conversación. Lo `local` se hereda siempre, porque no se guarda qué vio cada modelo; lo `private`
+    no lo heredan las de un modelo de la nube. Coste: en un chat que usó un writeup, un modelo de la
+    nube tampoco recibe las respuestas posteriores. Las correcciones y `exclude_local` siguen la misma regla.
+  - Una corrección ya borrada no se puede comprobar: cuenta como `local`.
 - **Correcciones**: una corrección hecha sobre una respuesta que usó writeups podría citarlos. Su
   visibilidad es la más restrictiva entre `private` y la de los fragmentos de esa respuesta
   (`feedback.turn.rag_chunks`), recalculada igual.
@@ -302,6 +308,11 @@ writeups:
 - Se **reconstruye desde cero** (fichero temporal y `rename`) cuando cambia una fuente `local`, sin
   borrados incrementales. Borrar un writeup se reduce a sincronizar y ejecutar `rag-update`, sin
   restos en segmentos.
+- Chroma guarda cada escritura en un registro que no purga al borrar (lo mismo que con las
+  correcciones). Con cualquier cambio en una fuente `local`, o si antes no lo era, `rag-update` la
+  reconstruye entera y compacta Chroma. Una fuente que ya no está en `RAG_SOURCES` se borra.
+- Indexar manda el texto al modelo de embeddings: lo que no es público solo se indexa si ese modelo
+  es local.
 - El backend solo lo abre con nivel `local`. Con cualquier otro nivel ni se abre.
 - El riesgo añadido es pequeño: el mismo texto ya está en Chroma y en `data/rag/sources/writeups/`.
   Las copias (`rag-index.tar.gz`, permisos 600) lo llevan, igual que la base de datos.

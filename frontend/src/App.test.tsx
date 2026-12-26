@@ -178,6 +178,22 @@ describe('App auth flow', () => {
     expect(await screen.findByRole('textbox', { name: 'Mensaje' })).toBeInTheDocument();
   });
 
+  it('is already listening for the network when the offline screen shows up', async () => {
+    vi.mocked(getMe)
+      .mockRejectedValueOnce(apiError('server', 502, 'HTTP_502', 'Error del servidor'))
+      .mockResolvedValueOnce({ username: 'void' });
+    // The network comes back in the same instant the screen is painted.
+    const observer = new MutationObserver(() => {
+      if (!screen.queryByText('Sin conexión con el servidor')) return;
+      observer.disconnect();
+      window.dispatchEvent(new Event('online'));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    render(<App />);
+
+    expect(await screen.findByRole('textbox', { name: 'Mensaje' })).toBeInTheDocument();
+  });
+
   it('stays logged in and warns when logout fails on the server', async () => {
     vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
     const failure = apiError('network', null, 'NETWORK_ERROR', 'Sin conexión');

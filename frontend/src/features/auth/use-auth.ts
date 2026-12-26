@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ApiError,
   getAuthStatus,
@@ -92,8 +92,9 @@ export function useAuth(): UseAuth {
     return () => controller.abort();
   }, [attempt]);
 
-  // Back online: check again by itself.
-  useEffect(() => {
+  // Back online: check again by itself. A layout effect, so it is listening before the offline
+  // screen is painted: an event in between would be lost.
+  useLayoutEffect(() => {
     if (state.status !== 'offline') return;
     window.addEventListener('online', retry);
     return () => window.removeEventListener('online', retry);

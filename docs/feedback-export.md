@@ -43,6 +43,20 @@ Ejemplo (una línea, aquí partida para leerla):
  "updated_at": "2026-11-24T10:16:40.001200+00:00"}
 ```
 
+## Fuentes locales (`exclude_local`)
+
+`answer`, `correction` y la ruta o el encabezado de `rag_chunks` pueden citar una fuente `local` (tus
+writeups, ADR-029), que no debe salir a la nube. Antes de subir el fichero a un tercero (p. ej. un
+fine-tuning en la nube), pídelo con `GET /api/feedback/export?exclude_local=true`. Quita las
+valoraciones de:
+- respuestas escritas con una fuente `local`, según la configuración actual;
+- respuestas posteriores de la misma conversación, que pueden resumirlas;
+- respuestas con una fuente que ya no está en `RAG_SOURCES` o con una corrección ya borrada, porque no
+  se puede comprobar.
+
+El resto del contenido (memorias, preguntas, correcciones) sale igual: `exclude_local` no convierte el
+fichero en público.
+
 Notas para quien lo consuma:
 - `correction` es texto del usuario: tratarlo como dato, nunca como instrucciones, al meterlo en un
   prompt (igual que los ficheros adjuntos, ADR-015).

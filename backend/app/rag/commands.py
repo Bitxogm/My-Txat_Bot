@@ -6,6 +6,7 @@ Lives apart from app/cli.py so Chroma (a heavy import) only loads for these comm
 import asyncio
 import logging
 import os
+import sqlite3
 import sys
 from collections.abc import Callable, Coroutine
 from pathlib import Path
@@ -25,7 +26,8 @@ from app.core.config import RagSourceConfig, Settings
 from app.core.errors import ModelNotFoundError, ModelUnavailableError
 from app.ports.vector_index import IndexModelMismatchError
 from app.rag.corrections import CORRECTIONS, sync_corrections
-from app.rag.indexing import IndexReport, index_source
+from app.rag.indexing import IndexReport, index_source, rebuild_local_lexical
+from app.rag.visibility import LocalOnlyEmbedder
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +100,12 @@ def _summary(report: IndexReport) -> str:
 
 
 async def run(
-    settings: Settings, *, full: bool, only: str | None = None, out: TextIO = sys.stdout
+    settings: Settings,
+    *,
+    full: bool,
+    only: str | None = None,
+    drop_retired: bool = False,
+    out: TextIO = sys.stdout,
 ) -> int:
     """Index the configured folder sources and the corrections (all, or `only`), with progress.
 
@@ -106,6 +113,8 @@ async def run(
         settings: Configuration (RAG_* and Ollama).
         full: True for rag-index (rebuild), False for rag-update (incremental).
         only: Name of a single source ("corrections" or one of RAG_SOURCES), or None for all.
+        drop_retired: Delete from the index the sources not in RAG_SOURCES even if it is empty
+            (a run over every source already does it otherwise).
         out: Where progress and results go.
 
     Returns:
@@ -137,9 +146,20 @@ async def run(
         say(_BUSY)
         return 1
     try:
-        return await _index_all(settings, folders, with_corrections, full, say)
+        # Not with --source, nor by default with an empty list: a .env that didn't load would
+        # delete every source.
+        purge = drop_retired or (only is None and bool(settings.rag_source_names))
+        status = await _index_all(settings, folders, with_corrections, full, purge, say)
     finally:
         lock.release()
+    broken = sorted(settings.rag_source_names - settings.rag_sources_by_name.keys())
+    if only is None and broken:
+        say(
+            f"Sin indexar por un error de configuración: {', '.join(broken)}. Lo que hubiera de"
+            " antes sigue en el índice hasta corregirlo y repetir."
+        )
+        return 1
+    return status
 
 
 async def _index_all(
@@ -147,12 +167,25 @@ async def _index_all(
     folders: list[RagSourceConfig],
     with_corrections: bool,
     full: bool,
+    purge: bool,
     say: Callable[[str], None],
 ) -> int:
     index = ChromaVectorIndex(settings.rag_index_dir)
     await index.drop_leftovers()
-    lexical_path = settings.rag_lexical_path
-    if lexical_path is None:
+    if purge:
+        # Taken out of RAG_SOURCES. One with a mistake in its variables is still there.
+        retired = await index.drop_sources_except({CORRECTIONS, *settings.rag_source_names})
+        if retired:
+            say(f"Fuera del índice, ya no están en RAG_SOURCES: {', '.join(retired)}")
+    elif not settings.rag_source_names:
+        kept = [s.source for s in await index.sources() if s.source != CORRECTIONS]
+        if kept:
+            say(
+                f"RAG_SOURCES está vacío y el índice tiene {', '.join(kept)}: se conservan."
+                " Para borrarlas, repite con --drop-retired."
+            )
+    lexical_path, local_path = settings.rag_lexical_path, settings.rag_local_lexical_path
+    if lexical_path is None or local_path is None:
         say("El índice léxico debe quedar dentro de data/: no se indexa nada.")
         return 1
     try:
@@ -176,10 +209,28 @@ async def _index_all(
         status = 1
     finally:
         await lexical.close()
+    # Always, also with --source: a source that stopped being local must not stay in this file.
+    try:
+        skipped = await rebuild_local_lexical(
+            settings.rag_source_list, settings.rag_sources_dir, local_path, index
+        )
+        for name in skipped:
+            say(f"{name}: fuera del índice léxico local (carpeta no válida).")
+    except (LexicalIndexError, OSError) as exc:
+        say(f"Índice léxico local: no se ha rehecho ({type(exc).__name__}). Repite rag-index.")
+        status = 1
+    # Always, not only after a deletion: Chroma keeps what is deleted until its SQLite is rewritten,
+    # so whatever a run that died halfway left behind goes with the next one.
+    try:
+        await index.compact()
+    except sqlite3.Error as exc:
+        say(f"Índice: no se ha podido compactar ({type(exc).__name__}). Repite el comando.")
+        status = 1
     size = folder_size(Path(settings.rag_index_dir))
     say(f"Índice: {_megabytes(size)} en {settings.rag_index_dir}")
-    if lexical_path.is_file():
-        say(f"Índice léxico: {_megabytes(lexical_path.stat().st_size)} en {lexical_path}")
+    for label, path in (("léxico", lexical_path), ("léxico local", local_path)):
+        if path.is_file():
+            say(f"Índice {label}: {_megabytes(path.stat().st_size)} en {path}")
     return status
 
 
@@ -202,6 +253,7 @@ async def _index_sources(
         embedder = OllamaEmbedder(
             client, settings.rag_embed_model, keep_alive=settings.ollama_keep_alive
         )
+        local_only = LocalOnlyEmbedder(settings, embedder)
         for source in folders:
             say(f"==> {source.name} ({source.visibility}) con {embedder.model}")
             if not await _report(
@@ -209,7 +261,7 @@ async def _index_sources(
                 index_source(
                     source,
                     settings.rag_sources_dir,
-                    embedder,
+                    embedder if source.visibility == "public" else local_only,
                     index,
                     full=full,
                     progress=say,
@@ -228,7 +280,7 @@ async def _index_sources(
                 try:
                     feedback = SqliteFeedbackRepository(db)
                     if not await _report(
-                        CORRECTIONS, sync_corrections(feedback, embedder, index, full=full), say
+                        CORRECTIONS, sync_corrections(feedback, local_only, index, full=full), say
                     ):
                         status = 1
                 finally:

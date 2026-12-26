@@ -4,9 +4,9 @@
 #   scripts/backup.sh
 #
 # 1. Copia la base SQLite con su API de copia en caliente (.backup) y comprueba integrity_check.
-# 2. Empaqueta los ficheros subidos (data/uploads) y el índice del RAG (data/rag/chroma y
-#    data/rag/lexical.sqlite3, como rag-index.tar.gz) si existen. Las fuentes públicas no
-#    entran: se recuperan con scripts/rag-fetch.sh.
+# 2. Empaqueta los ficheros subidos (data/uploads) y el índice del RAG (data/rag/chroma,
+#    lexical.sqlite3 y lexical-local.sqlite3, como rag-index.tar.gz) si existen. Las fuentes no
+#    entran: las públicas se recuperan con scripts/rag-fetch.sh y los writeups, de su carpeta.
 # 3. Deja todo en <TXAT_BACKUP_DIR>/<AAAA-MM-DD>/ (una copia por día: repetirlo el mismo día la
 #    sustituye) y borra las copias diarias más antiguas, conservando las TXAT_BACKUP_KEEP últimas.
 #    Las copias de scripts/update.sh (<fecha>-antes-de-<etiqueta>) no se tocan nunca.

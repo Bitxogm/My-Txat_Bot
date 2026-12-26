@@ -12,6 +12,7 @@ from app.api.dependencies import get_app_settings, get_llm_provider, get_rag
 from app.core.config import Settings
 from app.ports.llm import LLMProvider
 from app.ports.vector_index import SourceIndexInfo
+from app.rag.indexing import LOCAL_VERSION
 from app.rag.runtime import RagRuntime
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,15 @@ async def _lexical_behind(
     """Whether a public source in Chroma lacks its lexical part or has it at another commit."""
     if not settings.rag_lexical:
         return False
+    # The local sources' index is only opened by a search of a local model (ADR-029): here, just
+    # whether it is there.
+    local = {s.name for s in settings.rag_source_list if s.visibility == "local"}
+    path = settings.rag_local_lexical_path
+    mine = [s for s in sources if s.source in local]
+    if mine and (path is None or not path.is_file()):
+        return True
+    if any(not s.source_version.startswith(LOCAL_VERSION) for s in mine):
+        return True  # indexed before being local: rag-update rebuilds it
     public = {s.name for s in settings.rag_source_list if s.visibility == "public"}
     indexed = {s.source: s.source_version for s in sources if s.source in public}
     if not indexed:

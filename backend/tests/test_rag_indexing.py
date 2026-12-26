@@ -23,7 +23,11 @@ class FakeEmbedder:
     def __init__(self, model: str = "fake-embed", fail: bool = False) -> None:
         self.model = model
         self.fail = fail
+        self.remote = False
         self.embedded: list[str] = []
+
+    async def is_remote(self) -> bool:
+        return self.remote
 
     async def embed_documents(self, documents: Sequence[EmbeddingDocument]) -> list[list[float]]:
         if self.fail:
@@ -51,7 +55,7 @@ def config(path: Path, visibility: str = "public") -> RagSourceConfig:
     return RagSourceConfig(
         name="hacktricks",
         path=str(path / "ht" / "src"),
-        visibility="public" if visibility == "public" else "private",
+        visibility=visibility,  # type: ignore[arg-type]
         url_template="https://book.test/en/{path}.html",
     )
 

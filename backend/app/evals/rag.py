@@ -33,6 +33,8 @@ class EvalRag:
     embedder: OllamaEmbedder
     # None: RAG_LEXICAL=false or the lexical index can't be read (semantic only).
     lexical: LexicalReader | None = None
+    # The battery only uses public sources: the local index is never opened.
+    lexical_local: LexicalReader | None = None
 
 
 @asynccontextmanager
