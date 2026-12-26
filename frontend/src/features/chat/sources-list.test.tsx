@@ -8,13 +8,30 @@ const sources: RagSource[] = [
   {
     n: 1,
     source: 'hacktricks',
+    label: 'Hack Tricks',
     visibility: 'public',
     path: 'ftp.md',
     heading: 'FTP > vsftpd',
     url: 'https://book.hacktricks.wiki/en/ftp.html',
   },
-  { n: 2, source: 'corrections', visibility: 'private', path: '42', heading: '', url: '' },
-  { n: 3, source: 'notas', visibility: 'private', path: 'a.md', heading: 'X', url: 'javascript:x' },
+  {
+    n: 2,
+    source: 'corrections',
+    label: 'corrections',
+    visibility: 'private',
+    path: '42',
+    heading: '',
+    url: '',
+  },
+  {
+    n: 3,
+    source: 'notas',
+    label: 'notas',
+    visibility: 'private',
+    path: 'a.md',
+    heading: 'X',
+    url: 'javascript:x',
+  },
 ];
 
 describe('SourcesList', () => {
@@ -26,7 +43,7 @@ describe('SourcesList', () => {
     expect(summary.closest('details')?.open).toBe(false);
     await userEvent.click(summary);
 
-    const link = screen.getByRole('link', { name: /hacktricks/ });
+    const link = screen.getByRole('link', { name: /Hack Tricks/ });
     expect(link.getAttribute('href')).toBe('https://book.hacktricks.wiki/en/ftp.html');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect(screen.queryByRole('link', { name: /notas/ })).toBeNull();
