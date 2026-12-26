@@ -112,13 +112,18 @@ Por eso, como ya pasa con HackTricks, **un script del host deja cada fuente en
   - La carpeta de origen es un argumento, nunca una variable del repo: no se guarda en ningún
     fichero versionado.
 
-**Escritura segura en los tres scripts**. El contenedor corre con el mismo UID que el usuario y
-escribe en `data/`, así que podría plantar un enlace entre la comprobación y la escritura. Por eso
-los tres scripts siguen el patrón de `rag-fetch-hacktricks.sh`:
-- generan en un `mktemp -d` dentro de `data/rag/sources/`;
-- comprueban que ni `data/rag/sources` ni el destino sean enlaces;
-- al final sustituyen la carpeta con `mv`, con `umask 077`. Un writeup borrado desaparece así sin
-  `--delete`.
+**Escritura segura en los tres scripts** (`scripts/lib/rag-sources.sh`). El contenedor corre con el
+mismo UID que el usuario y escribe en `data/`. En cualquier carpeta de allí, aunque sea nueva y
+privada, podría plantar un enlace que una redirección del script seguiría, o un *hook* de git que se
+ejecutaría en el host. La primera versión generaba dentro de `data/rag/sources/` y tenía ese fallo
+(revisión de `seguridad-web` del 2026-12-26). Por eso los tres scripts:
+- generan **fuera de `data/`**, en `<repo>/.rag-staging.*` (el contenedor solo monta `data/`), con
+  `umask 077`, y exigen que esté en el mismo disco, para que el `mv` final sea un solo *rename*;
+- comprueban que ninguna parte de la ruta que cuelga de `data/` sea un enlace y trabajan desde la
+  carpeta ya abierta;
+- al final sustituyen la carpeta con `mv`. Un writeup borrado desaparece así sin `--delete`;
+- si algo falla a medias, devuelven la copia anterior a su sitio; si no pueden, la conservan y dicen
+  dónde está.
 
 Se niegan a correr como root o con un UID distinto del dueño de `data/`: con root, el contenedor
 no podría leer lo que escriben.
@@ -172,8 +177,13 @@ Además:
 - **`man`**:
   - Lee los `*.txt` que deja `rag-fetch-man.sh` (texto plano, ya sin troff).
   - Antes de nada, quita las secuencias ANSI y los caracteres de control que queden.
-  - Las líneas en mayúsculas pegadas al margen (`NAME`, `SYNOPSIS`, `DESCRIPTION`, `OPTIONS`…) pasan
-    a ser `## <SECCIÓN>`, con `# man <herramienta>` delante.
+  - Las líneas pegadas al margen después de una en blanco (`NAME`, `SYNOPSIS`, `OPTIONS`…) pasan a
+    ser `## <SECCIÓN>`, y las que llevan 3 espacios (las subsecciones de man), `### <subsección>`,
+    con `# <herramienta>` delante. La cabecera y el pie de la página se quitan.
+  - Los guiones Unicode (U+2010, U+2011, U+2212) pasan a `-`, o la búsqueda exacta no encontraría
+    los flags. Un `#` o una valla de código del texto se escapan.
+  - La limpieza de markdown (comentarios HTML, directivas, imágenes) no se aplica a `man` ni a
+    `gtfobins`: allí `<!--` es contenido, y quitarlo después de escapar podría destapar un encabezado.
   - `OPTIONS` se trocea como cualquier sección larga, por bloques. Así cada flag tiende a quedar en
     un fragmento con su explicación.
   - El backend nunca ejecuta `man`, `groff` ni nada: solo parsea texto.
@@ -194,8 +204,10 @@ Las renderiza `scripts/rag-fetch-man.sh` en el host (Kali). La seguridad del scr
 - Cada nombre se comprueba con `^[a-z0-9][a-z0-9._+-]{0,31}$` antes de usarlo, aunque venga de la
   lista. Sin `/`: man-db trata como fichero local cualquier argumento con `/`.
 - **Entorno limpio y rutas absolutas, sin shell intermedia ni `eval`**:
-  `env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 MANWIDTH=100 /usr/bin/man -M /usr/share/man -P /bin/cat --
-  <sección> <tool> | /usr/bin/col -bx`.
+  `env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 MANWIDTH=100 /usr/bin/man -C /dev/null -M /usr/share/man
+  -P /bin/cat --no-hyphenation --no-justification -- <sección> <tool> | /usr/bin/col -bx`.
+  - `-C /dev/null` evita que se lea `~/.manpath`. Sin partir palabras ni justificar, los flags y los
+    términos quedan enteros para la búsqueda exacta.
   - Así no influyen `MANOPT` (que puede añadir `-H`, `-l`, `--preprocessor`…), `MANPATH`, el
     `manpath` derivado del `PATH` (`~/.local/share/man`), `MANROFFOPT`, `GROFF_*` ni
     `LD_PRELOAD`.
@@ -349,10 +361,10 @@ Añado P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes*
 | GTFOBins | 478 binarios | 773 (medido) |
 | WSTG | ~2 MB, 184 ficheros | 2 144 (medido) |
 | MASTG (carpetas elegidas) | 817 ficheros | 2 955 (medido) |
-| man (25 páginas) | ~1 MB | ~400 |
+| man (22 páginas) | 10 páginas en Ubuntu, 0,8 MB | 521 (medido con esas 10) |
 | writeups | lo que haya | — |
 
-Son ~6 300 fragmentos más (+33 %): unos minutos de embeddings en la 3060 y unas decenas de MB de
+Son ~6 600 fragmentos más (+35 %): unos minutos de embeddings en la 3060 y unas decenas de MB de
 índice. MASTG añade un 16 %. Aun así, propongo dejar fuera `demos/` (casi todo código),
 `Document/` (los capítulos teóricos antiguos, que repiten lo de `knowledge/`), `apps/`, `Crackmes/` y
 `.github/`.
@@ -362,8 +374,8 @@ Son ~6 300 fragmentos más (+33 %): unos minutos de embeddings en la 3060 y unas
 Revisado por `seguridad-web` (2026-12-23), con sus cambios ya incorporados arriba:
 
 1. **Rutas**: todas las fuentes resuelven dentro de `RAG_SOURCES_DIR`. Los cargadores no siguen
-   enlaces y abren con `O_NOFOLLOW`. Los scripts del host escriben en una carpeta temporal y la
-   sustituyen con `mv`, rechazan enlaces y no corren como root.
+   enlaces y abren con `O_NOFOLLOW`. Los scripts del host generan fuera de `data/` y mueven el
+   resultado al final con `mv`, rechazan enlaces y no corren como root.
 2. **Man**:
    - lista blanca fija de `nombre:sección`;
    - nombres comprobados y sin `/`;

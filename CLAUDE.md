@@ -37,6 +37,7 @@ uv run python -m app.cli eval --list-models                            # ids de 
 uv run python -m app.cli rag-search "<pregunta>" [--lexical on|off]  # RAG: candidatos y por qué pasan o caen (backend parado; --show-text para ver el texto)
 uv run python -m app.cli rag-index [--source X]   # RAG: reconstruye las fuentes y las correcciones (rag-update: solo lo cambiado). Con el backend parado: cerrojo data/rag/chroma.lock
 ../scripts/rag-fetch.sh hacktricks|gtfobins|wstg|mastg  # en el host: baja una fuente pública al commit fijado, en data/rag/sources (después, rag-update)
+../scripts/rag-fetch-man.sh [--dry-run]           # en el host: páginas man de una lista fija, a texto, en data/rag/sources/man
 
 # frontend (desde frontend/)
 npm run dev                             # :5173, proxy /api -> VITE_DEV_BACKEND_URL (def. :8000)

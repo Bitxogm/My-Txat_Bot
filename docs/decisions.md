@@ -269,7 +269,7 @@ Estado: propuesta (spec `docs/specs/rag-sources.md`, revisada por seguridad-web,
     - La visibilidad de lo guardado (historial, correcciones) se recalcula con la configuración actual.
   - **`is_local_model` falla cerrada**: Ollama solo es local con un host privado y una etiqueta sin `-cloud`/`:cloud`, y un proveedor solo con `_LOCAL`. Cierra un hueco que ya existía para la memoria y las correcciones.
   - **Índice léxico aparte para lo `local`** (`lexical-local.sqlite3`, `secure_delete`), reconstruido desde cero y abierto solo con nivel `local`. Las correcciones siguen sin índice persistente.
-  - GTFOBins con `SafeLoader` en Python, sin alias y con esquema estricto. Las páginas man se renderizan con `env -i` y rutas absolutas, y los scripts del host escriben en una carpeta temporal que sustituyen al final.
+  - GTFOBins con `SafeLoader` en Python, sin alias y con esquema estricto. Las páginas man se renderizan con `env -i` y rutas absolutas, y los scripts del host generan cada fuente fuera de `data/`, donde el contenedor no puede plantar enlaces ni *hooks* de git, y la mueven al final.
   - MASTG solo con sus carpetas de testing y conocimiento (`tests`, `tests-beta`, `techniques`, `knowledge`, `tools`, `best-practices`).
 - **Alternativas descartadas**:
   - montar en el contenedor carpetas del home (amplía lo que el backend puede leer);
@@ -277,7 +277,7 @@ Estado: propuesta (spec `docs/specs/rag-sources.md`, revisada por seguridad-web,
   - dejar los writeups como `private` (el interruptor los mandaría a la nube);
   - un pipeline por fuente.
 - **Consecuencias**:
-  - Unos 6 300 fragmentos más (+33 %): minutos de embeddings en la 3060 y decenas de MB de índice. Las preguntas de P1-P20 tienen más candidatos que pueden colarse como ruido, y se mide.
+  - Unos 6 600 fragmentos más (+35 %): minutos de embeddings en la 3060 y decenas de MB de índice. Las preguntas de P1-P20 tienen más candidatos que pueden colarse como ruido, y se mide.
   - Tres scripts más en el host, y cada fuente pide `rag-update` tras bajarla.
   - El texto de los writeups queda en `data/rag/sources/writeups/`, en el índice léxico y en las copias (permisos 600), igual que la base de datos.
   - La batería necesita `eval --private on` (solo modelos locales) y un writeup ficticio versionado como fuente propia (`evalfixture`) para medir P25.
