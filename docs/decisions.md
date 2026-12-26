@@ -258,7 +258,7 @@ Estado: aceptado (spec `docs/specs/rag-hybrid.md`; implementado en #93-#98, umbr
   - La parte léxica aumenta la probabilidad de recuperar texto imperativo literal (las páginas de prompt injection de HackTricks). Se mitiga limitando los términos a la petición y dejando sin RAG los mensajes que son sobre todo contenido pegado. La barrera sigue siendo de prompt (ADR-027).
 
 ## ADR-029: Más fuentes del RAG con cargadores por formato y visibilidad `local`
-Estado: propuesta (spec `docs/specs/rag-sources.md`, revisada por seguridad-web, pendiente de aprobar).
+Estado: aceptado (spec `docs/specs/rag-sources.md`; implementado en #103-#108 y #110, medición en `docs/evals.md`).
 - **Contexto**: la 4.2 añade GTFOBins, OWASP WSTG, OWASP MASTG, páginas man del Kali y writeups propios a HackTricks. Tienen formatos distintos (YAML sin markdown en GTFOBins, texto renderizado en man). Los writeups son personales y Void quiere que nunca lleguen a un modelo de la nube. Hoy `private` sí puede ir a la nube con el interruptor `rag_private_to_remote` (ADR-027).
 - **Decisión**:
   - **Un cargador por formato**: `markdown` (por defecto, ahora sin *front matter* YAML), `gtfobins` (YAML con `safe_load` → secciones por función) y `man` (texto ya renderizado → secciones `NAME`/`SYNOPSIS`/`OPTIONS`…). Todos alimentan el mismo troceador, Chroma, FTS5 y la búsqueda híbrida de ADR-028. Nueva variable `RAG_SOURCE_<N>_FORMAT`, y `_LABEL` para el nombre que ve el usuario.
