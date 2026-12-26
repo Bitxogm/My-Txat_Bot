@@ -23,6 +23,7 @@ from chromadb.api import ClientAPI
 from chromadb.api.models.Collection import Collection
 from chromadb.config import Settings as ChromaSettings
 
+from app.domain.rag import strictest
 from app.ports.vector_index import (
     IndexedFragment,
     IndexModelMismatchError,
@@ -71,8 +72,8 @@ def _metadata(fragment: IndexedFragment) -> dict[str, str]:
 
 
 def _visibility(value: object) -> Visibility:
-    # Anything unexpected in the stored metadata is treated as private (never sent out).
-    return "public" if value == "public" else "private"
+    # Anything unexpected in the stored metadata is local (never sent out).
+    return strictest(str(value))
 
 
 class ChromaVectorIndex:

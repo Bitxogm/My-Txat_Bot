@@ -25,7 +25,7 @@ from app.core.config import RagSourceConfig, Settings
 from app.core.errors import ModelNotFoundError, ModelUnavailableError
 from app.ports.vector_index import IndexModelMismatchError
 from app.rag.corrections import CORRECTIONS, sync_corrections
-from app.rag.indexing import IndexReport, index_source
+from app.rag.indexing import IndexReport, index_source, rebuild_local_lexical
 
 logger = logging.getLogger(__name__)
 
@@ -151,8 +151,8 @@ async def _index_all(
 ) -> int:
     index = ChromaVectorIndex(settings.rag_index_dir)
     await index.drop_leftovers()
-    lexical_path = settings.rag_lexical_path
-    if lexical_path is None:
+    lexical_path, local_path = settings.rag_lexical_path, settings.rag_local_lexical_path
+    if lexical_path is None or local_path is None:
         say("El índice léxico debe quedar dentro de data/: no se indexa nada.")
         return 1
     try:
@@ -176,10 +176,21 @@ async def _index_all(
         status = 1
     finally:
         await lexical.close()
+    # Always, also with --source: a source that stopped being local must not stay in this file.
+    try:
+        skipped = await rebuild_local_lexical(
+            settings.rag_source_list, settings.rag_sources_dir, local_path, index
+        )
+        for name in skipped:
+            say(f"{name}: fuera del índice léxico local (carpeta no válida).")
+    except (LexicalIndexError, OSError) as exc:
+        say(f"Índice léxico local: no se ha rehecho ({type(exc).__name__}). Repite rag-index.")
+        status = 1
     size = folder_size(Path(settings.rag_index_dir))
     say(f"Índice: {_megabytes(size)} en {settings.rag_index_dir}")
-    if lexical_path.is_file():
-        say(f"Índice léxico: {_megabytes(lexical_path.stat().st_size)} en {lexical_path}")
+    for label, path in (("léxico", lexical_path), ("léxico local", local_path)):
+        if path.is_file():
+            say(f"Índice {label}: {_megabytes(path.stat().st_size)} en {path}")
     return status
 
 

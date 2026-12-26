@@ -51,7 +51,7 @@ def config(path: Path, visibility: str = "public") -> RagSourceConfig:
     return RagSourceConfig(
         name="hacktricks",
         path=str(path / "ht" / "src"),
-        visibility="public" if visibility == "public" else "private",
+        visibility=visibility,  # type: ignore[arg-type]
         url_template="https://book.test/en/{path}.html",
     )
 

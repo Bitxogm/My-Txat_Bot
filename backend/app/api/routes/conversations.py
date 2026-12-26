@@ -30,7 +30,7 @@ from app.api.generation import context_for
 from app.api.routes.chat import MAX_CONTENT_CHARS
 from app.api.routes.personalities import PERSONALITY_ID_PATTERN
 from app.api.streaming import stream_reply
-from app.core.config import Settings
+from app.core.config import RagSourceConfig, Settings
 from app.core.errors import (
     AttachmentNotFoundError,
     BadRequestError,
@@ -64,8 +64,10 @@ from app.domain.prompts import BASE_PROMPT_VERSION, compose_system_prompt
 from app.domain.rag import (
     PRIVATE_REPLY_OMITTED,
     RagChunk,
+    ReplyUse,
+    Visibility,
+    allowed,
     format_fragments_block,
-    used_private_sources,
 )
 from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
@@ -77,6 +79,7 @@ from app.ports.osint_sources import OsintSourceRepository
 from app.ports.personalities import PersonalityRepository
 from app.rag.retrieval import retrieve
 from app.rag.runtime import RagRuntime
+from app.rag.visibility import EffectiveVisibility
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +149,8 @@ class MessageFeedback(BaseModel):
 class RagSourceOut(BaseModel):
     """A fragment a reply was sent, for its [n] citations (docs/specs/rag.md). No text: a
     correction links to its rating by message id (``path``). ``label`` is the source's name for
-    the user, from the current configuration (its plain name if it is no longer there)."""
+    the user, from the current configuration (its plain name if it is no longer there). A source
+    that is no longer public loses its links, also in older replies."""
 
     n: int
     source: str
@@ -157,15 +161,16 @@ class RagSourceOut(BaseModel):
     url: str
 
     @classmethod
-    def of(cls, c: RagChunk, labels: Mapping[str, str]) -> "RagSourceOut":
+    def of(cls, c: RagChunk, sources: Mapping[str, RagSourceConfig]) -> "RagSourceOut":
+        configured = sources.get(c.source)
         return cls(
             n=c.n,
             source=c.source,
-            label=labels.get(c.source, c.source),
+            label=configured.label if configured else c.source,
             visibility=c.visibility,
             path=c.path,
             heading=c.heading,
-            url=c.url,
+            url=c.url if configured is None or configured.visibility == "public" else "",
         )
 
 
@@ -187,7 +192,7 @@ class MessageOut(BaseModel):
         attachments: list[Attachment] | None = None,
         feedback: Feedback | None = None,
         *,
-        source_labels: Mapping[str, str],
+        rag_sources: Mapping[str, RagSourceConfig],
     ) -> "MessageOut":
         return cls(
             id=m.id,
@@ -197,7 +202,7 @@ class MessageOut(BaseModel):
             created_at=m.created_at,
             feedback=MessageFeedback.of(feedback) if feedback else None,
             sources=(
-                [RagSourceOut.of(c, source_labels) for c in m.generation.rag_chunks]
+                [RagSourceOut.of(c, rag_sources) for c in m.generation.rag_chunks]
                 if m.generation and m.generation.rag_chunks is not None
                 else None
             ),
@@ -353,7 +358,7 @@ async def get_conversation(
                 m,
                 by_message.get(m.id),
                 ratings.get(m.id),
-                source_labels=settings.rag_source_labels,
+                rag_sources=settings.rag_sources_by_name,
             )
             for m in messages
         ],
@@ -470,9 +475,12 @@ async def send_message(
     # RAG fragments (docs/specs/rag.md): private sources follow the same rule as the memory,
     # with their own switch. They only go into what is sent, never into the stored message.
     chunks: list[RagChunk] = []
-    allow_private = not remote or await app_settings.rag_private_to_remote()
+    # Local sources never go to a cloud model, whatever the switch says (ADR-029).
+    level: Visibility = "local"
+    if remote:
+        level = "private" if await app_settings.rag_private_to_remote() else "public"
     if conversation.rag_enabled and rag is not None:
-        chunks = await retrieve(rag, body.content, settings, feedback, allow_private=allow_private)
+        chunks = await retrieve(rag, body.content, settings, feedback, level=level)
 
     # File contents go inside the user's message as delimited DATA, never in the system prompt.
     by_message = _by_message(await attachments.list_for_conversation(conversation_id))
@@ -500,14 +508,21 @@ async def send_message(
         return tuple(loaded)
 
     turns: list[Turn] = []
-    # A reply written with private fragments may quote them: it doesn't go to a model that may
-    # not see them (a cloud model with the switch off), even as history.
-    hide_private = not allow_private
+    # A reply written with private or local fragments may quote them: it doesn't go to a model
+    # that may not see them, even as history. Worked out again on every request.
+    replies = [m for m in earlier if m.role == "assistant"]
+    hidden: set[int] = set()
+    if level != "local":
+        visibilities = await EffectiveVisibility(settings, feedback).replies(
+            ReplyUse(m.generation.model, m.generation.rag_chunks)
+            if m.generation
+            else ReplyUse(None, None)
+            for m in replies
+        )
+        hidden = {m.id for m, v in zip(replies, visibilities, strict=True) if not allowed(v, level)}
     for m in earlier:
         files = by_message.get(m.id, []) if m.role == "user" else []
-        text = m.content
-        if hide_private and m.generation and used_private_sources(m.generation.rag_chunks):
-            text = PRIVATE_REPLY_OMITTED
+        text = PRIVATE_REPLY_OMITTED if m.id in hidden else m.content
         turns.append(Turn(role=m.role, text=text, files=files, images=await images_of(files)))
     sending_images = await images_of(sending)
     # Shaped to the model's window BEFORE anything is stored: a message that can't fit is
@@ -582,7 +597,7 @@ async def send_message(
         on_finish=save_reply,
         params=params,
         on_early_error=undo_turn,
-        sources=[RagSourceOut.of(c, settings.rag_source_labels).model_dump() for c in chunks],
+        sources=[RagSourceOut.of(c, settings.rag_sources_by_name).model_dump() for c in chunks],
     )
     # Only once the model has started answering does the conversation take its model and title.
     await repo.update(

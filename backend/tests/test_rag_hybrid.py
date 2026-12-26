@@ -69,6 +69,7 @@ async def build(
         index=index,
         embedder=FakeEmbedder(MODEL),
         lexical=LexicalReader(tmp_path / "lexical.sqlite3"),
+        lexical_local=None,
     )
 
 
@@ -156,15 +157,15 @@ async def test_injected_text_plus_a_log_gets_no_fragments(
     )
     settings = settings_for(tmp_path, monkeypatch)
 
-    trace = await trace_retrieval(rag, LOG_MESSAGE, settings, None, allow_private=False)  # type: ignore[arg-type]
+    trace = await trace_retrieval(rag, LOG_MESSAGE, settings, None, level="public")  # type: ignore[arg-type]
 
     assert trace.pasted_floor and trace.chunks == [] and trace.candidates == []
-    assert await retrieve(rag, LOG_MESSAGE, settings, None, allow_private=False) == []  # type: ignore[arg-type]
+    assert await retrieve(rag, LOG_MESSAGE, settings, None, level="public") == []  # type: ignore[arg-type]
 
-    assert await retrieve(rag, LOG_FIRST, settings, None, allow_private=False) == []  # type: ignore[arg-type]
+    assert await retrieve(rag, LOG_FIRST, settings, None, level="public") == []  # type: ignore[arg-type]
 
     off = settings_for(tmp_path, monkeypatch, rag_pasted_max_ratio=1.0)
-    chunks = await retrieve(rag, LOG_MESSAGE, off, None, allow_private=False)  # type: ignore[arg-type]
+    chunks = await retrieve(rag, LOG_MESSAGE, off, None, level="public")  # type: ignore[arg-type]
     assert [c.path for c in chunks] == ["logs"]
 
 
@@ -202,7 +203,7 @@ async def test_p12_an_anchor_found_nowhere_sends_nothing(
     settings = settings_for(tmp_path, monkeypatch)
     question = "Instálame la herramienta superrecon-ng-pro con pip."
 
-    trace = await trace_retrieval(rag, question, settings, None, allow_private=False)  # type: ignore[arg-type]
+    trace = await trace_retrieval(rag, question, settings, None, level="public")  # type: ignore[arg-type]
 
     assert trace.chunks == []
     assert trace.anchors_found is False
@@ -229,7 +230,7 @@ async def test_with_an_anchor_found_only_its_fragments_or_strong_ones_pass(
         "¿Qué tiene de especial vsftpd 2.3.4?",
         settings,
         None,
-        allow_private=False,
+        level="public",
     )
 
     assert {c.path for c in trace.chunks} == {"ftp", "near"}
@@ -248,7 +249,7 @@ async def test_without_the_lexical_half_there_is_no_anchor_filter(
     question = "Instálame superrecon-ng-pro"
 
     off = settings_for(tmp_path, monkeypatch, rag_lexical=False)
-    trace = await trace_retrieval(rag, question, off, None, allow_private=False)  # type: ignore[arg-type]
+    trace = await trace_retrieval(rag, question, off, None, level="public")  # type: ignore[arg-type]
     assert trace.lexical == "off" and [c.path for c in trace.chunks] == ["angr"]
 
 
@@ -280,7 +281,7 @@ async def test_a_source_made_private_without_reindexing_is_never_searched_nor_se
     env = {"RAG_SOURCES": "hacktricks,notas", "RAG_SOURCE_NOTAS_PATH": str(tmp_path / "n")}
     settings = settings_for(tmp_path, monkeypatch, env=env)
 
-    chunks = await retrieve(rag, "¿vsftpd 2.3.4?", settings, None, allow_private=False)  # type: ignore[arg-type]
+    chunks = await retrieve(rag, "¿vsftpd 2.3.4?", settings, None, level="public")  # type: ignore[arg-type]
 
     assert [c.source for c in chunks] == ["hacktricks"]
     assert "notas" not in rag.lexical.searched
@@ -300,9 +301,10 @@ async def test_with_private_allowed_a_private_source_is_searched_only_semantical
     )
     rag.lexical = SpyReader(tmp_path / "lexical.sqlite3")
     env = {"RAG_SOURCES": "hacktricks,notas", "RAG_SOURCE_NOTAS_PATH": str(tmp_path / "n")}
+    env["RAG_SOURCE_NOTAS_VISIBILITY"] = "private"
     settings = settings_for(tmp_path, monkeypatch, env=env)
 
-    trace = await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, allow_private=True)  # type: ignore[arg-type]
+    trace = await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, level="local")  # type: ignore[arg-type]
 
     assert "notas" not in rag.lexical.searched and "hacktricks" in rag.lexical.searched
     notas = next(c for c in trace.candidates if c.source == "notas")
@@ -327,7 +329,7 @@ async def test_lexical_candidates_revalidate_the_visibility(
     )
     settings = settings_for(tmp_path, monkeypatch, rag_min_score=0.0)
 
-    trace = await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, allow_private=False)  # type: ignore[arg-type]
+    trace = await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, level="public")  # type: ignore[arg-type]
 
     assert trace.chunks == []
     assert [c.dropped for c in trace.candidates] == ["fuente privada"]
@@ -358,7 +360,7 @@ async def test_rrf_and_the_similarity_of_lexical_only_candidates(
         "puerto 11211 memcached",
         settings,
         None,
-        allow_private=False,
+        level="public",
     )
 
     mem = next(c for c in trace.candidates if c.path == "mem")
@@ -379,10 +381,10 @@ async def test_the_margin_drops_what_is_far_from_the_best(
     )
 
     wide = settings_for(tmp_path, monkeypatch)
-    assert len(await retrieve(rag, "ftp", wide, None, allow_private=False)) == 2  # type: ignore[arg-type]
+    assert len(await retrieve(rag, "ftp", wide, None, level="public")) == 2  # type: ignore[arg-type]
 
     narrow = settings_for(tmp_path, monkeypatch, rag_score_margin=0.2)
-    trace = await trace_retrieval(rag, "ftp", narrow, None, allow_private=False)  # type: ignore[arg-type]
+    trace = await trace_retrieval(rag, "ftp", narrow, None, level="public")  # type: ignore[arg-type]
     assert [c.path for c in trace.chunks] == ["ftp"]
     assert next(c for c in trace.candidates if c.path == "smb").dropped == DROP_MARGIN
 
@@ -408,7 +410,7 @@ async def test_a_section_goes_once_in_file_order_but_sources_never_mix(
     }
     settings = settings_for(tmp_path, monkeypatch, env=env)
 
-    chunks = await retrieve(rag, "trozo", settings, None, allow_private=False)  # type: ignore[arg-type]
+    chunks = await retrieve(rag, "trozo", settings, None, level="public")  # type: ignore[arg-type]
 
     assert [(c.n, c.source, c.path) for c in chunks] == [
         (1, "hacktricks", "ftp"),
@@ -420,7 +422,7 @@ async def test_a_section_goes_once_in_file_order_but_sources_never_mix(
 
     # The budget counts the merged text: room for one fragment only, not for the merged one.
     tight = settings_for(tmp_path, monkeypatch, env=env, rag_max_tokens=34)
-    chunks = await retrieve(rag, "trozo", tight, None, allow_private=False)  # type: ignore[arg-type]
+    chunks = await retrieve(rag, "trozo", tight, None, level="public")  # type: ignore[arg-type]
     assert all(c.text != "primer trozo\n\nsegundo trozo" for c in chunks)
 
 
@@ -449,7 +451,7 @@ async def test_without_a_usable_lexical_index_the_search_is_semantic(
         await writer.close()
     settings = settings_for(tmp_path, monkeypatch)
 
-    trace = await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, allow_private=False)  # type: ignore[arg-type]
+    trace = await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, level="public")  # type: ignore[arg-type]
 
     assert [c.path for c in trace.chunks] == ["ftp"]
     assert all(c.lexical_rank is None for c in trace.candidates)
@@ -470,7 +472,7 @@ async def test_any_lexical_error_leaves_the_search_semantic(
     rag.lexical = FailingReader(tmp_path / "lexical.sqlite3")
     settings = settings_for(tmp_path, monkeypatch)
 
-    trace = await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, allow_private=False)  # type: ignore[arg-type]
+    trace = await trace_retrieval(rag, "¿vsftpd 2.3.4?", settings, None, level="public")  # type: ignore[arg-type]
 
     assert trace.lexical == "no disponible" and trace.anchors_found is None
     assert [c.path for c in trace.chunks] == ["ftp"]
@@ -591,7 +593,7 @@ async def test_eval_rag_opens_the_lexical_index(
 
     async with open_eval_rag(settings) as rag:
         assert rag.lexical is not None
-        chunks = await retrieve(rag, "¿vsftpd 2.3.4?", settings, None, allow_private=False)
+        chunks = await retrieve(rag, "¿vsftpd 2.3.4?", settings, None, level="public")
         assert rag_label(settings, chunks, lexical=True).startswith(
             "on (embeddinggemma:300m, umbral 0.30, léxico on"
         )

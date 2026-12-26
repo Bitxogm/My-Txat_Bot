@@ -10,6 +10,7 @@ from app.domain.feedback import (
     RecentCorrections,
     TurnCopy,
 )
+from app.domain.rag import ReplyUse
 
 
 class FeedbackRepository(Protocol):
@@ -29,6 +30,11 @@ class FeedbackRepository(Protocol):
 
     async def get_by_message(self, message_id: int) -> Feedback | None:
         """The rating of a reply, or None if it has none."""
+
+    async def replies_until(self, message_id: int) -> list[ReplyUse]:
+        """The replies of a message's conversation up to it (included), in order: what the
+        reply may quote, to know whether its correction may be sent."""
+        ...
 
     async def for_conversation(self, conversation_id: str) -> dict[int, Feedback]:
         """Ratings of a conversation's replies, by message id."""

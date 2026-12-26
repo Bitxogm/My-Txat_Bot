@@ -2,7 +2,8 @@
 
 Hybrid search: the semantic one embeds the message as before; the lexical one (FTS5) searches
 only the request, never the pasted content, and only the sources the configuration marks public
-right now. With private sources allowed, the corrections are also matched by text, in memory
+right now (plus the local ones, in their own index, if the model is local: ADR-029). Unless the
+request is public, the corrections are also matched by text, in memory
 from the database (no index on disk: ADR-028), as one more lexical list. The lists are fused with
 RRF, and the candidates go through the visibility and
 correction checks, the anchor filter, the similarity filter and the section merge before the
@@ -24,7 +25,7 @@ from app.adapters.rag.lexical import LexicalHit, LexicalReader
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.domain.context import text_tokens
-from app.domain.rag import CORRECTIONS_SOURCE, RagChunk
+from app.domain.rag import CORRECTIONS_SOURCE, RagChunk, Visibility, allowed
 from app.domain.rag_query import (
     LexicalQuery,
     anchors_in,
@@ -36,6 +37,7 @@ from app.ports.embeddings import Embedder
 from app.ports.feedback import FeedbackRepository
 from app.ports.vector_index import SearchHit, VectorIndex
 from app.rag.corrections import MAX_QUESTION_CHARS, correction_text, match_corrections
+from app.rag.visibility import EffectiveVisibility
 
 logger = logging.getLogger(__name__)
 
@@ -59,15 +61,6 @@ DROP_MIN_SCORE = "similitud < RAG_MIN_SCORE"
 DROP_MARGIN = "margen (RAG_SCORE_MARGIN)"
 DROP_TOP_K = "RAG_TOP_K"
 DROP_MAX_TOKENS = "RAG_MAX_TOKENS"
-
-
-def _visibility(hit: SearchHit, settings: Settings) -> str:
-    """The most restrictive of the index and the current configuration (a source changed to
-    private without reindexing is private already). Unknown sources are private."""
-    if hit.source == CORRECTIONS_SOURCE:
-        return "private"
-    configured = {s.name: s.visibility for s in settings.rag_source_list}.get(hit.source)
-    return "public" if configured == "public" and hit.visibility == "public" else "private"
 
 
 async def _correction(hit: SearchHit, feedback: FeedbackRepository) -> str | None:
@@ -94,6 +87,8 @@ class RagSearch(Protocol):
     index: VectorIndex
     embedder: Embedder
     lexical: LexicalReader | None
+    # The local sources' index: only used with level "local" (never opened otherwise).
+    lexical_local: LexicalReader | None
 
 
 @dataclass
@@ -127,7 +122,7 @@ class Candidate:
     dropped: str | None = None
     n: int | None = None
     hit: SearchHit | None = field(default=None, repr=False)
-    visibility: str = "private"
+    visibility: str = "local"
     body: str = field(default="", repr=False)
 
 
@@ -167,25 +162,24 @@ def _ordinal(fragment_id: str) -> int:
 
 async def _lexical_search(
     lexical: LexicalReader,
+    names: list[str],
     rag: RagSearch,
-    settings: Settings,
     query: LexicalQuery,
     limit: int,
 ) -> tuple[list[tuple[str, LexicalHit]], bool | None]:
-    """Lexical hits of the request in the sources public in the configuration now, best first,
-    and whether any anchor appears in them (None if no source could be searched).
+    """Lexical hits of the request in the sources `names` of an index, best first, and whether
+    any anchor appears in them (None if no source could be searched).
 
     A source whose lexical part was built at another commit than its vectors is skipped: it is
     searched only semantically until rag-index (spec "Índice léxico").
     """
-    public = [s.name for s in settings.rag_source_list if s.visibility == "public"]
-    if not public:
+    if not names:
         return [], None
     chroma = {s.source: s for s in await rag.index.sources()}
     versions = await lexical.versions()
     searchable = [
         name
-        for name in public
+        for name in names
         if name in chroma
         and name in versions
         and versions[name] == chroma[name].source_version
@@ -203,6 +197,37 @@ async def _lexical_search(
         if anchor_expr is not None and not found:
             found = bool(await lexical.search(name, anchor_expr, 1))
     hits.sort(key=lambda item: item[1].bm25)  # lower is better
+    return hits[:limit], found
+
+
+async def _lexical_searches(
+    rag: RagSearch, settings: Settings, query: LexicalQuery, limit: int, level: str
+) -> tuple[list[tuple[str, LexicalHit]], bool | None]:
+    """The search in the public index and, only with level "local", in the local one. One that
+    fails doesn't take the other down."""
+    indexes = [("public", rag.lexical)]
+    if allowed("local", level):
+        indexes.append(("local", rag.lexical_local))
+    hits: list[tuple[str, LexicalHit]] = []
+    found: bool | None = None
+    for visibility, lexical in indexes:
+        names = [s.name for s in settings.rag_source_list if s.visibility == visibility]
+        if lexical is None or not names:
+            continue
+        try:
+            some, anchored = await _lexical_search(lexical, names, rag, query, limit)
+        except Exception as exc:  # LexicalIndexError or anything else: semantic only
+            # Only the error's type: the terms are the user's message.
+            logger.warning(
+                "RAG: %s lexical search unavailable, semantic only (%s)",
+                visibility,
+                type(exc).__name__,
+            )
+            continue
+        hits.extend(some)
+        if anchored is not None:
+            found = bool(found) or anchored
+    hits.sort(key=lambda item: item[1].bm25)
     return hits[:limit], found
 
 
@@ -239,7 +264,7 @@ async def trace_retrieval(
     settings: Settings,
     feedback: FeedbackRepository | None,
     *,
-    allow_private: bool,
+    level: Visibility,
 ) -> RetrievalTrace:
     """Run the hybrid search and record every decision (``retrieve`` and ``rag-search``).
 
@@ -248,7 +273,7 @@ async def trace_retrieval(
         query: The user's message.
         settings: Configuration (sources, thresholds, limits).
         feedback: Ratings repository, to check and read the corrections (None: no corrections).
-        allow_private: Whether private sources may be sent.
+        level: The most restrictive visibility the model may see (``allowed``).
 
     Returns:
         The trace, with the fragments to send.
@@ -258,10 +283,9 @@ async def trace_retrieval(
             A failing lexical search never raises: it goes on semantic only.
     """
     trace = RetrievalTrace()
-    sources = [
-        s.name for s in settings.rag_source_list if allow_private or s.visibility == "public"
-    ]
-    if allow_private and feedback is not None:
+    sources = [s.name for s in settings.rag_source_list if allowed(s.visibility, level)]
+    with_corrections = allowed("private", level) and feedback is not None
+    if with_corrections:
         sources.append(CORRECTIONS_SOURCE)
     message = query.strip()
     text = message[:MAX_QUERY_CHARS]
@@ -281,23 +305,15 @@ async def trace_retrieval(
     trace.anchors = lexical_query.anchors
     lexical_hits: list[tuple[str, LexicalHit]] = []
     lexical_found: bool | None = None
-    if settings.rag_lexical and rag.lexical is not None:
-        try:
-            lexical_hits, lexical_found = await _lexical_search(
-                rag.lexical, rag, settings, lexical_query, limit
-            )
-            trace.lexical = "on" if lexical_found is not None else "no disponible"
-        except Exception as exc:  # LexicalIndexError or anything else: semantic only
-            # Only the error's type: the terms are the user's message.
-            logger.warning(
-                "RAG: lexical search unavailable, semantic only (%s)", type(exc).__name__
-            )
-            lexical_hits, lexical_found = [], None
-            trace.lexical = "no disponible"
+    if settings.rag_lexical and (rag.lexical or rag.lexical_local):
+        lexical_hits, lexical_found = await _lexical_searches(
+            rag, settings, lexical_query, limit, level
+        )
+        trace.lexical = "on" if lexical_found is not None else "no disponible"
     # Corrections by text: only when private sources may go; otherwise not even read.
     correction_ids: list[str] = []
     if (
-        allow_private
+        with_corrections
         and feedback is not None
         and settings.rag_lexical
         and settings.rag_corrections_lexical_max > 0
@@ -358,14 +374,18 @@ async def trace_retrieval(
     trace.candidates = ordered
 
     # Visibility and corrections: every candidate, the lexical-only ones too.
+    effective = EffectiveVisibility(settings, feedback)
     alive: list[Candidate] = []
     for candidate in ordered:
         hit = candidate.hit
         if hit is None:
             candidate.dropped = DROP_MISSING
             continue
-        candidate.visibility = _visibility(hit, settings)
-        if candidate.visibility == "private" and not allow_private:
+        if hit.source == CORRECTIONS_SOURCE:
+            candidate.visibility = await effective.correction(hit.path)
+        else:
+            candidate.visibility = effective.source(hit.source, hit.visibility)
+        if not allowed(candidate.visibility, level):
             candidate.dropped = DROP_PRIVATE
             continue
         body = hit.text
@@ -453,7 +473,7 @@ async def retrieve(
     settings: Settings,
     feedback: FeedbackRepository | None,
     *,
-    allow_private: bool,
+    level: Visibility,
 ) -> list[RagChunk]:
     """The fragments to send with a message, most relevant first and numbered from 1.
 
@@ -462,16 +482,14 @@ async def retrieve(
         query: The user's message.
         settings: Configuration (sources, thresholds, limits).
         feedback: Ratings repository, to check and read the corrections (None: no corrections).
-        allow_private: Whether private sources may be sent (a local model, or the cloud switch
-            on).
+        level: What the model may see: local (a local model), private (a cloud one with the
+            switch on) or public.
 
     Returns:
         The fragments, with their text; empty if none passes or anything fails.
     """
     try:
-        return (
-            await trace_retrieval(rag, query, settings, feedback, allow_private=allow_private)
-        ).chunks
+        return (await trace_retrieval(rag, query, settings, feedback, level=level)).chunks
     except AppError as exc:
         logger.warning("RAG: no fragments for this message (%s)", exc.message)
     except Exception as exc:  # the chat never breaks because of the RAG

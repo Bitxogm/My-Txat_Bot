@@ -47,6 +47,7 @@ from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.feedback import FeedbackRepository
 from app.ports.memories import AppSettingsRepository
+from app.rag.visibility import EffectiveVisibility
 
 router = APIRouter(tags=["feedback"])
 
@@ -390,9 +391,19 @@ def export_line(f: Feedback) -> str:
     response_class=Response,
     responses={200: {"content": {"application/x-ndjson": {}}}},
 )
-async def export_feedback(repo: Repo, filters: Filters) -> Response:
-    """Every matching rating as JSONL, oldest first, as a file download."""
-    lines = [export_line(f) for f in await repo.export(filters)]
+async def export_feedback(
+    repo: Repo,
+    filters: Filters,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    exclude_local: bool = False,
+) -> Response:
+    """Every matching rating as JSONL, oldest first, as a file download. ``exclude_local``
+    leaves out the ones that may quote a local source (docs/feedback-export.md)."""
+    ratings = await repo.export(filters)
+    if exclude_local:
+        visibility = EffectiveVisibility(settings, repo)
+        ratings = [f for f in ratings if await visibility.correction(str(f.message_id)) != "local"]
+    lines = [export_line(f) for f in ratings]
     body = "".join(f"{line}\n" for line in lines)
     filename = f"txat-feedback-{datetime.now(UTC).date().isoformat()}.jsonl"
     return Response(

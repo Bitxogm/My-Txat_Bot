@@ -646,7 +646,7 @@ def rag_search(
     async def run() -> RetrievalTrace:
         async with open_eval_rag(settings) as rag:
             # Public sources only, like the battery: the corrections are never searched.
-            return await trace_retrieval(rag, question, settings, None, allow_private=False)
+            return await trace_retrieval(rag, question, settings, None, level="public")
 
     try:
         trace = asyncio.run(run())

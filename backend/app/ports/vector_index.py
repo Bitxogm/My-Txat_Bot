@@ -3,9 +3,9 @@
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Protocol
 
-Visibility = Literal["public", "private"]
+from app.domain.rag import Visibility
 
 
 class IndexModelMismatchError(Exception):

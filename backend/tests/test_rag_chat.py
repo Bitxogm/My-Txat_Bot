@@ -104,6 +104,7 @@ def rag(index: ChromaVectorIndex, lexical: LexicalReader) -> SimpleNamespace:
         embedder=FakeEmbedder(MODEL),
         corrections=SimpleNamespace(schedule=lambda: None),
         lexical=lexical,
+        lexical_local=None,
     )
 
 
@@ -208,16 +209,16 @@ async def test_threshold_top_k_and_token_budget(
     feedback = SqliteFeedbackRepository(db)
     settings = rag_settings(tmp_path, monkeypatch, rag_min_score=0.3)
 
-    chunks = await retrieve(rag, "ftp", settings, feedback, allow_private=True)  # type: ignore[arg-type]
+    chunks = await retrieve(rag, "ftp", settings, feedback, level="local")  # type: ignore[arg-type]
     assert [(c.n, c.path) for c in chunks] == [(1, "ftp"), (2, "smb")]
     assert chunks[0].url == "https://book.test/en/ftp.html"
 
     settings = rag_settings(tmp_path, monkeypatch, rag_min_score=0.3, rag_top_k=1)
-    assert len(await retrieve(rag, "ftp", settings, feedback, allow_private=True)) == 1  # type: ignore[arg-type]
+    assert len(await retrieve(rag, "ftp", settings, feedback, level="local")) == 1  # type: ignore[arg-type]
 
     # Room for the first fragment only: the second is skipped.
     settings = rag_settings(tmp_path, monkeypatch, rag_min_score=0.3, rag_max_tokens=50)
-    assert [c.path for c in await retrieve(rag, "ftp", settings, feedback, allow_private=True)] == [  # type: ignore[arg-type]
+    assert [c.path for c in await retrieve(rag, "ftp", settings, feedback, level="local")] == [  # type: ignore[arg-type]
         "ftp"
     ]
 
@@ -228,8 +229,8 @@ async def test_a_source_configured_private_is_private_whatever_the_index_says(
     settings = rag_settings(tmp_path, monkeypatch, visibility="private", rag_min_score=0.3)
     feedback = SqliteFeedbackRepository(db)
 
-    assert await retrieve(rag, "ftp", settings, feedback, allow_private=False) == []  # type: ignore[arg-type]
-    chunks = await retrieve(rag, "ftp", settings, feedback, allow_private=True)  # type: ignore[arg-type]
+    assert await retrieve(rag, "ftp", settings, feedback, level="public") == []  # type: ignore[arg-type]
+    chunks = await retrieve(rag, "ftp", settings, feedback, level="local")  # type: ignore[arg-type]
     assert {c.visibility for c in chunks} == {"private"}
     assert {c.url for c in chunks} == {""}
 
@@ -245,9 +246,7 @@ async def test_a_failing_embedder_gives_no_fragments(
     rag.embedder.embed_query = broken  # type: ignore[method-assign]
     settings = rag_settings(tmp_path, monkeypatch)
 
-    assert (
-        await retrieve(rag, "ftp", settings, SqliteFeedbackRepository(db), allow_private=True) == []
-    )  # type: ignore[arg-type]
+    assert await retrieve(rag, "ftp", settings, SqliteFeedbackRepository(db), level="local") == []  # type: ignore[arg-type]
 
 
 # --- the chat --------------------------------------------------------------------------------

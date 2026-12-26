@@ -9,6 +9,7 @@ is too long and never cutting a code block unless the block alone is too long.
 import re
 import unicodedata
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import quote
 
 # ~600 tokens at the 3 chars/token estimate of domain/context.py.
@@ -405,6 +406,53 @@ class RagChunk:
 
 CORRECTIONS_SOURCE = "corrections"
 
+# From least to most restrictive (docs/specs/rag-sources.md, ADR-029). As the visibility of a
+# source: public goes to any model; private, to cloud ones only with the user's switch; local,
+# never to a cloud model. As the level of a request, the most restrictive one it may use.
+Visibility = Literal["public", "private", "local"]
+_ORDER: dict[str, int] = {"public": 0, "private": 1, "local": 2}
+
+
+def strictest(*visibilities: str) -> Visibility:
+    """The most restrictive of some visibilities. Anything unknown ("" included) is local.
+
+    Args:
+        *visibilities: Values from the index, the configuration or a stored reply.
+
+    Returns:
+        The one that applies; "public" only if all of them are.
+    """
+    rank = max((_ORDER.get(v, 2) for v in visibilities), default=2)
+    return "public" if rank == 0 else "private" if rank == 1 else "local"
+
+
+def allowed(visibility: str, level: str) -> bool:
+    """The only rule of what a request may use, failing closed.
+
+    Args:
+        visibility: Of the source, the fragment or the reply; unknown counts as local.
+        level: Of the request: public (cloud model), private (cloud with the switch on) or
+            local (local model); unknown counts as public.
+
+    Returns:
+        Whether it may be sent.
+    """
+    return _ORDER.get(visibility, 2) <= _ORDER.get(level, 0)
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyUse:
+    """What tells whether an earlier reply may be sent: its model and its fragments.
+
+    Attributes:
+        model: Model that wrote it, or None if it wasn't recorded.
+        chunks: Fragments it was sent; None if they weren't recorded (before the RAG).
+    """
+
+    model: str | None
+    chunks: tuple[RagChunk, ...] | None
+
+
 # The citation format is asked for before the block, after it (closest to the message) and in
 # the base layer's reminder, because small models follow the last block they read. Both notes
 # are part of BASE_PROMPT_VERSION (docs/specs/rag-hybrid.md, Citas; ADR-028).
@@ -446,11 +494,6 @@ def _label(chunk: RagChunk) -> str:
 PRIVATE_REPLY_OMITTED = (
     "[Respuesta omitida: se escribió con tus fuentes privadas, que no se envían a este modelo.]"
 )
-
-
-def used_private_sources(chunks: "tuple[RagChunk, ...] | None") -> bool:
-    """Whether a reply was written with private fragments (it may quote them)."""
-    return any(c.visibility != "public" for c in chunks or ())
 
 
 def format_fragments_block(chunks: list[RagChunk], user_text: str) -> str:

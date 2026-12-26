@@ -168,7 +168,7 @@ def test_format_and_label(monkeypatch: pytest.MonkeyPatch) -> None:
 
     loaded = source_settings(monkeypatch, FORMAT="gtfobins", LABEL="GTFOBins")
     assert loaded.rag_source_list[0].format == "gtfobins"
-    assert loaded.rag_source_labels == {"gtfobins": "GTFOBins"}
+    assert loaded.rag_sources_by_name["gtfobins"].label == "GTFOBins"
 
 
 @pytest.mark.parametrize(

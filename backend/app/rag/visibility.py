@@ -1,0 +1,97 @@
+"""Effective visibility of what is already stored (docs/specs/rag-sources.md, ADR-029).
+
+A stored visibility is only a floor: each request takes the most restrictive of it and the
+current configuration, so a source changed to ``local`` stops leaving at once, also through the
+replies and corrections written while it was ``private``.
+"""
+
+from collections.abc import Iterable
+
+from app.core.config import Settings, is_ollama_cloud_model
+from app.domain.rag import CORRECTIONS_SOURCE, RagChunk, ReplyUse, Visibility, strictest
+from app.ports.feedback import FeedbackRepository
+
+
+class EffectiveVisibility:
+    """Visibility of sources, corrections and replies for one request (it caches the corrections,
+    so it must not outlive the request)."""
+
+    def __init__(self, settings: Settings, feedback: FeedbackRepository | None) -> None:
+        self._settings = settings
+        self._feedback = feedback
+        self._configured = {s.name: s.visibility for s in settings.rag_source_list}
+        self._corrections: dict[str, Visibility] = {}
+
+    def source(self, name: str, stored: str) -> Visibility:
+        """Of a fragment of a folder source; one no longer configured is local.
+
+        Args:
+            name: Source name.
+            stored: Visibility in the index or in the stored reply.
+
+        Returns:
+            The most restrictive of the stored one and the current configuration.
+        """
+        return strictest(stored, self._configured.get(name, "local"))
+
+    async def correction(self, message_id: str) -> Visibility:
+        """Of a correction: at least private, and what the reply it corrects may quote.
+
+        Args:
+            message_id: Id of the rated message (the ``path`` of its fragment).
+
+        Returns:
+            Its visibility; local if the rating is gone (it can't be checked any more).
+        """
+        if message_id not in self._corrections:
+            # Closed while it is being worked out, so a cycle can't recurse for ever.
+            self._corrections[message_id] = "local"
+            self._corrections[message_id] = await self._correction(message_id)
+        return self._corrections[message_id]
+
+    async def _correction(self, message_id: str) -> Visibility:
+        if self._feedback is None or not message_id.isdecimal():
+            return "local"
+        rating = await self._feedback.get_by_message(int(message_id))
+        if rating is None:
+            return "local"
+        replies = await self.replies(await self._feedback.replies_until(int(message_id)))
+        rated = [await self.chunk(c) for c in rating.turn.rag_chunks or ()]
+        return strictest("private", *replies[-1:], *rated)
+
+    async def chunk(self, chunk: RagChunk) -> Visibility:
+        """Of a fragment stored with a reply."""
+        if chunk.source == CORRECTIONS_SOURCE:
+            return strictest(chunk.visibility, await self.correction(chunk.path))
+        return self.source(chunk.source, chunk.visibility)
+
+    async def replies(self, replies: Iterable[ReplyUse]) -> list[Visibility]:
+        """Of each reply of a conversation, given in order.
+
+        A reply may quote its own fragments and also the earlier replies its model was sent: a
+        summary of an answer about a writeup has no fragments, but still tells the writeup. Only
+        a cloud model never saw them (it got PRIVATE_REPLY_OMITTED instead).
+
+        Args:
+            replies: Every reply of the conversation up to the one that matters.
+
+        Returns:
+            Their visibilities, in the same order.
+        """
+        result: list[Visibility] = []
+        carried: Visibility = "public"
+        for reply in replies:
+            own = [await self.chunk(c) for c in reply.chunks or ()]
+            seen = "public" if self._ran_in_the_cloud(reply.model) else carried
+            visibility = strictest(seen, *own)
+            carried = strictest(carried, visibility)
+            result.append(visibility)
+        return result
+
+    def _ran_in_the_cloud(self, model: str | None) -> bool:
+        # Not is_local_model: a remote OLLAMA_BASE_URL today doesn't tell where the model of an
+        # older reply ran. Only what is a cloud model by itself counts.
+        if model is None:
+            return False
+        provider = self._settings.provider_for(model)
+        return not provider.local if provider is not None else is_ollama_cloud_model(model)

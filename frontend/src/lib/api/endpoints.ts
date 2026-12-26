@@ -126,7 +126,7 @@ export function parseSources(value: unknown): RagSource[] {
         n: s.n,
         source: asString(s.source) ?? '',
         label: asString(s.label) ?? asString(s.source) ?? '',
-        visibility: asString(s.visibility) ?? 'private',
+        visibility: asString(s.visibility) ?? 'local',
         path: asString(s.path) ?? '',
         heading: asString(s.heading) ?? '',
         url: asString(s.url) ?? '',
