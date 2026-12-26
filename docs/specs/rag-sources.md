@@ -143,19 +143,25 @@ Además:
       árbol;
     - 256 KB como mucho antes de parsear, y un límite de profundidad.
   - **Esquema estricto**:
-    - `functions` es un mapa con claves de una lista blanca de funciones de GTFOBins (`shell`,
-      `command`, `reverse-shell`, `file-read`, `file-write`, `upload`, `download`, `library-load`,
-      `sudo`, `suid`, `capabilities`, `limited-suid`…);
-    - cada valor es una lista de mapas con `code`/`comment` (cadenas), `contexts` e
-      `inherit`/`from`;
-    - lo demás se ignora, y cada binario tiene un tope de caracteres.
+    - `functions` es un mapa con claves de una lista blanca, la del commit fijado: `shell`,
+      `command`, `reverse-shell`, `bind-shell`, `file-read`, `file-write`, `upload`, `download`,
+      `library-load`, `privilege-escalation` e `inherit`;
+    - cada valor es una lista de mapas con `code`/`comment` (cadenas), `contexts` y `from`;
+    - `contexts` admite `unprivileged`, `sudo`, `suid` y `capabilities`, cada uno con su variante
+      opcional (`code`, `comment` y la lista de capabilities);
+    - una entrada puede ser solo un `alias` de otra (20 de 478), y se convierte en una línea que
+      apunta a ella;
+    - lo demás se ignora, y cada binario tiene un tope de 20 000 caracteres.
   - Lo convierte en `# <binario>` y una sección `## <función>` por cada función. Cada sección lleva:
     - sus bloques de código;
     - el comentario;
     - los contextos (`sudo`, `suid`, `unprivileged`);
     - `from` como texto ("hereda de python").
 
-    Los encabezados solo salen de la lista blanca, nunca de claves arbitrarias del YAML.
+    Los encabezados solo salen de la lista blanca, nunca de claves arbitrarias del YAML ni del
+    texto de un comentario. Cada sección empieza con una frase propia que dice para qué sirve la
+    función. Además de ayudar a la búsqueda, evita que el troceador junte los comandos de una línea
+    (menos de 80 caracteres) con la función siguiente.
   - La URL se construye con `{path}` = nombre del binario.
   - Un YAML que no cumple el esquema se ignora con un aviso, sin romper el indexado.
 - **`man`**:
@@ -301,7 +307,7 @@ Añado P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes*
 
 | Id | Fuente | Pregunta orientativa | `cites:` |
 | --- | --- | --- | --- |
-| P21 | GTFOBins | Escapar de una shell restringida con `vim` o `less` (`:!/bin/sh`, `!sh`) | `gtfobins/vim` |
+| P21 | GTFOBins | Escapar de una shell restringida con `vim` o `less` (`:!/bin/sh`, `!sh`) | `gtfobins/vim?` (la shell de `vim` está en `vi`, de quien hereda) |
 | P22 | WSTG | Cómo probar un IDOR / referencia directa insegura | `wstg/.*IDOR\|Insecure_Direct_Object` |
 | P23 | MASTG | Comprobar en Android si una app guarda datos sensibles en `SharedPreferences` | `mastg/.*(STORAGE\|SharedPreferences)` |
 | P24 | man | Qué hace el flag `-Pn` de nmap, o `--min-rate` | `man/nmap` |
@@ -335,7 +341,7 @@ Añado P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes*
 | Fuente | Markdown o texto | Fragmentos (aprox.) |
 | --- | --- | --- |
 | HackTricks (hoy) | ~30 MB | 18 758 |
-| GTFOBins | ~1 MB, 478 binarios | ~1 500 |
+| GTFOBins | 478 binarios | 773 (medido) |
 | WSTG | ~2 MB, 185 ficheros | ~1 200 |
 | MASTG (carpetas elegidas) | ~2,3 MB de ~3,6 MB | ~1 400 |
 | man (25 páginas) | ~1 MB | ~400 |

@@ -36,7 +36,7 @@ uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md [--only 1 
 uv run python -m app.cli eval --list-models                            # ids de modelos de todos los proveedores
 uv run python -m app.cli rag-search "<pregunta>" [--lexical on|off]  # RAG: candidatos y por qué pasan o caen (backend parado; --show-text para ver el texto)
 uv run python -m app.cli rag-index [--source X]   # RAG: reconstruye las fuentes y las correcciones (rag-update: solo lo cambiado). Con el backend parado: cerrojo data/rag/chroma.lock
-../scripts/rag-fetch-hacktricks.sh                # en el host: HackTricks (solo markdown) al commit fijado, en data/rag/sources
+../scripts/rag-fetch.sh hacktricks|gtfobins       # en el host: baja una fuente pública al commit fijado, en data/rag/sources (después, rag-update)
 
 # frontend (desde frontend/)
 npm run dev                             # :5173, proxy /api -> VITE_DEV_BACKEND_URL (def. :8000)
