@@ -86,7 +86,7 @@ HELP
   if [[ -f "$DEST/rag-index.tar.gz" ]]; then
     cat >&2 <<HELP
   4b. Restaurar el índice del RAG (con el backend parado):
-       rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal && tar -C data/rag -xzf "$DEST/rag-index.tar.gz"
+       rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 && tar -C data/rag -xzf "$DEST/rag-index.tar.gz"
 HELP
   fi
   cat >&2 <<HELP
