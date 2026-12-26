@@ -45,7 +45,10 @@ functions:
 
 def chunks(binary: str, text: str) -> dict[str, str]:
     markdown = gtfobins_markdown(binary, text)
-    return {c.heading: c.text for c in chunk_markdown(markdown, source="gtfobins", path=binary)}
+    return {
+        c.heading: c.text
+        for c in chunk_markdown(markdown, source="gtfobins", path=binary, clean=False)
+    }
 
 
 def test_an_entry_becomes_one_section_per_function() -> None:

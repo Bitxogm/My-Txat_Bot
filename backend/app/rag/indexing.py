@@ -100,7 +100,9 @@ def _fragments(source: RagSourceConfig, file: MarkdownFile, version: str) -> lis
             file_sha256=file.sha256,
             source_version=version,
         )
-        for chunk in chunk_markdown(file.text, source=source.name, path=file.path)
+        for chunk in chunk_markdown(
+            file.text, source=source.name, path=file.path, clean=source.format == "markdown"
+        )
     ]
 
 

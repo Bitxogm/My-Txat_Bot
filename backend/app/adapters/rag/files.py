@@ -6,7 +6,8 @@ as a public source), reads only regular files up to a size limit and opens each 
 O_NOFOLLOW, so a file swapped for a link between the check and the read is refused too.
 
 Every loader yields markdown for the same chunker: ``markdown`` reads ``*.md``, ``gtfobins``
-converts the YAML entries (adapters/rag/gtfobins.py).
+converts the YAML entries (adapters/rag/gtfobins.py) and ``man`` the rendered pages
+(adapters/rag/manpages.py).
 
 Synchronous file I/O: callers run it off the event loop (``asyncio.to_thread``).
 """
@@ -25,6 +26,7 @@ from app.adapters.rag.gtfobins import (
     GtfobinsError,
     gtfobins_markdown,
 )
+from app.adapters.rag.manpages import MAN_NAME, ManPageError, man_markdown
 from app.core.config import RagFormat
 from app.domain.rag import strip_front_matter
 
@@ -42,7 +44,8 @@ class MarkdownFile:
     """One file of a source, as markdown.
 
     Attributes:
-        path: Path relative to the source folder, with ``/`` (gtfobins: the binary's name).
+        path: Path relative to the source folder, with ``/`` (gtfobins and man:
+            the binary or tool).
         text: Content, decoded as UTF-8 (invalid bytes replaced) and converted by its loader.
         sha256: Hash to detect changes in ``rag-update``: of the raw bytes, or of the converted
             text when the loader changed it (so a better loader reindexes the file too).
@@ -169,52 +172,76 @@ def iter_markdown_files(folder: Path) -> Iterator[MarkdownFile]:
         )
 
 
-def iter_gtfobins_files(folder: Path) -> Iterator[MarkdownFile]:
-    """Every GTFOBins entry of a resolved ``_gtfobins`` folder, by binary name, as markdown.
+def _iter_converted(
+    folder: Path,
+    name_of: Callable[[str], str | None],
+    convert: Callable[[str, str], str],
+    max_bytes: int,
+) -> Iterator[MarkdownFile]:
+    """Files right in the folder (no subfolders) that a loader converts, by name.
 
-    Entries have no extension (``.md`` in older commits). Only the files right in the folder are
-    read, with the same rules as :func:`iter_markdown_files`; the ones with an unexpected name or
-    content are left out (logged, without content).
+    Same reading rules as :func:`iter_markdown_files`. The ones with an unexpected name or content
+    are left out (logged, without content).
 
     Args:
         folder: The folder returned by :func:`resolve_source_dir`.
-
-    Yields:
-        The converted entries.
+        name_of: Entry name of a file name, or None if it isn't valid.
+        convert: Markdown of an entry (name, text); raises GtfobinsError or ManPageError.
+        max_bytes: Size limit of each file.
     """
     skipped: list[str] = []
     seen: set[str] = set()
     dir_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        for name in sorted(os.listdir(dir_fd)):
-            if name.startswith("."):
+        for filename in sorted(os.listdir(dir_fd)):
+            if filename.startswith("."):
                 continue
-            binary = name.removesuffix(".md")
-            if not BINARY_NAME.fullmatch(binary) or binary in seen:
+            name = name_of(filename)
+            if name is None or name in seen:
                 skipped.append("nombre no válido o repetido")
                 continue
-            data = _read_regular(name, dir_fd, MAX_YAML_BYTES)
+            data = _read_regular(filename, dir_fd, max_bytes)
             if data is None:
-                skipped.append(f"{binary}: enlace, no regular o > 256 KB")
+                skipped.append(f"{name}: enlace, no regular o > {max_bytes // 1024} KB")
                 continue
             try:
-                text = gtfobins_markdown(binary, data.decode("utf-8", errors="replace"))
-            except GtfobinsError as exc:
-                skipped.append(f"{binary}: {exc}")
+                text = convert(name, data.decode("utf-8", errors="replace"))
+            except (GtfobinsError, ManPageError) as exc:
+                skipped.append(f"{name}: {exc}")
                 continue
-            seen.add(binary)
-            yield MarkdownFile(path=binary, text=text, sha256=_sha256(text.encode()))
+            seen.add(name)
+            yield MarkdownFile(path=name, text=text, sha256=_sha256(text.encode()))
     finally:
         os.close(dir_fd)
     if skipped:
-        logger.warning(
-            "RAG source: %d GTFOBins entries skipped (%s)", len(skipped), "; ".join(skipped[:10])
-        )
+        logger.warning("RAG source: %d entries skipped (%s)", len(skipped), "; ".join(skipped[:10]))
+
+
+def _gtfobins_name(filename: str) -> str | None:
+    # No extension; ".md" in older commits.
+    name = filename.removesuffix(".md")
+    return name if BINARY_NAME.fullmatch(name) else None
+
+
+def _man_name(filename: str) -> str | None:
+    name = filename.removesuffix(".txt")
+    return name if name != filename and MAN_NAME.fullmatch(name) else None
+
+
+def iter_gtfobins_files(folder: Path) -> Iterator[MarkdownFile]:
+    """Every GTFOBins entry of a resolved ``_gtfobins`` folder, by binary, as markdown."""
+    return _iter_converted(folder, _gtfobins_name, gtfobins_markdown, MAX_YAML_BYTES)
+
+
+def iter_man_files(folder: Path) -> Iterator[MarkdownFile]:
+    """Every rendered man page (``<tool>.txt``) of a resolved folder, by tool, as markdown."""
+    return _iter_converted(folder, _man_name, man_markdown, MAX_FILE_BYTES)
 
 
 _LOADERS: dict[RagFormat, Callable[[Path], Iterator[MarkdownFile]]] = {
     "markdown": iter_markdown_files,
     "gtfobins": iter_gtfobins_files,
+    "man": iter_man_files,
 }
 
 

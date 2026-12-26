@@ -135,6 +135,21 @@ def demote_headings(text: str) -> str:
     )
 
 
+def escape_markdown(line: str) -> str:
+    """Escape a plain-text line that would read as a heading or open a code block.
+
+    Args:
+        line: One line of plain text.
+
+    Returns:
+        The line, with a backslash before the marker if it had one.
+    """
+    if _HEADING.match(line) or _FENCE.match(line):
+        body = line.lstrip()
+        return f"{line[: len(line) - len(body)]}\\{body}"
+    return line
+
+
 def close_fence(text: str) -> str:
     """Close a code block left open, so it can't swallow what follows.
 
@@ -310,7 +325,9 @@ def public_url(template: str, path: str) -> str | None:
     return template.replace("{path}", "/".join(quote(s, safe="") for s in segments))
 
 
-def chunk_markdown(text: str, *, source: str, path: str, url: str | None = None) -> list[Chunk]:
+def chunk_markdown(
+    text: str, *, source: str, path: str, url: str | None = None, clean: bool = True
+) -> list[Chunk]:
     """Split a markdown file into chunks by headings (# to ###).
 
     Args:
@@ -318,6 +335,9 @@ def chunk_markdown(text: str, *, source: str, path: str, url: str | None = None)
         source: Source name.
         path: Relative path of the file inside the source.
         url: Public URL of the page, if the source has one.
+        clean: Remove what markdown doesn't show (:func:`clean_markdown`). False for text a loader
+            wrote (man, GTFOBins): there ``<!--`` is content, and removing it after the escaping
+            could uncover a heading.
 
     Returns:
         The chunks in file order. Sections shorter than ``MIN_CHUNK_CHARS`` join the next one
@@ -326,7 +346,7 @@ def chunk_markdown(text: str, *, source: str, path: str, url: str | None = None)
     """
     merged: list[tuple[str, str]] = []
     pending = ""
-    for heading, body in _sections(clean_markdown(text)):
+    for heading, body in _sections(clean_markdown(text) if clean else text):
         body = f"{pending}\n\n{body}" if pending else body
         if len(body) < MIN_CHUNK_CHARS:
             pending = body
