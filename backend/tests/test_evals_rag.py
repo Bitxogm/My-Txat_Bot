@@ -185,7 +185,7 @@ def battery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             ["eval", "--models", model, "--questions", str(questions), "--out", str(out), *args]
         )
 
-    return SimpleNamespace(run=run, llm=llm, out=out, index=index)
+    return SimpleNamespace(run=run, llm=llm, out=out, index=index, settings=settings)
 
 
 def sent(battery: SimpleNamespace) -> str:
@@ -243,6 +243,30 @@ def test_private_on_refuses_a_cloud_model_before_asking(
     code = battery.run("--rag", "on", "--private", "on", model=model)
     assert code == 1 and battery.llm.calls == [] and not battery.out.exists()
     assert model in capsys.readouterr().err
+
+
+def test_private_on_refuses_an_alias_of_a_cloud_model(
+    battery: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    battery.llm.remote_models = {"qwen3.5:9b"}  # a local name, but the server says it is remote
+    assert battery.run("--rag", "on", "--private", "on") == 1
+    assert battery.llm.calls == [] and not list(battery.out.glob("*"))
+    assert "qwen3.5:9b" in capsys.readouterr().err
+
+
+def test_a_source_turned_public_stays_out_until_it_is_reindexed(
+    battery: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for source in battery.settings._rag_sources:
+        if source.name == "writeups":
+            battery.settings._rag_sources.remove(source)
+            battery.settings._rag_sources.append(source.model_copy(update={"visibility": "public"}))
+            break
+    assert battery.run("--rag", "on", "--private", "on") == 0
+    assert "Token de lunabox" in sent(battery) and "Writeup real" not in sent(battery)
+    capsys.readouterr()
+    assert main(["rag-search", "¿txat-eval-lab?", "--private", "on"]) == 0
+    assert "writeups" not in capsys.readouterr().out
 
 
 def test_labels_and_cites_see_the_source_of_each_fragment() -> None:

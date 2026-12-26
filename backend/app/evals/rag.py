@@ -10,7 +10,7 @@ as ``rag-index``, so ``eval --rag on`` runs with the backend stopped.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +23,7 @@ from app.adapters.rag.lexical import LexicalIndexError, LexicalReader
 from app.adapters.rag.lock import IndexLock
 from app.core.config import Settings
 from app.domain.rag import RagChunk
-from app.ports.vector_index import VectorIndex
+from app.ports.vector_index import IndexedFragment, SearchHit, SourceIndexInfo, VectorIndex
 
 # Source name of evals/fixtures/writeups, indexed only to measure.
 EVAL_FIXTURE = "evalfixture"
@@ -33,11 +33,45 @@ class EvalRagError(Exception):
     """The battery can't use the index (no valid folder, busy, or no public source)."""
 
 
+class BatteryIndex:
+    """The index as a run sees it: only what was indexed as public, and the fixture.
+
+    ``eval_settings`` already leaves out the other sources, but by the current configuration: one
+    changed to public and not reindexed yet still has its fragments stored as ``local``, and a
+    search with level ``local`` would take them.
+    """
+
+    def __init__(self, index: VectorIndex) -> None:
+        self._index = index
+
+    async def sources(self) -> list[SourceIndexInfo]:
+        """Every source in the index."""
+        return await self._index.sources()
+
+    async def search(
+        self, sources: Sequence[str], embed_model: str, vector: Sequence[float], *, limit: int
+    ) -> list[SearchHit]:
+        """The nearest fragments the battery may use."""
+        hits = await self._index.search(sources, embed_model, vector, limit=limit)
+        return [h for h in hits if _usable(h.source, h.visibility)]
+
+    async def fragments(
+        self, source: str, embed_model: str, ids: Sequence[str]
+    ) -> list[IndexedFragment]:
+        """Those of the given ids the battery may use."""
+        found = await self._index.fragments(source, embed_model, ids)
+        return [f for f in found if _usable(source, f.visibility)]
+
+
+def _usable(source: str, visibility: str) -> bool:
+    return source == EVAL_FIXTURE or visibility == "public"
+
+
 @dataclass
 class EvalRag:
     """The index, the embedder and the lexical reader the battery searches (a ``RagSearch``)."""
 
-    index: VectorIndex
+    index: BatteryIndex
     embedder: OllamaEmbedder
     # None: RAG_LEXICAL=false or the lexical index can't be read (semantic only).
     lexical: LexicalReader | None = None
@@ -103,7 +137,7 @@ async def open_eval_rag(settings: Settings, *, private: bool = False) -> AsyncIt
             lexical = await _open_lexical(settings, settings.rag_lexical_path)
             if private:
                 lexical_local = await _open_lexical(settings, settings.rag_local_lexical_path)
-            yield EvalRag(index, embedder, lexical, lexical_local)
+            yield EvalRag(BatteryIndex(index), embedder, lexical, lexical_local)
     finally:
         for reader in (lexical, lexical_local):
             if reader is not None:

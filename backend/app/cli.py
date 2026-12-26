@@ -425,6 +425,13 @@ def run_evals(
         llm, clients = build_llm_provider(settings, think=think_flag)
         runs: list[tuple[str, bool | None, RunInfo, list[Result]]] = []
         try:
+            # The name isn't enough: an Ollama alias of a cloud model looks local.
+            if private and (remote := [m for m in models if await llm.is_remote(m)]):
+                sys.stderr.write(
+                    "--private on: solo con modelos locales. Van a la nube, o no se puede"
+                    f" comprobar: {', '.join(remote)}\n"
+                )
+                return runs
             # Checked before asking anything: an unknown model or a provider that is down is
             # skipped with a warning instead of failing all its questions.
             try:
