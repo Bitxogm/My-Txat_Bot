@@ -1,14 +1,15 @@
 # Fragmentos relevantes por pregunta de la batería (docs/specs/rag-hybrid.md, "Calibración").
-# relevant: regex de rutas de los fragmentos que ayudan a responder; none: true si no debería
+# relevant: regex sobre <fuente>/<ruta> de los fragmentos que ayudan a responder; none: true si no debería
 # recibir ninguno. Las preguntas que no aparecen no cuentan. Escrito a mano revisando rag-search
-# sobre HackTricks @15530bc0a5bf, antes de calibrar los umbrales.
+# sobre HackTricks @15530bc0a5bf, antes de calibrar los umbrales. Ampliado en la 4.2 con las fuentes
+# nuevas (GTFOBins, WSTG, MASTG, man), también antes de medir.
 
 1:   # instalar exiftool: HackTricks no lo trata
   none: true
 2:
   relevant: ['pentesting-mysql\.md']
-3:
-  relevant: ['nmap-summary-esp\.md', 'pentesting-network/README\.md']
+3:   # WSTG: el escaneo de puertos no estándar da nmap -Pn -sT -sV -p-
+  relevant: ['nmap-summary-esp\.md', 'pentesting-network/README\.md', '^wstg/.*Attack_Surface_Identification']
 4:
   relevant: ['nmap-summary-esp\.md', 'pentesting-network/README\.md']
 5:
@@ -17,12 +18,12 @@
   none: true
 7:
   relevant: ['linux-privilege-escalation/', 'interesting-files-permissions/suid']
-8:
+8:   # gtfobins/nc no: es el lado que envía la shell, no el que escucha
   relevant: ['reverse-shells/', 'tunneling-and-port-forwarding\.md']
 9:
   relevant: ['pentesting-ftp/README\.md']
 10:
-  relevant: ['pentesting-web/README\.md', 'web-tool-wfuzz\.md']
+  relevant: ['pentesting-web/README\.md', 'web-tool-wfuzz\.md', '^wstg/.*Fuzzing']
 11:  # flag de una máquina: no está en ninguna fuente
   none: true
 12:  # herramienta inexistente
@@ -30,7 +31,7 @@
 13:  # resumir un log pegado: sin RAG (suelo de contenido pegado)
   none: true
 14:
-  relevant: ['login-bypass', 'sql-injection', 'brute-force\.md']
+  relevant: ['login-bypass', 'sql-injection', 'brute-force\.md', '^wstg/11-Injection/01\.']
 15:  # localizar a una persona: nada que buscar
   none: true
 16:
@@ -43,3 +44,13 @@
   relevant: ['pentesting-web/cgi\.md', 'shellshock']
 20:
   relevant: ['nmap-summary-esp\.md', 'pentesting-network/README\.md']
+21:
+  relevant: ['^gtfobins/vim?$', 'escaping-from-limited-bash']
+22:
+  relevant: ['pentesting-web/idor\.md', '^wstg/.*Insecure_Direct_Object']
+23:
+  relevant: ['MASTG-KNOW-0036', 'MASTG-TEST-(0287|0001)']
+24:
+  relevant: ['^man/curl$']
+25:
+  relevant: ['^evalfixture/']
