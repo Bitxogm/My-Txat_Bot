@@ -28,8 +28,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=SCRIPTDIR/lib/sqlite.sh
 source "$REPO/scripts/lib/sqlite.sh"
 
-command -v sqlite3 >/dev/null || command -v python3 >/dev/null \
-  || die "falta sqlite3 (o python3) para copiar la base de datos"
+command -v python3 >/dev/null || die "falta python3 para copiar la base de datos"
 
 DB="$REPO/data/txatbot.db"
 [[ -f "$DB" ]] || die "no existe $DB: ¿es la carpeta del repo de la instancia de uso?"

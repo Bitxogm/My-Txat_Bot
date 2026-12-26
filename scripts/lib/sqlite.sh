@@ -1,16 +1,13 @@
 # shellcheck shell=bash
 # Funciones de SQLite compartidas por scripts/update.sh y scripts/backup.sh (se cargan con source).
-# Usan sqlite3 si está instalado y, si no, el módulo sqlite3 de python3.
+# Las copias necesitan python3.
 
-# sqlite_backup ORIGEN DESTINO: copia consistente en caliente (API .backup de SQLite, segura con WAL).
+_SAFE_COPY="$(dirname "${BASH_SOURCE[0]}")/safe_copy.py"
+
+# sqlite_backup ORIGEN DESTINO: copia consistente en caliente (API de copia de SQLite, segura con
+# WAL). El origen se abre en solo lectura y sin seguir enlaces (safe_copy.py explica por qué).
 sqlite_backup() {
-  if command -v sqlite3 >/dev/null; then
-    sqlite3 "$1" ".backup '$2'"
-  else
-    python3 -I -c 'import sqlite3, sys
-src, dst = sqlite3.connect(sys.argv[1]), sqlite3.connect(sys.argv[2])
-src.backup(dst); dst.close(); src.close()' "$1" "$2"
-  fi
+  python3 -I "$_SAFE_COPY" database "$1" "$2"
 }
 
 # sqlite_check FICHERO: imprime el resultado de PRAGMA integrity_check ("ok" si está sana).
@@ -25,13 +22,13 @@ print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[
 
 # rag_index_archive CARPETA_DATA DESTINO.tar.gz: empaqueta el índice del RAG (data/rag/chroma) si
 # existe, con los índices léxicos (data/rag/lexical.sqlite3 y lexical-local.sqlite3, ADR-028 y
-# ADR-029) si los hay. Copia rag_index_copy.py, que no sigue enlaces aunque el backend los cambie
-# a mitad, y por eso necesita python3. Devuelve 1 si algo falla, sin abortar ni dejar el destino.
+# ADR-029) si los hay. Copia safe_copy.py, que no sigue enlaces aunque el backend los cambie a
+# mitad. Devuelve 1 si algo falla, sin abortar ni dejar el destino.
 rag_index_archive() {
   local out="$2" tmp
   local -a members
   tmp="$(mktemp -d)" || return 1
-  if ! python3 -I "$(dirname "${BASH_SOURCE[0]}")/rag_index_copy.py" "$1" "$tmp"; then
+  if ! python3 -I "$_SAFE_COPY" index "$1" "$tmp"; then
     rm -rf -- "$tmp"
     return 1
   fi

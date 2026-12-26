@@ -43,8 +43,7 @@ source "$REPO/scripts/lib/sqlite.sh"
 for cmd in git docker curl tar; do
   command -v "$cmd" >/dev/null || die "falta '$cmd'"
 done
-command -v sqlite3 >/dev/null || command -v python3 >/dev/null \
-  || die "falta sqlite3 (o python3) para copiar la base de datos"
+command -v python3 >/dev/null || die "falta python3 para copiar la base de datos"
 
 # Local changes to tracked files would block the checkout or be mixed into the new version.
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then

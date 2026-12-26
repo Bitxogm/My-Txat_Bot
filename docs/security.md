@@ -105,8 +105,10 @@
   Un Ollama de la LAN o Tailscale cuenta como local. Las preguntas también se embeben (hasta 2000
   caracteres): con un modelo local se comprueba lo mismo y, si el de embeddings no es local, no se
   busca. Con un modelo de la nube no se comprueba: usar siempre un `RAG_EMBED_MODEL` local.
-- Copias del índice (`rag_index_copy.py`): el backend puede escribir en `data/rag`, así que la copia
-  no sigue enlaces ni aunque se cambien a mitad; si encuentra uno, avisa y no copia el índice.
+- Copias de seguridad (`scripts/lib/safe_copy.py`): el backend puede escribir en `data/`, así que la
+  copia de las bases y del índice no sigue enlaces ni aunque se cambien a mitad, y abre cada SQLite
+  en solo lectura: recuperar un journal manipulado borraría un fichero cualquiera del host. Nunca
+  abrir a mano en el host, con `sqlite3`, una base de `data/` de la que no te fíes.
 - Cerrojo del índice (`data/rag/chroma.lock`): el backend lo mantiene y `rag-index`/`rag-update` se
   niegan si está cogido. Es un `flock`, que solo se ve dentro del mismo kernel: con Docker Desktop,
   un comando lanzado en el host no ve el cerrojo del backend del contenedor. Los comandos se
