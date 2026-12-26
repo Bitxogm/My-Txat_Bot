@@ -23,7 +23,7 @@ from typing import Protocol
 
 from app.adapters.rag.lexical import LexicalHit, LexicalReader
 from app.core.config import Settings
-from app.core.errors import AppError
+from app.core.errors import AppError, RemoteEmbedderError
 from app.domain.context import text_tokens
 from app.domain.rag import CORRECTIONS_SOURCE, RagChunk, Visibility, allowed
 from app.domain.rag_query import (
@@ -37,7 +37,7 @@ from app.ports.embeddings import Embedder
 from app.ports.feedback import FeedbackRepository
 from app.ports.vector_index import SearchHit, VectorIndex
 from app.rag.corrections import MAX_QUESTION_CHARS, correction_text, match_corrections
-from app.rag.visibility import EffectiveVisibility
+from app.rag.visibility import EffectiveVisibility, LocalOnlyEmbedder
 
 logger = logging.getLogger(__name__)
 
@@ -298,7 +298,13 @@ async def trace_retrieval(
         return trace
 
     limit = settings.rag_top_k * _OVERFETCH
-    vector = await rag.embedder.embed_query(text)
+    # The message goes to the embedder too: what is written to a local model stays local.
+    embedder = LocalOnlyEmbedder(settings, rag.embedder) if level == "local" else rag.embedder
+    try:
+        vector = await embedder.embed_query(text)
+    except RemoteEmbedderError:
+        logger.warning("RAG: no search for a local model, RAG_EMBED_MODEL isn't local")
+        return trace
     semantic = await rag.index.search(sources, rag.embedder.model, vector, limit=limit)
 
     lexical_query = parse_query(parts.request)

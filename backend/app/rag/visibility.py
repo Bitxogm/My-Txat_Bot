@@ -15,8 +15,9 @@ from app.ports.feedback import FeedbackRepository
 
 
 class LocalOnlyEmbedder:
-    """An embedder for what isn't public. Indexing sends every fragment to the embeddings model,
-    so each batch first checks that it runs on our own machines."""
+    """An embedder for what isn't public. Everything embedded is sent to the embeddings model (the
+    fragments when indexing, the message when searching), so each call first checks that it runs on
+    our own machines."""
 
     def __init__(self, settings: Settings, embedder: Embedder) -> None:
         self._settings = settings
@@ -40,7 +41,10 @@ class LocalOnlyEmbedder:
         return await self._embedder.embed_documents(documents)
 
     async def embed_query(self, text: str) -> list[float]:
-        """Embed a query (the user's message)."""
+        """Embed a query (the user's message); RemoteEmbedderError, sending nothing, if it isn't
+        local."""
+        if await self.is_remote():
+            raise RemoteEmbedderError
         return await self._embedder.embed_query(text)
 
 
