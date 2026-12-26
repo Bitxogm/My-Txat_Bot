@@ -252,13 +252,17 @@ backend lo bloquea mientras corre, `data/rag/chroma.lock`).
 Para subir de versión una fuente (cuando una PR cambie el commit fijado): `scripts/rag-fetch.sh
 <fuente>` y, con el backend parado, `rag-update` en lugar de `rag-index`.
 
-### Añadir GTFOBins
+### Añadir más fuentes
+
+Las variables de cada una van en `backend/.env`, y su nombre en `RAG_SOURCES`, separado por comas
+(`RAG_SOURCES=hacktricks,gtfobins,wstg`). Se pueden bajar varias y lanzar `rag-update` una sola vez.
+
+#### GTFOBins
 
 478 binarios, 773 fragmentos, menos de un minuto de indexado en la 3060.
 
-1. En `backend/.env`, añadir `gtfobins` a `RAG_SOURCES` y sus variables:
+1. Añadir `gtfobins` a `RAG_SOURCES` y sus variables:
    ```bash
-   RAG_SOURCES=hacktricks,gtfobins
    RAG_SOURCE_GTFOBINS_PATH=./data/rag/sources/gtfobins/_gtfobins
    RAG_SOURCE_GTFOBINS_FORMAT=gtfobins
    RAG_SOURCE_GTFOBINS_VISIBILITY=public
@@ -277,6 +281,26 @@ Para subir de versión una fuente (cuando una PR cambie el commit fijado): `scri
    ```
 4. En la app: «tengo sudo sobre less, ¿cómo consigo una shell?». «Fuentes» muestra «GTFOBins · less >
    shell» con el enlace a su página.
+
+#### OWASP WSTG
+
+La guía de pruebas de seguridad web: 184 páginas, 2 144 fragmentos, menos de un minuto de indexado
+en la 3060.
+
+1. Añadir `wstg` a `RAG_SOURCES` y sus variables:
+   ```bash
+   RAG_SOURCE_WSTG_PATH=./data/rag/sources/wstg/document
+   RAG_SOURCE_WSTG_VISIBILITY=public
+   RAG_SOURCE_WSTG_LABEL=OWASP WSTG
+   RAG_SOURCE_WSTG_URL=https://wstg.owasp.org/latest/{path}
+   ```
+2. Bajarla en el host:
+   ```bash
+   scripts/rag-fetch.sh wstg
+   ```
+3. Indexar con el backend parado, como en el paso 3 de GTFOBins.
+4. En la app: «¿cómo pruebo un IDOR en una aplicación web?». «Fuentes» muestra «OWASP WSTG ·
+   Insecure Direct Object References > …» con su enlace.
 
 ## 6. Traer los datos de Ubuntu (opcional, una sola vez)
 

@@ -11,7 +11,7 @@ encabezados, Chroma + FTS5, híbrido con RRF, anclas y citas `[n]`.
 | Fuente | Formato | Visibilidad | Cita |
 | --- | --- | --- | --- |
 | GTFOBins | YAML de `_gtfobins/<binario>` | `public` | `https://gtfobins.github.io/gtfobins/<binario>/` |
-| OWASP WSTG | markdown de `document/` | `public` | página de la guía en owasp.org |
+| OWASP WSTG | markdown de `document/` | `public` | página de la guía en wstg.owasp.org |
 | OWASP MASTG | markdown (solo las carpetas de testing) | `public` | página en mas.owasp.org |
 | Páginas man | texto renderizado en el Kali (lista blanca) | `public` | sin URL: "man nmap" |
 | Writeups propios | markdown de una carpeta del Kali | `local` (nueva) | sin URL: "writeup propio" |
@@ -41,7 +41,7 @@ RAG_SOURCE_GTFOBINS_URL=https://gtfobins.github.io/gtfobins/{path}/
 RAG_SOURCE_GTFOBINS_LABEL=GTFOBins
 RAG_SOURCE_WSTG_PATH=./data/rag/sources/wstg/document
 RAG_SOURCE_WSTG_VISIBILITY=public
-RAG_SOURCE_WSTG_URL=https://owasp.org/www-project-web-security-testing-guide/latest/{path}
+RAG_SOURCE_WSTG_URL=https://wstg.owasp.org/latest/{path}
 RAG_SOURCE_WSTG_LABEL=OWASP WSTG
 RAG_SOURCE_MASTG_PATH=./data/rag/sources/mastg
 RAG_SOURCE_MASTG_VISIBILITY=public
@@ -91,7 +91,9 @@ Por eso, como ya pasa con HackTricks, **un script del host deja cada fuente en
   Valores:
   - `hacktricks`: igual que hoy.
   - `gtfobins`: `GTFOBins/GTFOBins.github.io`, solo `_gtfobins/`.
-  - `wstg`: `OWASP/wstg`, solo `document/`.
+  - `wstg`: `OWASP/wstg`, solo las carpetas de `document/` (sin su `README.md`, que es solo el
+    índice de enlaces). La guía se publica ahora en `wstg.owasp.org`; las URL antiguas de owasp.org
+    acaban en la portada.
   - `mastg`: `OWASP/mastg`, solo `tests/`, `tests-beta/`, `techniques/`, `knowledge/`, `tools/` y
     `best-practices/`.
 - `scripts/rag-fetch-man.sh`: renderiza en el Kali las páginas de la lista blanca (ver "Páginas
@@ -342,12 +344,12 @@ Añado P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes*
 | --- | --- | --- |
 | HackTricks (hoy) | ~30 MB | 18 758 |
 | GTFOBins | 478 binarios | 773 (medido) |
-| WSTG | ~2 MB, 185 ficheros | ~1 200 |
+| WSTG | ~2 MB, 184 ficheros | 2 144 (medido) |
 | MASTG (carpetas elegidas) | ~2,3 MB de ~3,6 MB | ~1 400 |
 | man (25 páginas) | ~1 MB | ~400 |
 | writeups | lo que haya | — |
 
-Son ~4 500 fragmentos más (+25 %): unos minutos de embeddings en la 3060 y unas decenas de MB de
+Son ~4 700 fragmentos más (+25 %): unos minutos de embeddings en la 3060 y unas decenas de MB de
 índice. MASTG no infla el índice. Aun así, propongo dejar fuera `demos/` (casi todo código),
 `Document/` (los capítulos teóricos antiguos, que repiten lo de `knowledge/`), `apps/`, `Crackmes/` y
 `.github/`.

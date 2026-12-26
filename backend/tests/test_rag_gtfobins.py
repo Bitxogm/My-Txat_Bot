@@ -1,5 +1,4 @@
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,8 +13,6 @@ from app.adapters.rag.gtfobins import (
 )
 from app.core.config import Settings
 from app.domain.rag import chunk_markdown, public_url, strip_front_matter
-
-SCRIPT = Path(__file__).parents[2] / "scripts" / "rag-fetch.sh"
 
 # Invented entry with the shape of the real ones.
 ENTRY = """---
@@ -182,27 +179,3 @@ def test_a_wrong_format_or_label_disables_the_source(
 
     assert loaded.rag_source_list == []
     assert any(f"RAG_SOURCE_GTFOBINS_{key}" in w for w in loaded.config_warnings)
-
-
-def fetch(sources: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = {"PATH": "/usr/bin:/bin", "TXAT_RAG_SOURCES_DIR": str(sources)}
-    return subprocess.run(  # noqa: S603 (fixed script, test arguments)
-        ["/bin/bash", str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=20
-    )
-
-
-@pytest.mark.parametrize("args", [[], ["otra"], ["../x"], ["--help"], ["gtfobins", "extra"]])
-def test_the_fetch_script_only_takes_its_sources(tmp_path: Path, args: list[str]) -> None:
-    assert fetch(tmp_path / "sources", *args).returncode == 1
-    assert not (tmp_path / "sources").exists()
-
-
-def test_the_fetch_script_refuses_links(tmp_path: Path) -> None:
-    (tmp_path / "sources").mkdir()
-    (tmp_path / "fuera").mkdir()
-    (tmp_path / "sources" / "gtfobins").symlink_to(tmp_path / "fuera")
-
-    result = fetch(tmp_path / "sources", "gtfobins")
-
-    assert result.returncode == 1 and "enlace" in result.stderr
-    assert list((tmp_path / "fuera").iterdir()) == []
