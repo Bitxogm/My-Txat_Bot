@@ -20,7 +20,7 @@ from pathlib import Path
 
 from app.adapters.rag.files import (
     MarkdownFile,
-    iter_markdown_files,
+    iter_source_files,
     read_regular_file,
     resolve_source_dir,
 )
@@ -195,7 +195,7 @@ async def index_source(
     started = time.monotonic()
     root = await asyncio.to_thread(lambda: Path(sources_dir).resolve(strict=True))
     folder = await asyncio.to_thread(resolve_source_dir, root, source.path)
-    files = await asyncio.to_thread(lambda: list(iter_markdown_files(folder)))
+    files = await asyncio.to_thread(lambda: list(iter_source_files(folder, source.format)))
     version = await asyncio.to_thread(source_version, folder, root)
     pacer = _Pacer(source.name, len(files), progress)
     if source.visibility != "public":

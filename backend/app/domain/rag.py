@@ -7,6 +7,7 @@ is too long and never cutting a code block unless the block alone is too long.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -26,6 +27,12 @@ _MARKDOWN_IMAGE = re.compile(r"!\[[^\]\n]{0,300}\]\([^)\n]{0,2000}\)")
 _HTML_IMAGE = re.compile(r"<img\b[^>]{0,2000}>", re.IGNORECASE)
 _HEADING_ANCHOR = re.compile(r"\{#[^}\n]{0,200}\}$")
 _BLANK_RUNS = re.compile(r"\n{3,}")
+# Every line of a front matter is a "key:", a list item, an indented value, a comment or blank;
+# with anything else, "---" is a horizontal rule and what follows is content.
+_FRONT_MATTER_LINE = re.compile(r"[A-Za-z_][\w-]{0,60}:|- |\s|#|$")
+_FRONT_MATTER_TITLE = re.compile(r"^title:[ \t]*(.+)$", re.MULTILINE)
+MAX_FRONT_MATTER_CHARS = 16_384
+MAX_TITLE_CHARS = 200
 
 
 @dataclass(frozen=True)
@@ -100,6 +107,80 @@ def _next_fence(fence: str | None, line: str) -> str | None:
     if stripped == stripped[0] * len(stripped) and stripped[0] == fence[0]:
         return None if len(stripped) >= len(fence) else fence
     return fence
+
+
+def _outside_fences(text: str) -> list[tuple[str, bool]]:
+    """Each line with whether it is plain text (outside code blocks, not a fence marker)."""
+    lines: list[tuple[str, bool]] = []
+    fence: str | None = None
+    for line in text.split("\n"):
+        plain = fence is None and not _FENCE.match(line)
+        fence = _next_fence(fence, line)
+        lines.append((line, plain))
+    return lines
+
+
+def demote_headings(text: str) -> str:
+    """Turn the headings of a text into plain lines, so it can go inside someone else's section.
+
+    Args:
+        text: Markdown.
+
+    Returns:
+        The same text with the ``#`` of its headings escaped (code blocks untouched).
+    """
+    return "\n".join(
+        f"\\{line}" if plain and _HEADING.match(line) else line
+        for line, plain in _outside_fences(text)
+    )
+
+
+def close_fence(text: str) -> str:
+    """Close a code block left open, so it can't swallow what follows.
+
+    Args:
+        text: Markdown.
+
+    Returns:
+        The text, with the missing closing fence if there was one.
+    """
+    fence: str | None = None
+    for line in text.split("\n"):
+        fence = _next_fence(fence, line)
+    return f"{text}\n{fence}" if fence else text
+
+
+def strip_front_matter(text: str) -> str:
+    """Remove a YAML front matter (``---`` … ``---`` at the start), keeping its title.
+
+    It is never parsed as YAML: the title is taken with a one-line pattern.
+
+    Args:
+        text: Raw markdown.
+
+    Returns:
+        The markdown without it, with ``# <title>`` on top if it had a title and the text has no
+        first-level heading. The same text if there is no front matter.
+    """
+    if not text.startswith("---"):
+        return text
+    normalized = text.replace("\r\n", "\n")
+    opening, _, rest = normalized.partition("\n")
+    end = f"\n{rest}".find("\n---", 0, MAX_FRONT_MATTER_CHARS)
+    if opening.rstrip() != "---" or end == -1:
+        return text
+    front = rest[:end]
+    closing, _, body = rest[end:].partition("\n")
+    if closing.rstrip() != "---" or not all(
+        _FRONT_MATTER_LINE.match(line) for line in front.split("\n")
+    ):
+        return text
+    match = _FRONT_MATTER_TITLE.search(front)
+    title = match.group(1).strip().strip("\"'") if match else ""
+    title = "".join(c for c in title if not unicodedata.category(c).startswith("C")).strip()
+    if not title or any(plain and line.startswith("# ") for line, plain in _outside_fences(body)):
+        return body
+    return f"# {title[:MAX_TITLE_CHARS]}\n\n{body}"
 
 
 def _heading_text(raw: str) -> str:
