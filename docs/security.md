@@ -103,7 +103,14 @@
   correcciones, fuentes privadas) solo se embebe si `RAG_EMBED_MODEL` es local con la misma regla que
   el chat (`is_local_model` y `/api/show`); si no, o si no se puede saber, no se indexa y se avisa.
   Un Ollama de la LAN o Tailscale cuenta como local. Las preguntas también se embeben (hasta 2000
-  caracteres) y ahí no se comprueba: usar siempre un `RAG_EMBED_MODEL` local.
+  caracteres): con un modelo local se comprueba lo mismo y, si el de embeddings no es local, no se
+  busca. Con un modelo de la nube no se comprueba: usar siempre un `RAG_EMBED_MODEL` local.
+- Copias de seguridad (`scripts/lib/safe_copy.py`): el backend puede escribir en `data/`, así que la
+  copia de las bases y del índice no sigue enlaces ni aunque se cambien a mitad, y abre cada SQLite
+  en solo lectura: recuperar un journal manipulado borraría un fichero cualquiera del host. La
+  comprobación de la copia va con Python, no con el cliente `sqlite3`, cuyas funciones `edit()` y
+  `writefile()` puede invocar el esquema de la base. Por lo mismo, si hay sospecha de que el backend
+  está comprometido, no abrir con `sqlite3` ni una base de `data/` ni sus copias.
 - Cerrojo del índice (`data/rag/chroma.lock`): el backend lo mantiene y `rag-index`/`rag-update` se
   niegan si está cogido. Es un `flock`, que solo se ve dentro del mismo kernel: con Docker Desktop,
   un comando lanzado en el host no ve el cerrojo del backend del contenedor. Los comandos se

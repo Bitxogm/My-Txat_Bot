@@ -82,7 +82,7 @@ fragmentos sin relación (P13).
   - Solo escriben `rag-index` y `rag-update`, con el backend parado.
   - Las consultas van en `asyncio.to_thread`.
 - **Copias**: `rag_index_archive` rechaza `lexical.sqlite3` si es un enlace, lo copia con
-  `sqlite_backup` y lo excluye de cualquier copia en caliente, igual que `chroma.sqlite3`.
+  la API de copia de SQLite y lo excluye de cualquier copia en caliente, igual que `chroma.sqlite3`.
 - **Fallo controlado**: si `lexical.sqlite3` falta, está corrupto o bloqueado, la búsqueda vuelve a
   ser solo semántica, con un aviso en el log que no lleva texto del usuario. El chat nunca falla por
   esto.

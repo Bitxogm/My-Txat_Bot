@@ -212,6 +212,41 @@ async def test_a_correction_with_the_exact_anchor_comes_through_the_lexical_half
     assert CORRECTIONS_SOURCE not in {c.source for c in chunks}
 
 
+@pytest.mark.parametrize("why", ["host", "alias"])
+async def test_what_is_asked_to_a_local_model_never_goes_to_a_remote_embedder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    db: aiosqlite.Connection,
+    caplog: pytest.LogCaptureFixture,
+    why: str,
+) -> None:
+    rag = await setup(tmp_path)
+    embedder = rag.embedder
+    assert isinstance(embedder, FakeEmbedder)
+    asked: list[str] = []
+    embed = embedder.embed_query
+
+    async def record(text: str) -> list[float]:
+        asked.append(text)
+        return await embed(text)
+
+    embedder.embed_query = record  # type: ignore[method-assign]
+    settings = settings_for(tmp_path, monkeypatch)
+    feedback = SqliteFeedbackRepository(db)
+    assert await retrieve(rag, QUESTION, settings, feedback, level="local")
+    assert len(asked) == 1
+
+    if why == "alias":
+        embedder.remote = True
+    else:
+        settings = settings.model_copy(update={"ollama_base_url": "https://ollama.example.com"})
+    assert await retrieve(rag, QUESTION, settings, feedback, level="local") == []
+    assert len(asked) == 1
+    assert "RAG_EMBED_MODEL" in caplog.text and QUESTION not in caplog.text
+    # A cloud model already gets the message: the public sources are still searched.
+    assert await retrieve(rag, QUESTION, settings, feedback, level="public")
+
+
 async def test_without_private_sources_the_repository_is_not_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db: aiosqlite.Connection
 ) -> None:

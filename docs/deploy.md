@@ -450,16 +450,16 @@ la vez, así que la copia se hace desde la Kali leyendo el disco de Ubuntu.
 estarlo. La base se copia con `.backup` de SQLite, nunca copiando el fichero en caliente (con WAL, una
 copia directa puede salir incompleta). Las copias van fuera del repo y, mejor, a otro disco.
 
-El script `scripts/backup.sh` del repo hace la copia diaria: base de datos con `.backup` y
+El script `scripts/backup.sh` del repo hace la copia diaria: base de datos en caliente y
 comprobación de integridad, `data/uploads` y el índice del RAG (`rag-index.tar.gz`, si existe)
 empaquetados, todo en `~/txat-backups/<AAAA-MM-DD>/`, y
 borra las copias diarias más antiguas conservando las 14 últimas (`TXAT_BACKUP_KEEP`). Las copias de
 `scripts/update.sh` (`<fecha>-antes-de-<etiqueta>`) no las toca. Encuentra el repo por su propia
 ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron incluido).
 
-1. Instalar el cliente de SQLite en el host (sin él usa `python3`, que Kali ya trae):
+1. Comprobar que el host tiene `python3` (Kali ya lo trae; el script lo necesita para copiar):
    ```bash
-   sudo apt install -y sqlite3
+   python3 --version
    ```
 2. Crear la carpeta de copias solo para el usuario (el script ya crea las copias nuevas con permisos
    600/700; esto cierra también la carpeta y lo que hubiera de antes):
@@ -516,9 +516,10 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```bash
    docker compose --profile ollama stop backend
    ```
-2. Sustituir la base y quitar los ficheros WAL de la anterior:
+2. Borrar la base actual con sus ficheros auxiliares y poner la de la copia (primero se borra: `cp`
+   escribiría a través de un enlace):
    ```bash
-   cp ~/txat-backups/2026-12-01/txatbot.db data/txatbot.db && rm -f data/txatbot.db-wal data/txatbot.db-shm
+   rm -f data/txatbot.db data/txatbot.db-journal data/txatbot.db-wal data/txatbot.db-shm && cp ~/txat-backups/2026-12-01/txatbot.db data/txatbot.db
    ```
 3. Restaurar los ficheros subidos:
    ```bash
@@ -526,7 +527,7 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```
    Y el índice del RAG, si la copia lo tiene (si sale incompleto, `rag-index` lo rehace):
    ```bash
-   rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 data/rag/lexical-local.sqlite3-journal && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
+   [ ! -L data/rag ] && rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 data/rag/lexical-local.sqlite3-journal && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
    ```
 4. Arrancar y comprobar en la app:
    ```bash
