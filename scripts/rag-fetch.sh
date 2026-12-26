@@ -4,7 +4,7 @@
 # el contenedor no sale a internet. Después, con el backend parado: app.cli rag-update (o
 # rag-index --source <fuente>).
 #
-#   scripts/rag-fetch.sh hacktricks|gtfobins
+#   scripts/rag-fetch.sh hacktricks|gtfobins|wstg
 #
 # Clon parcial (--filter=blob:none, profundidad 1) con sparse-checkout: solo lo que se indexa. El
 # contenido no entra nunca en este repo (data/ está fuera de git) y cada cita enlaza al original.
@@ -18,7 +18,7 @@ umask 077  # the backend container runs with this same uid (APP_UID)
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-[[ $# -eq 1 ]] || die "uso: scripts/rag-fetch.sh hacktricks|gtfobins"
+[[ $# -eq 1 ]] || die "uso: scripts/rag-fetch.sh hacktricks|gtfobins|wstg"
 case "$1" in
   hacktricks)  # CC BY-NC 4.0. ~1,3 GB por las imágenes; el markdown son ~30 MB
     COMMIT="15530bc0a5bfe23279eccaef373b14c6b0961cdd"
@@ -30,7 +30,12 @@ case "$1" in
     URL="https://github.com/GTFOBins/GTFOBins.github.io.git"
     PATHS=('/_gtfobins/*')
     ;;
-  *) die "fuente desconocida (hacktricks o gtfobins)" ;;
+  wstg)  # CC BY-SA 4.0. Sin document/README.md, que es solo el índice de enlaces
+    COMMIT="976d9a4b973d011710bcfa3cc4a96b14ffb55ed6"
+    URL="https://github.com/OWASP/wstg.git"
+    PATHS=('/document/*/**/*.md')
+    ;;
+  *) die "fuente desconocida (hacktricks, gtfobins o wstg)" ;;
 esac
 NAME="$1"
 
