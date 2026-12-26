@@ -255,7 +255,7 @@ Para subir de versión una fuente (cuando una PR cambie el commit fijado): `scri
 ### Añadir más fuentes
 
 Las variables de cada una van en `backend/.env`, y su nombre en `RAG_SOURCES`, separado por comas
-(`RAG_SOURCES=hacktricks,gtfobins,wstg`). Se pueden bajar varias y lanzar `rag-update` una sola vez.
+(`RAG_SOURCES=hacktricks,gtfobins,wstg,mastg`). Se pueden bajar varias y lanzar `rag-update` una sola vez.
 
 #### GTFOBins
 
@@ -301,6 +301,26 @@ en la 3060.
 3. Indexar con el backend parado, como en el paso 3 de GTFOBins.
 4. En la app: «¿cómo pruebo un IDOR en una aplicación web?». «Fuentes» muestra «OWASP WSTG ·
    Insecure Direct Object References > …» con su enlace.
+
+#### OWASP MASTG
+
+La guía de pruebas de apps móviles (Android e iOS): 817 ficheros, 2 955 fragmentos, un minuto de
+indexado en la 3060.
+
+1. Añadir `mastg` a `RAG_SOURCES` y sus variables:
+   ```bash
+   RAG_SOURCE_MASTG_PATH=./data/rag/sources/mastg
+   RAG_SOURCE_MASTG_VISIBILITY=public
+   RAG_SOURCE_MASTG_LABEL=OWASP MASTG
+   RAG_SOURCE_MASTG_URL=https://mas.owasp.org/MASTG/{path}/
+   ```
+2. Bajarla en el host:
+   ```bash
+   scripts/rag-fetch.sh mastg
+   ```
+3. Indexar con el backend parado, como en el paso 3 de GTFOBins.
+4. En la app: «¿cómo me salto el SSL pinning en Android con Frida?». «Fuentes» muestra «OWASP MASTG ·
+   Bypassing Certificate Pinning > …» con su enlace.
 
 ## 6. Traer los datos de Ubuntu (opcional, una sola vez)
 
