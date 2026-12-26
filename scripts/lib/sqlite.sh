@@ -23,38 +23,24 @@ print(sqlite3.connect(sys.argv[1]).execute("PRAGMA integrity_check").fetchone()[
   fi
 }
 
-_lexical_copies() {  # <data/rag> <destino> [fichero...]
-  local from="$1" to="$2" name
-  shift 2
-  for name in "$@"; do
-    sqlite_backup "$from/$name" "$to/$name" && chmod 600 "$to/$name" || return 1
-  done
-}
-
 # rag_index_archive CARPETA_DATA DESTINO.tar.gz: empaqueta el índice del RAG (data/rag/chroma) si
 # existe, con los índices léxicos (data/rag/lexical.sqlite3 y lexical-local.sqlite3, ADR-028 y
-# ADR-029) si los hay. Los SQLite se copian con .backup, no en caliente; los ficheros HNSW sí van en caliente, así que una copia hecha con el
-# backend escribiendo puede salir incompleta: rag-index la rehace (docs/specs/rag.md, "Copias de
-# seguridad"). Devuelve 1 si algo falla (o si alguno es un enlace simbólico), sin abortar.
+# ADR-029) si los hay. Copia rag_index_copy.py, que no sigue enlaces aunque el backend los cambie
+# a mitad, y por eso necesita python3. Devuelve 1 si algo falla, sin abortar ni dejar el destino.
 rag_index_archive() {
-  local index="$1/rag/chroma" out="$2" tmp name lexical
-  local -a members=(chroma)
-  # The backend can write in data/rag: a symlinked index (or its SQLite) is never followed.
-  [[ -L "$index" || -L "$index/chroma.sqlite3" ]] && return 1
-  for name in lexical.sqlite3 lexical-local.sqlite3; do
-    lexical="$1/rag/$name"
-    [[ -L "$lexical" || -L "$lexical-journal" ]] && return 1
-    [[ ! -f "$lexical" ]] || members+=("$name")
-  done
-  [[ -d "$index" ]] || return 0
+  local out="$2" tmp
+  local -a members
   tmp="$(mktemp -d)" || return 1
-  if cp -R -- "$index" "$tmp/chroma" \
-    && rm -f -- "$tmp/chroma/chroma.sqlite3" "$tmp/chroma/chroma.sqlite3-wal" \
-      "$tmp/chroma/chroma.sqlite3-shm" \
-    && { [[ ! -f "$index/chroma.sqlite3" ]] \
-      || sqlite_backup "$index/chroma.sqlite3" "$tmp/chroma/chroma.sqlite3"; } \
-    && _lexical_copies "$1/rag" "$tmp" "${members[@]:1}" \
-    && tar -C "$tmp" -czf "$out" "${members[@]}"; then
+  if ! python3 -I "$(dirname "${BASH_SOURCE[0]}")/rag_index_copy.py" "$1" "$tmp"; then
+    rm -rf -- "$tmp"
+    return 1
+  fi
+  members=("$tmp"/*)
+  if [[ ! -e "${members[0]}" ]]; then  # todavía no hay índice
+    rm -rf -- "$tmp"
+    return 0
+  fi
+  if tar -C "$tmp" -czf "$out" -- "${members[@]##*/}"; then
     rm -rf -- "$tmp"
     return 0
   fi
