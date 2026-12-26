@@ -149,9 +149,17 @@ async def run(
         # Not with --source, nor by default with an empty list: a .env that didn't load would
         # delete every source.
         purge = drop_retired or (only is None and bool(settings.rag_source_names))
-        return await _index_all(settings, folders, with_corrections, full, purge, say)
+        status = await _index_all(settings, folders, with_corrections, full, purge, say)
     finally:
         lock.release()
+    broken = sorted(settings.rag_source_names - settings.rag_sources_by_name.keys())
+    if only is None and broken:
+        say(
+            f"Sin indexar por un error de configuración: {', '.join(broken)}. Lo que hubiera de"
+            " antes sigue en el índice hasta corregirlo y repetir."
+        )
+        return 1
+    return status
 
 
 async def _index_all(

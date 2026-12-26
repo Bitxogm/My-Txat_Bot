@@ -518,8 +518,8 @@ async def test_an_invalid_name_does_not_stop_the_others(
 ) -> None:
     monkeypatch.setenv("RAG_SOURCES", "writeups,hack-tricks")
     out = io.StringIO()
-    assert await commands.run(command_settings(tmp_path), full=True, out=out) == 0
-    assert "hack-tricks" in out.getvalue()
+    assert await commands.run(command_settings(tmp_path), full=True, out=out) == 1
+    assert "error de configuración: hack-tricks" in out.getvalue()
     assert on_disk(tmp_path / "data/rag/chroma", "borrame-blue") == ["chroma.sqlite3"]
 
 
@@ -528,7 +528,10 @@ async def test_a_retired_source_is_compacted_by_the_next_run_if_the_first_failed
 ) -> None:
     assert await commands.run(command_settings(tmp_path), full=True, out=io.StringIO()) == 0
     (writeups / "blue.md").unlink()
-    monkeypatch.setenv("RAG_SOURCES", "otra")  # retired: it has no path, nothing to index
+    other = tmp_path / "data/rag/sources/otra"
+    other.mkdir()
+    monkeypatch.setenv("RAG_SOURCES", "otra")
+    monkeypatch.setenv("RAG_SOURCE_OTRA_PATH", str(other))
 
     async def broken(self: ChromaVectorIndex) -> None:
         raise sqlite3.OperationalError("disk full")

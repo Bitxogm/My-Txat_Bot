@@ -102,7 +102,8 @@
 - Para embeber, el texto de las fuentes va a `OLLAMA_BASE_URL`. Lo que no es público (writeups,
   correcciones, fuentes privadas) solo se embebe si `RAG_EMBED_MODEL` es local con la misma regla que
   el chat (`is_local_model` y `/api/show`); si no, o si no se puede saber, no se indexa y se avisa.
-  Un Ollama de la LAN o Tailscale cuenta como local.
+  Un Ollama de la LAN o Tailscale cuenta como local. Las preguntas también se embeben (hasta 2000
+  caracteres) y ahí no se comprueba: usar siempre un `RAG_EMBED_MODEL` local.
 - Cerrojo del índice (`data/rag/chroma.lock`): el backend lo mantiene y `rag-index`/`rag-update` se
   niegan si está cogido. Es un `flock`, que solo se ve dentro del mismo kernel: con Docker Desktop,
   un comando lanzado en el host no ve el cerrojo del backend del contenedor. Los comandos se
