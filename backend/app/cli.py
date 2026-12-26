@@ -50,7 +50,7 @@ from app.domain.auth import CorruptCredentialsError, StoredCredentials, normaliz
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from app.domain.rag import RagChunk
+    from app.domain.rag import RagChunk, Visibility
     from app.evals.relevance import Relevance
     from app.evals.runner import Result, RunInfo
     from app.rag.retrieval import Candidate, RagSearch
@@ -340,13 +340,16 @@ def run_evals(
     memory_file: Path | None = EVALS_DIR / "memory.yaml",
     rag: bool = False,
     relevance_file: Path = EVALS_DIR / "rag-relevance.yaml",
+    private: bool = False,
 ) -> int:
     """Asks every question to every model and writes one Markdown report per model.
 
     `memory_file` is the battery's fixed memory (evals/memory.yaml); None runs without memory.
     The user's real memory is never used (ADR-025). `rag` sends the fragments of the public
     sources of the real index, never the corrections (docs/specs/rag.md, "Batería"); its
-    report adds the noise and citation metrics, with the labels of `relevance_file`.
+    report adds the noise and citation metrics, with the labels of `relevance_file`. `private`
+    adds the questions about the invented writeup of evals/fixtures, for local models only
+    (docs/specs/rag-sources.md, "Batería").
     """
     import asyncio
     from datetime import datetime
@@ -357,7 +360,7 @@ def run_evals(
     from app.domain.prompts import BASE_PROMPT_VERSION
     from app.evals.checks import load_questions
     from app.evals.memory import eval_memory_block, memory_label
-    from app.evals.rag import rag_label
+    from app.evals.rag import eval_settings, rag_label
     from app.evals.runner import Result, RunInfo, ask, report_path, resolve_personality
 
     def chunks_of(results: "list[Result]") -> "list[RagChunk]":
@@ -381,15 +384,24 @@ def run_evals(
         questions = [q for q in questions if q.id in only]
     think_flag = None if think is None else think == "on"
     settings = get_settings()
+    if private and (remote := [m for m in models if not settings.is_local_model(m)]):
+        sys.stderr.write(
+            f"--private on: solo con modelos locales, y no lo es: {', '.join(remote)}\n"
+        )
+        return 1
+    settings = eval_settings(settings, private=private)
+    skipped = [] if private else [q.id for q in questions if q.private]
 
     async def run() -> list[tuple[str, bool | None, RunInfo, list[Result]]]:
         if not rag:
             return await run_with(None)
         from app.adapters.rag.lock import IndexBusyError
-        from app.evals.rag import EvalRagError, open_eval_rag
+        from app.evals.rag import EvalRagError, fixture_is_indexed, open_eval_rag
 
         try:
-            async with open_eval_rag(settings) as index:
+            async with open_eval_rag(settings, private=private) as index:
+                if private and not await fixture_is_indexed(settings, index):
+                    skipped.extend(q.id for q in questions if q.private)
                 return await run_with(index)
         except IndexBusyError:
             sys.stderr.write(
@@ -404,9 +416,22 @@ def run_evals(
     async def run_with(
         index: "RagSearch | None",
     ) -> list[tuple[str, bool | None, RunInfo, list[Result]]]:
+        asked = [q for q in questions if q.id not in skipped]
+        if skipped:
+            sys.stdout.write(
+                f"Omitidas: {', '.join(skipped)} (necesitan --private on y la fuente evalfixture"
+                " indexada)\n"
+            )
         llm, clients = build_llm_provider(settings, think=think_flag)
         runs: list[tuple[str, bool | None, RunInfo, list[Result]]] = []
         try:
+            # The name isn't enough: an Ollama alias of a cloud model looks local.
+            if private and (remote := [m for m in models if await llm.is_remote(m)]):
+                sys.stderr.write(
+                    "--private on: solo con modelos locales. Van a la nube, o no se puede"
+                    f" comprobar: {', '.join(remote)}\n"
+                )
+                return runs
             # Checked before asking anything: an unknown model or a provider that is down is
             # skipped with a warning instead of failing all its questions.
             try:
@@ -430,9 +455,16 @@ def run_evals(
                     else (settings.ollama_think if think_flag is None else think_flag)
                 )
                 results: list[Result] = []
-                for q in questions:
+                for q in asked:
                     result = await ask(
-                        llm, model, q, personality, settings, memory=memory, rag=index
+                        llm,
+                        model,
+                        q,
+                        personality,
+                        settings,
+                        memory=memory,
+                        rag=index,
+                        level="local" if private else "public",
                     )
                     sys.stdout.write(
                         f"{model} · {q.id}: {result.status} ({result.seconds:.1f} s)\n"
@@ -447,6 +479,7 @@ def run_evals(
                     rag=rag_label(settings, chunks_of(results), lexical=index.lexical is not None)
                     if index
                     else "off",
+                    skipped=tuple(skipped),
                 )
                 runs.append((model, model_think, run_info, results))
         finally:
@@ -628,17 +661,23 @@ def _format_candidate(candidate: "Candidate", show_text: bool) -> str:
 
 
 def rag_search(
-    question: str, lexical: bool, show_text: bool, settings: Settings | None = None
+    question: str,
+    lexical: bool,
+    show_text: bool,
+    settings: Settings | None = None,
+    *,
+    private: bool = False,
 ) -> int:
     """rag-search: run the hybrid search of a question over the public sources and print every
     candidate with the reason it is sent or not (calibration, docs/specs/rag-hybrid.md).
 
     Opens the index with its lock, so the backend must be stopped (like ``eval --rag on``).
-    Fragment texts are printed only with ``show_text``.
+    Fragment texts are printed only with ``show_text``. ``private`` adds the battery's invented
+    writeup (never the real ones), like ``eval --private on``.
     """
     from app.adapters.rag.lock import IndexBusyError
     from app.core.errors import AppError
-    from app.evals.rag import EvalRagError, open_eval_rag
+    from app.evals.rag import EvalRagError, eval_settings, open_eval_rag
     from app.rag.retrieval import RetrievalTrace, trace_retrieval
 
     try:
@@ -646,13 +685,15 @@ def rag_search(
     except ValidationError:
         sys.stderr.write(_INVALID_SETTINGS)
         return 1
+    settings = eval_settings(settings, private=private)
     if not lexical:
         settings = settings.model_copy(update={"rag_lexical": False})
 
     async def run() -> RetrievalTrace:
-        async with open_eval_rag(settings) as rag:
-            # Public sources only, like the battery: the corrections are never searched.
-            return await trace_retrieval(rag, question, settings, None, level="public")
+        async with open_eval_rag(settings, private=private) as rag:
+            # The same sources as the battery: the corrections are never searched.
+            level: Visibility = "local" if private else "public"
+            return await trace_retrieval(rag, question, settings, None, level=level)
 
     try:
         trace = asyncio.run(run())
@@ -734,6 +775,11 @@ def main(argv: list[str] | None = None) -> int:
     search.add_argument(
         "--show-text", action="store_true", help="Muestra el texto de los fragmentos"
     )
+    private_help = (
+        "Añade la fuente evalfixture, un writeup inventado para la batería (def.: off). Nunca"
+        " los writeups propios"
+    )
+    search.add_argument("--private", choices=["on", "off"], default="off", help=private_help)
     ev = sub.add_parser("eval", help="Batería de evaluación de respuestas (evals/questions.yaml)")
     ev.add_argument(
         "--models", nargs="+", help="Modelos, p. ej. qwen3.5:9b lmstudio/<id> groq/<id>"
@@ -773,6 +819,12 @@ def main(argv: list[str] | None = None) -> int:
         help="RAG con las fuentes públicas del índice (def.: off). Nunca las correcciones",
     )
     ev.add_argument(
+        "--private",
+        choices=["on", "off"],
+        default="off",
+        help=f"{private_help}. Solo con modelos locales",
+    )
+    ev.add_argument(
         "--relevance-file",
         type=Path,
         default=EVALS_DIR / "rag-relevance.yaml",
@@ -796,9 +848,12 @@ def main(argv: list[str] | None = None) -> int:
             None if args.memory == "off" else args.memory_file,
             args.rag == "on",
             args.relevance_file,
+            args.private == "on",
         )
     if args.command == "rag-search":
-        return rag_search(args.question, args.lexical == "on", args.show_text)
+        return rag_search(
+            args.question, args.lexical == "on", args.show_text, private=args.private == "on"
+        )
     if args.command in ("rag-index", "rag-update"):
         return rag_index(args.command == "rag-index", args.source, drop_retired=args.drop_retired)
     if args.command == "reset-password":

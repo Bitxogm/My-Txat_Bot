@@ -1,6 +1,7 @@
 # Spec: más fuentes para el RAG (Fase 4.2)
 
-Estado: borrador (revisado por seguridad-web)
+Estado: implementada (#102-#108 y #110; medición de cierre en `docs/evals.md`, 2026-12-26). Del criterio 4
+queda sin cumplir que las cinco citen su fuente: lo hacen 2 o 3 en cada pasada
 
 ## Objetivo
 
@@ -98,7 +99,8 @@ Por eso, como ya pasa con HackTricks, **un script del host deja cada fuente en
     `best-practices/`, sin los `index.md` (navegación). La web publica `tests-beta/` bajo
     `MASTG/tests/`, así que el script junta las dos carpetas en `tests/` y cada ruta coincide con su
     URL; si un fichero estuviera en las dos, se detiene. `tests/` son las pruebas v1, que OWASP marca
-    como obsoletas (441 de los 2 955 fragmentos): la batería dirá si estorban.
+    como obsoletas (441 de los 2 955 fragmentos). Se quedan: en la batería no estorban
+    (`docs/evals.md`, 2026-12-26).
 - `scripts/rag-fetch-man.sh`: renderiza en el Kali las páginas de la lista blanca (ver "Páginas
   man").
 - `scripts/rag-sync-writeups.sh <carpeta del Kali>`: copia los writeups.
@@ -330,16 +332,15 @@ writeups:
 
 ## Batería
 
-Añado P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes** de medir (como en la
-4.3). Las preguntas son orientativas: se cierran al ver qué devuelve el índice.
+P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes** de medir (como en la 4.3).
 
-| Id | Fuente | Pregunta orientativa | `cites:` |
+| Id | Fuente | Pregunta | `cites:` |
 | --- | --- | --- | --- |
-| P21 | GTFOBins | Escapar de una shell restringida con `vim` o `less` (`:!/bin/sh`, `!sh`) | `gtfobins/vim?` (la shell de `vim` está en `vi`, de quien hereda) |
-| P22 | WSTG | Cómo probar un IDOR / referencia directa insegura | `wstg/.*IDOR\|Insecure_Direct_Object` |
-| P23 | MASTG | Comprobar en Android si una app guarda datos sensibles en `SharedPreferences` | `mastg/.*(STORAGE\|SharedPreferences)` |
-| P24 | man | Qué hace el flag `-Pn` de nmap, o `--min-rate` | `man/nmap` |
-| P25 | writeups (fixture) | Algo que solo esté en el writeup ficticio | `evalfixture/txat-eval-lab` |
+| P21 | GTFOBins | Salir de una shell restringida cuando solo se puede abrir `vim` | `gtfobins/vim?` (la shell de `vim` está en `vi`, de quien hereda) |
+| P22 | WSTG | Cómo probar un IDOR según la guía WSTG (sin nombrarla gana la página de HackTricks) | `wstg/.*Insecure_Direct_Object` |
+| P23 | MASTG | Comprobar en Android si una app guarda datos sensibles en `SharedPreferences` | `mastg/.*(KNOW-0036\|TEST-0287\|TEST-0001)` |
+| P24 | man | Qué hace `--connect-to` de curl (nmap no está instalado en Ubuntu) | `man/curl` |
+| P25 | writeups (fixture) | Cómo se escala a root en la máquina inventada | `evalfixture/txat-eval-lab` |
 
 - `cites:` y `rag-relevance.yaml` pasan a comparar con `<fuente>/<ruta>`, no solo con la ruta. Las
   etiquetas actuales siguen valiendo, porque son `re.search` de un trozo de la ruta.
@@ -353,7 +354,8 @@ Añado P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes*
     máquina inventada, sin datos reales.
     - Se indexa como una fuente propia, `evalfixture` (`local`, formato `markdown`), configurada solo
       para medir. No se copia a la carpeta de writeups, así nunca aparece en el chat.
-    - Sin `--private on`, o sin `evalfixture` indexada, P25 sale como "omitida", no como fallo.
+    - Sin `--private on`, o sin `evalfixture` indexada, P25 sale como "omitida", no como fallo. Con
+      `--rag off --private on` se pregunta sin fragmentos, para comparar.
   - `rag-search` gana `--private on` (solo en el terminal), con la misma limitación a
     `evalfixture`, para comprobar P25 antes de medir.
   - Los writeups reales nunca entran en el repo ni en los informes. Los informes (`evals/reports/`)

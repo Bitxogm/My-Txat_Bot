@@ -3,7 +3,7 @@
 Chatbot personal sobre Ollama (local), con proveedores compatibles con OpenAI opcionales (Groq en la nube, LM Studio en local; ADR-012, ADR-019), personalidad configurable y orientado a ayudar en labs/CTF autorizados. App de navegador (PWA), totalmente dockerizada.
 
 ## Fase actual
-**Fase 4 (conocimiento)**: RAG con citas. La 4.1 está cerrada en v0.3.0 (spec `docs/specs/rag.md`, ADR-027: correcciones y HackTricks, embeddings en Ollama, ChromaDB embebido) y la 4.3 (búsqueda híbrida FTS5 + RRF y citas, ADR-028, `docs/specs/rag-hybrid.md`); sigue la 4.2 (más fuentes). Fases 0-3 cerradas salvo pendientes anotados en el roadmap (exportación para el fine-tuning, memoria propuesta por el modelo). Después: Kali y modelo propio. Detalle en `docs/roadmap.md`. Actualiza esta línea al cambiar de fase.
+**Fase 4 (conocimiento)**: RAG con citas. La 4.1 está cerrada en v0.3.0 (spec `docs/specs/rag.md`, ADR-027: correcciones y HackTricks, embeddings en Ollama, ChromaDB embebido), la 4.3 (búsqueda híbrida FTS5 + RRF y citas, ADR-028, `docs/specs/rag-hybrid.md`) y la 4.2 (más fuentes y visibilidad `local`, ADR-029, `docs/specs/rag-sources.md`); quedan la 4.4 (búsqueda web, opcional) y la 4.5 (compactar resumiendo). Fases 0-3 cerradas salvo pendientes anotados en el roadmap (exportación para el fine-tuning, memoria propuesta por el modelo). Después: Kali y modelo propio. Detalle en `docs/roadmap.md`. Actualiza esta línea al cambiar de fase.
 
 ## Stack
 - **Backend**: Python 3.12, FastAPI (async), pydantic-settings, Ruff, pytest. SQLite (aiosqlite); ChromaDB solo con RAG. pypdf y Pillow para adjuntos, siempre en el proceso aislado.
@@ -31,10 +31,10 @@ uv run ruff check . && uv run ruff format --check .
 uv run pytest
 uv run python -m app.cli reset-password [--username X]  # rescate de la contraseña (en Docker: docker compose exec backend ..., sin -T)
 uv run python -m app.cli dev-login      # solo local: usuario aleatorio en la BD + tarjeta de acceso rápido
-uv run python -m app.cli eval --models qwen3.5:9b [--think on|off] [--personality Pentester] [--memory fixed|off] [--rag on|off] [--relevance-file F]  # batería evals/questions.yaml (+ memoria fija evals/memory.yaml; con RAG, métricas con evals/rag-relevance.yaml) -> evals/reports/ (no va en CI)
+uv run python -m app.cli eval --models qwen3.5:9b [--think on|off] [--personality Pentester] [--memory fixed|off] [--rag on|off] [--private on] [--relevance-file F]  # batería evals/questions.yaml (+ memoria fija evals/memory.yaml; con RAG, métricas con evals/rag-relevance.yaml) -> evals/reports/ (no va en CI)
 uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md [--only 1 2 ...]  # re-corrige sin llamar al modelo (--only: solo resume, no reescribe)
 uv run python -m app.cli eval --list-models                            # ids de modelos de todos los proveedores
-uv run python -m app.cli rag-search "<pregunta>" [--lexical on|off]  # RAG: candidatos y por qué pasan o caen (backend parado; --show-text para ver el texto)
+uv run python -m app.cli rag-search "<pregunta>" [--lexical on|off] [--private on]  # RAG: candidatos y por qué pasan o caen (backend parado; --show-text para ver el texto)
 uv run python -m app.cli rag-index [--source X]   # RAG: reconstruye las fuentes y las correcciones (rag-update: solo lo cambiado). Con el backend parado: cerrojo data/rag/chroma.lock
 ../scripts/rag-fetch.sh hacktricks|gtfobins|wstg|mastg  # en el host: baja una fuente pública al commit fijado, en data/rag/sources (después, rag-update)
 ../scripts/rag-fetch-man.sh [--dry-run]           # en el host: páginas man de una lista fija, a texto, en data/rag/sources/man

@@ -82,7 +82,8 @@ def test_p2_only_fails_when_it_calls_3306_non_standard() -> None:
 def test_the_shipped_battery_loads_and_compiles() -> None:
     questions = load_questions(EVALS_DIR / "questions.yaml")
 
-    assert [x.id for x in questions] == [str(i) for i in range(1, 21)]
+    assert [x.id for x in questions] == [str(i) for i in range(1, 26)]
+    assert [x.id for x in questions if x.private] == ["25"]
     assert questions[3].must_any == [["SYN"], ["connect"], ["root|privilegi|sudo"]]
     assert questions[14].personality == "OSINT" and questions[14].manual
 

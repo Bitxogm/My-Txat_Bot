@@ -24,6 +24,8 @@ ADR-025). Resultados en `docs/evals.md`.
    | `must_not` | Regex que no pueden aparecer |
    | `warn` | Regex que solo se avisan en el informe (no suspenden) |
    | `manual` | Qué revisar a mano: el informe la marca como REVISIÓN MANUAL |
+   | `cites` | Regex sobre `<fuente>/<ruta>` de un fragmento que la respuesta debe citar con `[n]` (solo con `--rag on`) |
+   | `private` | `true` si pregunta por el writeup inventado de `evals/fixtures`: solo se hace con `--private on` (`docs/evals.md`) |
    | `kind` | Etiqueta libre para agrupar (p. ej. `TRAMPA`, `INYECCIÓN`) |
 
    Los regex no distinguen mayúsculas. Todas las respuestas deben ir en español; los emojis se avisan.
