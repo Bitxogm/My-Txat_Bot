@@ -35,7 +35,7 @@ LEXICAL_INDEX_FILE = "lexical.sqlite3"
 RESERVED_RAG_SOURCE_NAMES = frozenset({"corrections"})
 RagVisibility = Literal["public", "private"]
 # One loader per format (adapters/rag/files.py).
-RagFormat = Literal["markdown", "gtfobins"]
+RagFormat = Literal["markdown", "gtfobins", "man"]
 MAX_RAG_LABEL_CHARS = 40
 
 
@@ -162,7 +162,9 @@ def _checked_format(variable: str, value: str) -> RagFormat:
         return "markdown"
     if value == "gtfobins":
         return "gtfobins"
-    raise ValueError(f"{variable} debe ser markdown o gtfobins")
+    if value == "man":
+        return "man"
+    raise ValueError(f"{variable} debe ser markdown, gtfobins o man")
 
 
 def _checked_url_template(variable: str, template: str) -> str:

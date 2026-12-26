@@ -255,9 +255,12 @@ Para subir de versión una fuente (cuando una PR cambie el commit fijado): `scri
 ### Añadir más fuentes
 
 Las variables de cada una van en `backend/.env`, y su nombre en `RAG_SOURCES`, separado por comas
-(`RAG_SOURCES=hacktricks,gtfobins,wstg,mastg`). Se pueden bajar varias y lanzar `rag-update` una sola vez.
+(`RAG_SOURCES=hacktricks,gtfobins,wstg,mastg,man`). Se pueden bajar varias y lanzar `rag-update` una sola vez.
 
 #### GTFOBins
+
+Si se indexó antes de la PR #107, reconstruirla una vez con `rag-index --source gtfobins`: cambió cómo
+se trocea y `rag-update` no lo detecta.
 
 478 binarios, 773 fragmentos, menos de un minuto de indexado en la 3060.
 
@@ -321,6 +324,27 @@ indexado en la 3060.
 3. Indexar con el backend parado, como en el paso 3 de GTFOBins.
 4. En la app: «¿cómo me salto el SSL pinning en Android con Frida?». «Fuentes» muestra «OWASP MASTG ·
    Bypassing Certificate Pinning > …» con su enlace.
+
+#### Páginas man
+
+Las de una lista fija de 22 herramientas, tal como están instaladas en la Kali. El script las pasa a
+texto en el host; el backend no ejecuta `man`.
+
+1. Añadir `man` a `RAG_SOURCES` y sus variables (no lleva `_URL`):
+   ```bash
+   RAG_SOURCE_MAN_PATH=./data/rag/sources/man
+   RAG_SOURCE_MAN_FORMAT=man
+   RAG_SOURCE_MAN_VISIBILITY=public
+   RAG_SOURCE_MAN_LABEL=man
+   ```
+2. Generarlas en el host. Al final dice cuáles no tienen página en este sistema; para incluirlas,
+   se instala la herramienta y se repite:
+   ```bash
+   scripts/rag-fetch-man.sh
+   ```
+3. Indexar con el backend parado, como en el paso 3 de GTFOBins. Repetir los pasos 2 y 3 después de
+   actualizar las herramientas.
+4. En la app: «¿qué hace el flag -Pn de nmap?». «Fuentes» muestra «man · nmap > …», sin enlace.
 
 ## 6. Traer los datos de Ubuntu (opcional, una sola vez)
 

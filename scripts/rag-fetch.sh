@@ -11,12 +11,12 @@
 #
 # Para subir de versión: cambiar COMMIT en una PR, ejecutar esto y después rag-update.
 #
-# Variables opcionales:
-#   TXAT_RAG_SOURCES_DIR  carpeta de las fuentes (def. <repo>/data/rag/sources, como RAG_SOURCES_DIR)
+# Variables opcionales (TXAT_RAG_SOURCES_DIR, TXAT_RAG_STAGING_DIR): scripts/lib/rag-sources.sh.
 set -Eeuo pipefail
-umask 077  # the backend container runs with this same uid (APP_UID)
 
-die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+REPO="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# shellcheck source=scripts/lib/rag-sources.sh
+source "$REPO/scripts/lib/rag-sources.sh"
 
 [[ $# -eq 1 ]] || die "uso: scripts/rag-fetch.sh hacktricks|gtfobins|wstg|mastg"
 case "$1" in
@@ -43,25 +43,11 @@ case "$1" in
     ;;
   *) die "fuente desconocida (hacktricks, gtfobins, wstg o mastg)" ;;
 esac
-NAME="$1"
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-SOURCES="${TXAT_RAG_SOURCES_DIR:-$REPO/data/rag/sources}"
-DEST="$SOURCES/$NAME"
-
-[[ "$(id -u)" -ne 0 ]] || die "no lo ejecutes como root: el backend no podría leer la fuente"
 command -v git >/dev/null || die "falta git"
-
-# The backend can write to data/: never run git on anything already there (a planted
-# .git/config with core.fsmonitor, hooksPath or a smudge filter would run on this host).
-# Always a fresh clone in a private temporary folder, swapped in at the end.
-mkdir -p "$SOURCES"
-[[ -L "$SOURCES" || -L "$DEST" ]] && die "$SOURCES o $DEST es un enlace simbólico: no se toca"
-[[ -O "$SOURCES" ]] || die "$SOURCES es de otro usuario: ejecútalo con el dueño de data/"
-NEW="$(mktemp -d "$SOURCES/.$NAME-new.XXXXXX")"
-OLD=""
-cleanup() { rm -rf -- ${NEW:+"$NEW"} ${OLD:+"$OLD"}; }
-trap cleanup EXIT
+# Always a fresh clone and out of data/: git on anything the container can write to (hooks,
+# core.fsmonitor, a smudge filter) would run its code on this host.
+rag_begin "$1"
 
 git -C "$NEW" init --quiet
 git -C "$NEW" remote add origin "$URL"
@@ -86,14 +72,9 @@ if [[ "$NAME" == mastg ]]; then
   find "$NEW/tests-beta" -type d -empty -delete
 fi
 
-if [[ -e "$DEST" ]]; then
-  OLD="$(mktemp -d "$SOURCES/.$NAME-old.XXXXXX")"
-  mv -T -- "$DEST" "$OLD/$NAME"
-fi
-mv -T -- "$NEW" "$DEST"
-NEW=""
+rag_commit
 
-files="$(find "$DEST" -path "$DEST/.git" -prune -o -type f -print | wc -l)"
-size="$(du -sh "$DEST" | cut -f1)"
-echo "==> Listo: $files ficheros, $size en $DEST"
+files="$(find "./$NAME" -path "./$NAME/.git" -prune -o -type f -print | wc -l)"
+size="$(du -sh "./$NAME" | cut -f1)"
+echo "==> Listo: $files ficheros, $size en $SOURCES/$NAME"
 echo "    Siguiente paso, con el backend parado: app.cli rag-update"

@@ -61,3 +61,6 @@ logs/
 
 # Informes de la batería de evaluación (salidas de modelos, no se versionan)
 evals/reports/
+
+# Carpeta temporal de scripts/rag-*.sh (scripts/lib/rag-sources.sh)
+/.rag-staging.*/
