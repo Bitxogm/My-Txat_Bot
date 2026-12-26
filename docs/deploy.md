@@ -365,6 +365,8 @@ interruptor «Enviar mis fuentes privadas a modelos de la nube» encendido.
 3. Indexar con el backend parado, como en el paso 3 de GTFOBins. Repetir los pasos 2 y 3 al añadir,
    cambiar o borrar writeups (para borrar el último, `--allow-empty` antes de la carpeta): con cualquier cambio la fuente se rehace entera, para que lo borrado no
    deje rastro en el índice. En las copias de seguridad ya hechas sí sigue.
+   Para quitar la fuente entera, sacarla de `RAG_SOURCES`, borrar `data/rag/sources/writeups` y lanzar
+   `rag-update` (con `--drop-retired` si `RAG_SOURCES` queda vacío).
 4. En la app, con un modelo local, preguntar algo de un writeup: «Fuentes» muestra «writeup propio ·
    …», sin enlace. Después, en la misma conversación y con un modelo de la nube, «Fuentes» no muestra
    ningún writeup y el modelo no recibe las respuestas anteriores desde la que usó el writeup. Para

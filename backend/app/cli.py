@@ -587,7 +587,13 @@ def recheck_evals(
     return status
 
 
-def rag_index(full: bool, source: str | None, settings: Settings | None = None) -> int:
+def rag_index(
+    full: bool,
+    source: str | None,
+    settings: Settings | None = None,
+    *,
+    drop_retired: bool = False,
+) -> int:
     """rag-index / rag-update: index the RAG folder sources (app/rag/commands.py)."""
     from app.rag.commands import run
 
@@ -596,7 +602,7 @@ def rag_index(full: bool, source: str | None, settings: Settings | None = None) 
     except ValidationError:
         sys.stderr.write(_INVALID_SETTINGS)
         return 1
-    return asyncio.run(run(settings, full=full, only=source))
+    return asyncio.run(run(settings, full=full, only=source, drop_retired=drop_retired))
 
 
 def _printable(text: str) -> str:
@@ -713,6 +719,11 @@ def main(argv: list[str] | None = None) -> int:
     ):
         rag = sub.add_parser(name, help=help_text)
         rag.add_argument("--source", help="Solo esta fuente (def.: todas)")
+        rag.add_argument(
+            "--drop-retired",
+            action="store_true",
+            help="Borra del índice las fuentes que no están en RAG_SOURCES, aunque esté vacío",
+        )
     search = sub.add_parser(
         "rag-search", help="RAG: candidatos de una pregunta y por qué pasan o caen"
     )
@@ -789,7 +800,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "rag-search":
         return rag_search(args.question, args.lexical == "on", args.show_text)
     if args.command in ("rag-index", "rag-update"):
-        return rag_index(args.command == "rag-index", args.source)
+        return rag_index(args.command == "rag-index", args.source, drop_retired=args.drop_retired)
     if args.command == "reset-password":
         return reset_password(args.username)
     if args.command == "hash-password":

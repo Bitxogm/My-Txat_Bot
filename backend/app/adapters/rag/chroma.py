@@ -212,7 +212,8 @@ class ChromaVectorIndex:
     async def drop_sources_except(self, keep: Names[str]) -> list[str]:
         def work() -> list[str]:
             names = {c.name for c in self._client.list_collections()}
-            kept = {_collection_name(source) for source in keep}
+            # Only compared: a mistaken name of RAG_SOURCES may be here, so it isn't validated.
+            kept = {_PREFIX + source for source in keep}
             stale = sorted(
                 n
                 for n in names - kept

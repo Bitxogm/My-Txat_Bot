@@ -10,7 +10,7 @@ fragments and ids, and both record the source's commit. An update whose lexical 
 or at another commit than Chroma's rebuilds that part from every file (no embeddings needed).
 
 Local sources (ADR-029) leave no trace of what is deleted or edited out: an update that finds any
-change rebuilds the whole source and compacts Chroma, whose log keeps every write otherwise (the
+change rebuilds the whole source, because Chroma's log keeps every write otherwise (the
 same reason as the corrections, rag/corrections.py), and their lexical index is always built anew
 by :func:`rebuild_local_lexical`.
 """
@@ -47,9 +47,9 @@ _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 # Chroma's version of a source while an update is half done (never a commit or ""): if the
 # update dies, it no longer matches the lexical index, so the next update rebuilds that part.
 _PENDING = "pending"
-# In front of the version of a local source, once its rebuild is also compacted. Without it (it
-# was private or public until now, or the run died halfway) an update rebuilds the source.
-_LOCAL_CLEAN = "local:"
+# In front of the version of a source rebuilt as local. Without it (it was private or public until
+# now) an update rebuilds it: Chroma's log may still hold what was deleted back then.
+LOCAL_VERSION = "local:"
 
 Progress = Callable[[str], None]
 
@@ -222,13 +222,15 @@ async def index_source(
     local = source.visibility == "local"
     if local and stored and stored == current:
         versions = {s.source: s.source_version for s in await index.sources()}
-        if versions.get(source.name) != _LOCAL_CLEAN + version:
+        if versions.get(source.name) != LOCAL_VERSION + version:
             full = True
     if full or not stored or (local and stored != current):
         gone = len(set(stored) - set(current))
         async with AsyncExitStack() as stack:
             rebuild = await stack.enter_async_context(
-                index.rebuild_source(source.name, embedder.model, _PENDING if local else version)
+                index.rebuild_source(
+                    source.name, embedder.model, LOCAL_VERSION + version if local else version
+                )
             )
             batch = (
                 await stack.enter_async_context(lexical.rebuild_source(source.name, version))
@@ -238,9 +240,6 @@ async def index_source(
             written = await _write_in_steps(
                 files, source, version, embedder, _both(rebuild.add, batch), pacer
             )
-        if local:
-            await index.compact()
-            await index.set_source_version(source.name, _LOCAL_CLEAN + version)
         return IndexReport(
             source.name, True, len(files), len(files), gone, written,
             time.monotonic() - started, version,

@@ -16,7 +16,7 @@ from app.ports.feedback import FeedbackRepository
 from app.ports.vector_index import VectorIndex
 from app.rag.corrections import CorrectionsSync, sync_corrections
 from app.rag.indexing import IndexReport
-from app.rag.visibility import require_local_embedder
+from app.rag.visibility import LocalOnlyEmbedder
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +90,9 @@ async def start_rag(settings: Settings, feedback: FeedbackRepository) -> RagRunt
     )
 
     async def run_sync() -> IndexReport:
-        await require_local_embedder(settings, embedder)  # they are never public
-        return await sync_corrections(feedback, embedder, index, full=False)
+        # They are never public.
+        local_only = LocalOnlyEmbedder(settings, embedder)
+        return await sync_corrections(feedback, local_only, index, full=False)
 
     corrections = CorrectionsSync(run_sync)
     corrections.schedule()  # picks up ratings changed while the backend was down

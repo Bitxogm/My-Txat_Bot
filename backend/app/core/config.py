@@ -538,8 +538,17 @@ class Settings(BaseSettings):
             True only if nothing sent to it leaves the user's own machines.
         """
         provider = self.provider_for(model)
-        if provider is not None:
-            return provider.local
+        return provider.local if provider is not None else self.is_local_ollama_model(model)
+
+    def is_local_ollama_model(self, model: str) -> bool:
+        """``is_local_model`` for what always goes to Ollama, whatever its name (embeddings).
+
+        Args:
+            model: The model id in Ollama.
+
+        Returns:
+            True only if ``OLLAMA_BASE_URL`` is private and the tag isn't a cloud one.
+        """
         host = urlsplit(self.ollama_base_url).hostname
         if not host or not _is_private_host(host):
             return False

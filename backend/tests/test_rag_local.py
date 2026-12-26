@@ -463,8 +463,9 @@ async def test_a_failed_compaction_is_repeated_by_the_next_update(
 
     with monkeypatch.context() as patch:
         patch.setattr(ChromaVectorIndex, "compact", broken)
-        with pytest.raises(sqlite3.OperationalError):
-            await commands.run(settings, full=False, out=io.StringIO())
+        out = io.StringIO()
+        assert await commands.run(settings, full=False, out=out) == 1
+        assert "no se ha podido compactar" in out.getvalue()
 
     assert await commands.run(settings, full=False, out=io.StringIO()) == 0
     assert on_disk(tmp_path / "data/rag", "borrame-blue") == []
@@ -495,14 +496,72 @@ async def test_a_retired_source_leaves_the_index_but_a_mistaken_one_stays(
     await commands.run(command_settings(tmp_path), full=False, out=io.StringIO())
     assert on_disk(tmp_path / "data/rag/chroma", "borrame-blue") == ["chroma.sqlite3"]
 
+    # Neither an empty list (a .env that didn't load) nor --source deletes anything on its own.
     monkeypatch.setenv("RAG_SOURCES", "")
     out = io.StringIO()
     assert await commands.run(command_settings(tmp_path), full=False, out=out) == 0
+    assert "--drop-retired" in out.getvalue()
+    monkeypatch.setenv("RAG_SOURCES", "otra")
+    await commands.run(command_settings(tmp_path), full=False, only="corrections", out=out)
+    assert on_disk(tmp_path / "data/rag/chroma", "borrame-blue") == ["chroma.sqlite3"]
+
+    monkeypatch.setenv("RAG_SOURCES", "")
+    out = io.StringIO()
+    settings = command_settings(tmp_path)
+    assert await commands.run(settings, full=False, drop_retired=True, out=out) == 0
     assert "ya no están en RAG_SOURCES: writeups" in out.getvalue()
     assert on_disk(tmp_path / "data/rag", "borrame-blue") == []
 
 
-@pytest.mark.parametrize("why", ["host", "tag", "alias"])
+async def test_an_invalid_name_does_not_stop_the_others(
+    writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RAG_SOURCES", "writeups,hack-tricks")
+    out = io.StringIO()
+    assert await commands.run(command_settings(tmp_path), full=True, out=out) == 0
+    assert "hack-tricks" in out.getvalue()
+    assert on_disk(tmp_path / "data/rag/chroma", "borrame-blue") == ["chroma.sqlite3"]
+
+
+async def test_a_retired_source_is_compacted_by_the_next_run_if_the_first_failed(
+    writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert await commands.run(command_settings(tmp_path), full=True, out=io.StringIO()) == 0
+    (writeups / "blue.md").unlink()
+    monkeypatch.setenv("RAG_SOURCES", "otra")  # retired: it has no path, nothing to index
+
+    async def broken(self: ChromaVectorIndex) -> None:
+        raise sqlite3.OperationalError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ChromaVectorIndex, "compact", broken)
+        assert await commands.run(command_settings(tmp_path), full=False, out=io.StringIO()) == 1
+    assert await commands.run(command_settings(tmp_path), full=False, out=io.StringIO()) == 0
+    assert on_disk(tmp_path / "data/rag", "borrame-blue") == []
+
+
+async def test_a_writeup_of_a_failed_rebuild_leaves_no_trace_once_removed(
+    writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = command_settings(tmp_path)
+    assert await commands.run(settings, full=True, out=io.StringIO()) == 0
+
+    class DiesAfterTheFirstBatch(FakeEmbedder):
+        async def embed_documents(self, documents):  # type: ignore[no-untyped-def]
+            self.fail = bool(self.embedded)
+            return await super().embed_documents(documents)
+
+    monkeypatch.setattr("app.rag.indexing.STEP_FRAGMENTS", 1)
+    monkeypatch.setattr(commands, "OllamaEmbedder", lambda *a, **k: DiesAfterTheFirstBatch())
+    (writeups / "aaa.md").write_text(f"# Nuevo\nefimero-aaa {SECTION}")
+    assert await commands.run(settings, full=False, out=io.StringIO()) == 1
+    (writeups / "aaa.md").unlink()
+    monkeypatch.setattr(commands, "OllamaEmbedder", lambda *a, **k: FakeEmbedder())
+    assert await commands.run(settings, full=False, out=io.StringIO()) == 0
+    assert on_disk(tmp_path / "data/rag", "efimero-aaa") == []
+
+
+@pytest.mark.parametrize("why", ["host", "tag", "alias", "provider"])
 @pytest.mark.parametrize("visibility", ["local", "private"])
 async def test_nothing_but_public_goes_to_a_remote_embeddings_model(
     writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str, visibility: str
@@ -511,7 +570,13 @@ async def test_nothing_but_public_goes_to_a_remote_embeddings_model(
     embedder = FakeEmbedder("x:cloud" if why == "tag" else MODEL)
     embedder.remote = why == "alias"
     monkeypatch.setattr(commands, "OllamaEmbedder", lambda *a, **k: embedder)
-    host = "https://ollama.example.com" if why == "host" else "http://127.0.0.1:11434"
+    if why == "provider":  # embeddings always go to Ollama, also with a local provider's prefix
+        monkeypatch.setenv("PROVIDERS", "lms")
+        monkeypatch.setenv("PROVIDER_LMS_BASE_URL", "http://127.0.0.1:1234/v1")
+        monkeypatch.setenv("PROVIDER_LMS_LOCAL", "true")
+        embedder.model = "lms/emb"
+    remote_host = why in ("host", "provider")
+    host = "https://ollama.example.com" if remote_host else "http://127.0.0.1:11434"
     settings = command_settings(tmp_path, ollama_base_url=host)
     out = io.StringIO()
 
@@ -572,5 +637,8 @@ async def test_health_asks_for_the_missing_local_index_without_opening_it(
     assert (await client.get("/api/health")).json()["rag"] == "reindex"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"")
+    health._cache.clear()
+    assert (await client.get("/api/health")).json()["rag"] == "reindex"  # not indexed as local
+    await wired.state.rag.index.set_source_version("hacktricks", "local:")
     health._cache.clear()
     assert (await client.get("/api/health")).json()["rag"] == "on"

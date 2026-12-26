@@ -124,11 +124,13 @@
   - Vale también para lo que las cita: las respuestas escritas con ellas, las posteriores del mismo
     chat (pueden resumirlas, y no se guarda qué vio cada modelo) y sus correcciones. Al modelo de
     la nube le llega «[Respuesta omitida…]».
+  - Riesgo aceptado, solo de lo `private` (las correcciones): si un modelo de la nube resumió una con
+    el interruptor encendido, apagarlo no retira ese resumen del historial de ese chat.
   - No llevan enlaces: `_URL` se descarta, y una fuente que pasa a `local` pierde los que ya tenía.
   - En disco están en `data/rag/sources/writeups`, en Chroma y en `lexical-local.sqlite3` (0600,
     `secure_delete`). Con cualquier cambio, `rag-update` rehace la fuente y el índice léxico enteros
     y compacta Chroma, así que lo borrado no queda en ellos; quitar la fuente de `RAG_SOURCES` borra su
-    colección. Sí queda en las copias ya hechas.
+    colección. Cada `rag-index`/`rag-update` compacta Chroma al final. Sí queda en las copias ya hechas.
   - `rag-sync-writeups.sh` no sigue enlaces, no copia ocultos y no acepta el home, el repo ni un
     destino remoto; `rsync` corre con el entorno limpio.
   - Queda fuera lo que el usuario escriba o pegue a mano en el chat (o en la memoria), y el export

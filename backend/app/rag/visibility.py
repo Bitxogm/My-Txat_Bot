@@ -5,28 +5,43 @@ current configuration, so a source changed to ``local`` stops leaving at once, a
 replies and corrections written while it was ``private``.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from app.core.config import Settings, is_ollama_cloud_model
 from app.core.errors import RemoteEmbedderError
 from app.domain.rag import CORRECTIONS_SOURCE, RagChunk, ReplyUse, Visibility, strictest
-from app.ports.embeddings import Embedder
+from app.ports.embeddings import Embedder, EmbeddingDocument
 from app.ports.feedback import FeedbackRepository
 
 
-async def require_local_embedder(settings: Settings, embedder: Embedder) -> None:
-    """Check, before embedding anything not public, that its text stays on our own machines:
-    indexing sends every fragment to the embeddings model.
+class LocalOnlyEmbedder:
+    """An embedder for what isn't public. Indexing sends every fragment to the embeddings model,
+    so each batch first checks that it runs on our own machines."""
 
-    Args:
-        settings: Configuration (``is_local_model``).
-        embedder: The embeddings model about to be used.
+    def __init__(self, settings: Settings, embedder: Embedder) -> None:
+        self._settings = settings
+        self._embedder = embedder
 
-    Raises:
-        RemoteEmbedderError: It isn't local, or it can't be told.
-    """
-    if not settings.is_local_model(embedder.model) or await embedder.is_remote():
-        raise RemoteEmbedderError
+    @property
+    def model(self) -> str:
+        """Id of the model."""
+        return self._embedder.model
+
+    async def is_remote(self) -> bool:
+        """Whether it isn't local, by the configuration or by what the server says."""
+        return (
+            not self._settings.is_local_ollama_model(self.model) or await self._embedder.is_remote()
+        )
+
+    async def embed_documents(self, documents: Sequence[EmbeddingDocument]) -> list[list[float]]:
+        """Embed the documents; RemoteEmbedderError, sending nothing, if it isn't local."""
+        if await self.is_remote():
+            raise RemoteEmbedderError
+        return await self._embedder.embed_documents(documents)
+
+    async def embed_query(self, text: str) -> list[float]:
+        """Embed a query (the user's message)."""
+        return await self._embedder.embed_query(text)
 
 
 class EffectiveVisibility:
