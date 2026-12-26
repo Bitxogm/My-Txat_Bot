@@ -8,6 +8,7 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 ## [Sin publicar]
 
 ### Conocimiento (RAG)
+- OWASP WSTG (guía de pruebas web) como fuente: `scripts/rag-fetch.sh wstg`, 184 páginas a un commit fijado, con enlace a la página de `wstg.owasp.org` en cada cita (#105).
 - GTFOBins como fuente: `scripts/rag-fetch.sh gtfobins` lo baja a un commit fijado y el cargador `gtfobins` convierte cada YAML en una sección por función, con sus contextos (sudo, SUID, capabilities). Variables nuevas y opcionales `RAG_SOURCE_<N>_FORMAT` y `_LABEL` (el nombre en «Fuentes»). El cargador markdown quita el *front matter* y aprovecha su `title`. `scripts/rag-fetch-hacktricks.sh` sigue funcionando (#104).
 
 ### Seguridad
