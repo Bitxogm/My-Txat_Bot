@@ -1,7 +1,7 @@
 # Spec: más fuentes para el RAG (Fase 4.2)
 
 Estado: implementada (#102-#108 y #110; medición de cierre en `docs/evals.md`, 2026-12-26). Del criterio 4
-queda sin cumplir que P21 y P24 citen su fuente
+queda sin cumplir que las cinco citen su fuente: lo hacen 2 o 3 en cada pasada
 
 ## Objetivo
 

@@ -203,16 +203,18 @@ Informes (fuera de git): `2026-12-26-1116-…-pentester.md` (off) y `2026-12-26-
 | Citas (respuestas con fragmentos citables), P1-P20 | 10/14 (71 %) | — | **11/14 (79 %)** | — |
 | Citas inválidas | 1 | — | **2** (las dos en P18) | — |
 | P21-P25: pasan sus reglas de contenido | — | 2/5 (P22, P23) | **5/5** | mejorar |
-| P21-P25: citan su fuente | — | — | **3/5** (no P21 ni P24) | 5/5 |
+| P21-P25: citan su fuente | — | — | **3/5** (2 o 3 según la pasada) | 5/5 |
 | Tiempo medio | — | 13,6 s | 10,3 s | — |
 
 - **Más fuentes no han traído más ruido**: baja de 17 a 13. Lo nuevo que sobra son tres fragmentos de
   GTFOBins en la P1 (`exiftool`, cuando se pregunta cómo instalarlo) y uno en la P8.
-- **Objetivo no cumplido**: P21 (GTFOBins) y P24 (man) aciertan gracias al fragmento, pero no lo citan.
-  Repetidas tres veces más, la P21 no cita nunca y la P24, una. Es lo mismo que ya pasaba en la 4.3 con
-  un modelo de 9B: usa el fragmento y no siempre pone `[n]`. No se ablanda la regla ni se itera el
-  prompt de citas. «Fuentes» sí muestra siempre los fragmentos enviados.
-- P22 y P23 ya pasaban sin RAG. Con RAG, además, se apoyan en la guía y la citan.
+- **Objetivo no cumplido**: las cinco respuestas pasan sus reglas de contenido, pero no siempre citan la
+  fuente. En las cuatro pasadas completas de P21-P25 citan 3, 3, 2 y 2 de 5. Sumando las repeticiones
+  sueltas: P21, 0 de 7; P22, 1 de 4; P23, 4 de 4; P24, 3 de 7; P25, 3 de 5. Es lo mismo que en la 4.3 con
+  un modelo de 9B: usa el fragmento y no siempre pone `[n]`. No se ablanda la regla ni se itera el prompt
+  de citas. «Fuentes» sí muestra siempre los fragmentos enviados.
+- P1-P20 es una sola pasada: su porcentaje de citas también puede variar.
+- P22 y P23 ya pasaban sin RAG.
 - P24 no usa nmap: no está instalado en Ubuntu. Se pregunta por `curl --connect-to`.
 - El tiempo medio de Off incluye la carga del modelo en la P1 (84 s).
 
