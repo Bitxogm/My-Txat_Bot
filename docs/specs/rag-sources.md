@@ -95,7 +95,10 @@ Por eso, como ya pasa con HackTricks, **un script del host deja cada fuente en
     índice de enlaces). La guía se publica ahora en `wstg.owasp.org`; las URL antiguas de owasp.org
     acaban en la portada.
   - `mastg`: `OWASP/mastg`, solo `tests/`, `tests-beta/`, `techniques/`, `knowledge/`, `tools/` y
-    `best-practices/`.
+    `best-practices/`, sin los `index.md` (navegación). La web publica `tests-beta/` bajo
+    `MASTG/tests/`, así que el script junta las dos carpetas en `tests/` y cada ruta coincide con su
+    URL; si un fichero estuviera en las dos, se detiene. `tests/` son las pruebas v1, que OWASP marca
+    como obsoletas (441 de los 2 955 fragmentos): la batería dirá si estorban.
 - `scripts/rag-fetch-man.sh`: renderiza en el Kali las páginas de la lista blanca (ver "Páginas
   man").
 - `scripts/rag-sync-writeups.sh <carpeta del Kali>`: copia los writeups.
@@ -345,12 +348,12 @@ Añado P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes*
 | HackTricks (hoy) | ~30 MB | 18 758 |
 | GTFOBins | 478 binarios | 773 (medido) |
 | WSTG | ~2 MB, 184 ficheros | 2 144 (medido) |
-| MASTG (carpetas elegidas) | ~2,3 MB de ~3,6 MB | ~1 400 |
+| MASTG (carpetas elegidas) | 817 ficheros | 2 955 (medido) |
 | man (25 páginas) | ~1 MB | ~400 |
 | writeups | lo que haya | — |
 
-Son ~4 700 fragmentos más (+25 %): unos minutos de embeddings en la 3060 y unas decenas de MB de
-índice. MASTG no infla el índice. Aun así, propongo dejar fuera `demos/` (casi todo código),
+Son ~6 300 fragmentos más (+33 %): unos minutos de embeddings en la 3060 y unas decenas de MB de
+índice. MASTG añade un 16 %. Aun así, propongo dejar fuera `demos/` (casi todo código),
 `Document/` (los capítulos teóricos antiguos, que repiten lo de `knowledge/`), `apps/`, `Crackmes/` y
 `.github/`.
 

@@ -277,7 +277,7 @@ Estado: propuesta (spec `docs/specs/rag-sources.md`, revisada por seguridad-web,
   - dejar los writeups como `private` (el interruptor los mandaría a la nube);
   - un pipeline por fuente.
 - **Consecuencias**:
-  - Unos 4 500 fragmentos más (+25 %): minutos de embeddings en la 3060 y decenas de MB de índice. Las preguntas de P1-P20 tienen más candidatos que pueden colarse como ruido, y se mide.
+  - Unos 6 300 fragmentos más (+33 %): minutos de embeddings en la 3060 y decenas de MB de índice. Las preguntas de P1-P20 tienen más candidatos que pueden colarse como ruido, y se mide.
   - Tres scripts más en el host, y cada fuente pide `rag-update` tras bajarla.
   - El texto de los writeups queda en `data/rag/sources/writeups/`, en el índice léxico y en las copias (permisos 600), igual que la base de datos.
   - La batería necesita `eval --private on` (solo modelos locales) y un writeup ficticio versionado como fuente propia (`evalfixture`) para medir P25.
