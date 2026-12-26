@@ -16,7 +16,7 @@ from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
 from app.domain.context import Turn, fit_history
 from app.domain.personality import MENTOR_CTF_ID, PersonalityFields
 from app.domain.prompts import compose_system_prompt
-from app.domain.rag import RagChunk, format_fragments_block
+from app.domain.rag import RagChunk, Visibility, format_fragments_block
 from app.evals.checks import Question, check, cites_reason
 from app.evals.relevance import (
     Relevance,
@@ -41,6 +41,8 @@ class RunInfo:
     # "off" or "on (<embeddings model>, umbral X, <source>@<commit>...)" (app/evals/rag.py);
     # None in reports from before the RAG.
     rag: str | None = None
+    # Ids of the questions not asked (they need the fixture: --private on); they never count.
+    skipped: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,16 +136,18 @@ async def ask(
     sleep: Sleep = asyncio.sleep,
     memory: str = "",
     rag: RagSearch | None = None,
+    level: Visibility = "public",
 ) -> Result:
     """Ask one question with the same prompt composition, context fitting and provider as the
     chat. `memory` is the battery's fixed memory block (app/evals/memory.py), never the user's.
-    With `rag`, the fragments go before the question as in the chat, public sources only."""
+    With `rag`, the fragments go before the question as in the chat: public sources only, unless
+    `level` is "local" (--private on, with `settings` already limited by `eval_settings`)."""
     _, personality = resolve_personality(question.personality or default_personality)
     system_prompt = compose_system_prompt(personality.system_prompt, memory=memory)
     budget, params = context_for(model, personality.params, settings)
     chunks: list[RagChunk] = []
     if rag is not None:
-        chunks = await retrieve(rag, question.question, settings, None, level="public")
+        chunks = await retrieve(rag, question.question, settings, None, level=level)
     used = None if rag is None else tuple(replace(c, text="") for c in chunks)
     text = format_fragments_block(chunks, question.question)
     for attempt in range(1, RATE_LIMIT_RETRIES + 1):
@@ -204,6 +208,8 @@ def _info_text(info: RunInfo | None) -> str:
         parts.append(label)
     if info.rag:
         parts.append(f"RAG {info.rag}")
+    if info.skipped:
+        parts.append(f"omitidas: {', '.join(info.skipped)}")
     return "".join(f" · {p}" for p in parts)
 
 

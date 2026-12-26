@@ -1,7 +1,7 @@
 """RAG noise and citation metrics of the battery (docs/specs/rag-hybrid.md, Calibración and Citas).
 
-``evals/rag-relevance.yaml`` labels, per question id, the paths (regex) of the fragments that are
-relevant, or ``none: true`` if it should get none. It is written by hand after reviewing
+``evals/rag-relevance.yaml`` labels, per question id, the fragments that are relevant (regex on
+"<source>/<path>"), or ``none: true`` if it should get none. It is written by hand after reviewing
 ``rag-search``. Questions without a label count towards the fragments sent and the citations, but
 not towards the irrelevant fragments or the missed relevant ones.
 """
@@ -99,7 +99,9 @@ def question_metrics(result: "Result", labels: dict[str, Relevance]) -> Question
     irrelevant: int | None = None
     missed: bool | None = None
     if label is not None:
-        hits = [c for c in chunks if any(re.search(p, c.path) for p in label.relevant)]
+        hits = [
+            c for c in chunks if any(re.search(p, f"{c.source}/{c.path}") for p in label.relevant)
+        ]
         irrelevant = len(chunks) - len(hits)
         missed = None if label.none else not hits
     by_n = {c.n: c for c in chunks}

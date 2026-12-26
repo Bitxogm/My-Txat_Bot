@@ -5,6 +5,7 @@ families (ADR-019).
 import ipaddress
 import re
 import unicodedata
+from collections.abc import Collection
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -499,6 +500,12 @@ class Settings(BaseSettings):
     def rag_source_list(self) -> list[RagSourceConfig]:
         """Valid RAG folder sources from RAG_SOURCES (the broken ones are in config_warnings)."""
         return list(self._rag_sources)
+
+    def with_rag_sources(self, names: Collection[str]) -> "Settings":
+        """A copy that only knows the RAG folder sources in ``names`` (the battery's runs)."""
+        copy = self.model_copy()
+        copy._rag_sources = [s for s in self._rag_sources if s.name in names]
+        return copy
 
     @property
     def rag_source_names(self) -> frozenset[str]:

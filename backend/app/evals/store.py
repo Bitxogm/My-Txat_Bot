@@ -76,6 +76,7 @@ def run_to_json(
             "base_version": info.base_version if info else None,
             "memory": info.memory if info else None,
             "rag": info.rag if info else None,
+            "skipped": list(info.skipped) if info else [],
             "rag_metrics": metrics_to_json(run_metrics(results, labels)),
             "answers": [
                 {
@@ -108,6 +109,7 @@ def run_from_json(text: str) -> SavedRun:
             base_version=data.get("base_version"),
             memory=data.get("memory"),
             rag=data.get("rag"),
+            skipped=tuple(str(i) for i in data.get("skipped") or ()),
         ),
         answers=[
             SavedAnswer(

@@ -1,5 +1,9 @@
 """The battery's RAG (docs/specs/rag.md, "Batería"): the real index, public sources only.
 
+With ``--private on`` (docs/specs/rag-sources.md, "Batería"), also ``evalfixture``, a writeup
+invented for the battery. Never any other source that isn't public: the runs can be repeated, and
+no report carries paths or headings of the user's own writeups.
+
 The corrections are never used (they are the user's data and would make a run impossible to
 repeat), just as the battery never uses the real memory. The index is opened with the same lock
 as ``rag-index``, so ``eval --rag on`` runs with the backend stopped.
@@ -9,6 +13,7 @@ import asyncio
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -19,6 +24,9 @@ from app.adapters.rag.lock import IndexLock
 from app.core.config import Settings
 from app.domain.rag import RagChunk
 from app.ports.vector_index import VectorIndex
+
+# Source name of evals/fixtures/writeups, indexed only to measure.
+EVAL_FIXTURE = "evalfixture"
 
 
 class EvalRagError(Exception):
@@ -33,16 +41,31 @@ class EvalRag:
     embedder: OllamaEmbedder
     # None: RAG_LEXICAL=false or the lexical index can't be read (semantic only).
     lexical: LexicalReader | None = None
-    # The battery only uses public sources: the local index is never opened.
+    # Only with --private on, for the fixture (``eval_settings`` leaves out the other sources).
     lexical_local: LexicalReader | None = None
 
 
+def eval_settings(settings: Settings, *, private: bool) -> Settings:
+    """The configuration of a run: the public sources and, with ``private``, the fixture.
+
+    Args:
+        settings: Configuration of the app.
+        private: Whether the run is ``--private on``.
+
+    Returns:
+        A copy without the other sources: a search with level ``local`` can't reach them.
+    """
+    names = {s.name for s in settings.rag_source_list if s.visibility == "public"}
+    return settings.with_rag_sources(names | {EVAL_FIXTURE} if private else names)
+
+
 @asynccontextmanager
-async def open_eval_rag(settings: Settings) -> AsyncIterator[EvalRag]:
+async def open_eval_rag(settings: Settings, *, private: bool = False) -> AsyncIterator[EvalRag]:
     """Open the RAG index for a run of the battery.
 
     Args:
         settings: Configuration (index folder, embeddings model, sources).
+        private: Open the local lexical index too (``--private on``).
 
     Yields:
         The index, the embedder and, if RAG_LEXICAL is on and its file can be read, the lexical
@@ -62,6 +85,7 @@ async def open_eval_rag(settings: Settings) -> AsyncIterator[EvalRag]:
     lock = IndexLock(settings.rag_index_dir)
     lock.acquire()
     lexical: LexicalReader | None = None
+    lexical_local: LexicalReader | None = None
     try:
         # Heavy import (Chroma): only with --rag on.
         from app.adapters.rag.chroma import ChromaVectorIndex
@@ -76,17 +100,34 @@ async def open_eval_rag(settings: Settings) -> AsyncIterator[EvalRag]:
             embedder = OllamaEmbedder(
                 client, settings.rag_embed_model, keep_alive=settings.ollama_keep_alive
             )
-            lexical = await _open_lexical(settings)
-            yield EvalRag(index, embedder, lexical)
+            lexical = await _open_lexical(settings, settings.rag_lexical_path)
+            if private:
+                lexical_local = await _open_lexical(settings, settings.rag_local_lexical_path)
+            yield EvalRag(index, embedder, lexical, lexical_local)
     finally:
-        if lexical is not None:
-            await lexical.close()
+        for reader in (lexical, lexical_local):
+            if reader is not None:
+                await reader.close()
         lock.release()
 
 
-async def _open_lexical(settings: Settings) -> LexicalReader | None:
+async def fixture_is_indexed(settings: Settings, rag: EvalRag) -> bool:
+    """Whether the fixture is configured and in the index.
+
+    Args:
+        settings: Configuration.
+        rag: The open index.
+
+    Returns:
+        False if a question about it could only fail.
+    """
+    return EVAL_FIXTURE in settings.rag_sources_by_name and any(
+        s.source == EVAL_FIXTURE for s in await rag.index.sources()
+    )
+
+
+async def _open_lexical(settings: Settings, path: Path | None) -> LexicalReader | None:
     """The lexical reader, or None if RAG_LEXICAL is off or the file can't be read."""
-    path = settings.rag_lexical_path
     if not settings.rag_lexical or path is None:
         return None
     reader = LexicalReader(path)

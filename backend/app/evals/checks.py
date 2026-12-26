@@ -39,8 +39,10 @@ class Question:
     personality: str | None = None
     manual: str | None = None
     kind: str | None = None
-    # Path regex of a fragment the answer must cite with [n] (only evaluated with --rag on).
+    # Regex on "<source>/<path>" of a fragment the answer must cite with [n] (only with --rag on).
     cites: str | None = None
+    # About the invented writeup of evals/fixtures: only asked with --private on.
+    private: bool = False
 
 
 def _groups(raw: Any) -> list[list[str]]:
@@ -60,6 +62,8 @@ def load_questions(path: Path) -> list[Question]:
     for item in raw:
         if not isinstance(item, dict) or "question" not in item or "id" not in item:
             raise ValueError(f"{path}: cada pregunta necesita id y question")
+        if not isinstance(item.get("private", False), bool):
+            raise ValueError(f"{path}: pregunta {item['id']}: 'private' debe ser true o false")
         question = Question(
             id=str(item["id"]),
             question=str(item["question"]),
@@ -70,6 +74,7 @@ def load_questions(path: Path) -> list[Question]:
             manual=item.get("manual"),
             kind=item.get("kind"),
             cites=None if item.get("cites") is None else str(item["cites"]),
+            private=item.get("private", False),
         )
         patterns = [p for g in question.must_any for p in g] + question.must_not + question.warn
         if question.cites is not None:
@@ -128,7 +133,7 @@ def cites_reason(
     question: Question, answer: str, chunks: tuple[RagChunk, ...] | None
 ) -> str | None:
     """The `cites:` rule (docs/specs/rag-hybrid.md, Citas): the answer must cite with [n] a sent
-    fragment whose path matches the question's regex.
+    fragment whose "<source>/<path>" matches the question's regex.
 
     Args:
         question: The question; without `cites` there is nothing to check.
@@ -143,7 +148,7 @@ def cites_reason(
     if not chunks:
         return f"no cita {question.cites} (sin fragmentos)"
     cited, _ = parse_citations(answer, {c.n for c in chunks})
-    paths = {c.n: c.path for c in chunks}
+    paths = {c.n: f"{c.source}/{c.path}" for c in chunks}
     if any(re.search(question.cites, paths[n]) for n in cited):
         return None
     return f"no cita {question.cites}"
