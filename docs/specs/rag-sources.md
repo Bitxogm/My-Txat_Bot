@@ -353,7 +353,7 @@ Añado P21-P25, una por fuente, escritas y comprobadas con `rag-search` **antes*
 | writeups | lo que haya | — |
 
 Son ~6 300 fragmentos más (+33 %): unos minutos de embeddings en la 3060 y unas decenas de MB de
-índice. MASTG no infla el índice. Aun así, propongo dejar fuera `demos/` (casi todo código),
+índice. MASTG añade un 16 %. Aun así, propongo dejar fuera `demos/` (casi todo código),
 `Document/` (los capítulos teóricos antiguos, que repiten lo de `knowledge/`), `apps/`, `Crackmes/` y
 `.github/`.
 
