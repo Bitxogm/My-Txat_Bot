@@ -255,7 +255,7 @@ Para subir de versión una fuente (cuando una PR cambie el commit fijado): `scri
 ### Añadir más fuentes
 
 Las variables de cada una van en `backend/.env`, y su nombre en `RAG_SOURCES`, separado por comas
-(`RAG_SOURCES=hacktricks,gtfobins,wstg,mastg,man`). Se pueden bajar varias y lanzar `rag-update` una sola vez.
+(`RAG_SOURCES=hacktricks,gtfobins,wstg,mastg,man,writeups`). Se pueden bajar varias y lanzar `rag-update` una sola vez.
 
 #### GTFOBins
 
@@ -345,6 +345,29 @@ texto en el host; el backend no ejecuta `man`.
 3. Indexar con el backend parado, como en el paso 3 de GTFOBins. Repetir los pasos 2 y 3 después de
    actualizar las herramientas.
 4. En la app: «¿qué hace el flag -Pn de nmap?». «Fuentes» muestra «man · nmap > …», sin enlace.
+
+#### Writeups propios
+
+Tus `.md`, con visibilidad `local`: solo los ven los modelos locales. **Nunca van a la nube**, ni con el
+interruptor «Enviar mis fuentes privadas a modelos de la nube» encendido.
+
+1. Añadir `writeups` a `RAG_SOURCES` y sus variables (no lleva `_URL`; si se pone, se ignora):
+   ```bash
+   RAG_SOURCE_WRITEUPS_PATH=./data/rag/sources/writeups
+   RAG_SOURCE_WRITEUPS_VISIBILITY=local
+   RAG_SOURCE_WRITEUPS_LABEL="writeup propio"
+   ```
+2. Copiarlos en el host (hace falta `rsync`). La carpeta no puede ser tu home entero ni estar dentro
+   del repo. No se copian ocultos, enlaces ni nada que no sea `.md`:
+   ```bash
+   scripts/rag-sync-writeups.sh ~/writeups
+   ```
+3. Indexar con el backend parado, como en el paso 3 de GTFOBins. Repetir los pasos 2 y 3 al añadir,
+   cambiar o borrar writeups: con cualquier cambio la fuente se rehace entera, para que lo borrado no
+   deje rastro en el índice. En las copias de seguridad ya hechas sí sigue.
+4. En la app, con un modelo local, preguntar algo de un writeup: «Fuentes» muestra «writeup propio ·
+   …», sin enlace. Después, en la misma conversación y con un modelo de la nube, «Fuentes» no muestra
+   ningún writeup y el modelo no sabe nada de lo anterior.
 
 ## 6. Traer los datos de Ubuntu (opcional, una sola vez)
 
@@ -500,7 +523,7 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    ```
    Y el índice del RAG, si la copia lo tiene (si sale incompleto, `rag-index` lo rehace):
    ```bash
-   rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
+   rm -rf data/rag/chroma data/rag/lexical.sqlite3 data/rag/lexical.sqlite3-journal data/rag/lexical-local.sqlite3 && tar -C data/rag -xzf ~/txat-backups/2026-12-01/rag-index.tar.gz
    ```
 4. Arrancar y comprobar en la app:
    ```bash

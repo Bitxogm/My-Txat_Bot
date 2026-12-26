@@ -383,7 +383,8 @@ function PrivateSourcesSwitch() {
         <p className="text-muted-foreground text-xs">
           {enabled
             ? 'Activado: con un modelo de la nube (groq/…), las correcciones relevantes salen de tu red.'
-            : 'Desactivado: los modelos de la nube responden sin tus correcciones. Los locales las reciben siempre.'}
+            : 'Desactivado: los modelos de la nube responden sin tus correcciones. Los locales las reciben siempre.'}{' '}
+          Las fuentes marcadas como locales (tus writeups) no salen nunca.
         </p>
       </div>
     </div>

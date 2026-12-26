@@ -38,6 +38,7 @@ uv run python -m app.cli rag-search "<pregunta>" [--lexical on|off]  # RAG: cand
 uv run python -m app.cli rag-index [--source X]   # RAG: reconstruye las fuentes y las correcciones (rag-update: solo lo cambiado). Con el backend parado: cerrojo data/rag/chroma.lock
 ../scripts/rag-fetch.sh hacktricks|gtfobins|wstg|mastg  # en el host: baja una fuente pública al commit fijado, en data/rag/sources (después, rag-update)
 ../scripts/rag-fetch-man.sh [--dry-run]           # en el host: páginas man de una lista fija, a texto, en data/rag/sources/man
+../scripts/rag-sync-writeups.sh <carpeta>         # en el host: copia los writeups propios (visibilidad local: nunca a la nube)
 
 # frontend (desde frontend/)
 npm run dev                             # :5173, proxy /api -> VITE_DEV_BACKEND_URL (def. :8000)
@@ -123,6 +124,7 @@ Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; 
 - Acceso por la LAN de casa: el frontend se publica en `BIND_ADDR` (IP de LAN), nunca `0.0.0.0` sin decidirlo. Backend y Ollama solo en `127.0.0.1`. Tailscale opcional. Sin puertos abiertos en el router ni túneles públicos en ningún caso.
 - Ollama y LM Studio no tienen auth: escuchan solo en `127.0.0.1` (Docker Desktop los alcanza por `host.docker.internal`); nunca en `0.0.0.0` ni con "Serve on Local Network".
 - Con un modelo `groq/...` el contenido (mensajes, ficheros, imágenes) sale a un tercero: nada de datos reales ni de clientes; para eso, modelos locales.
+- RAG (ADR-029): qué puede ver cada modelo lo decide solo `allowed(visibilidad, nivel)`, y lo guardado pasa antes por `EffectiveVisibility`. Nada de comparar con `"private"` a mano: lo `local` (writeups) no sale nunca a la nube, tampoco por el historial, las correcciones o una vía nueva.
 - PWA (ADR-017): el service worker nunca maneja `/api` (sin `runtimeCaching`, `/api` fuera del `navigateFallback`). Solo funciona con HTTPS (p. ej. `tailscale serve` si se adopta Tailscale; nunca `funnel`). La API responde `Cache-Control: no-store` por defecto.
 - Login de un usuario (ADR-026): credenciales en la BD (tabla `auth_user`), alta por el asistente con el código `SETUP CODE` del log, hash argon2id, cookie `httpOnly` + `SameSite=Strict`, nada en `localStorage`. La huella del hash se recalcula en cada petición: no cachear credenciales en memoria. Los errores de auth que el usuario debe ver en un formulario son 403/409, nunca 401 (el cliente trata 401 como sesión caducada).
 - Asistente Kali: sugiere comandos, **nunca ejecuta sin confirmación explícita**. Uso solo en entornos propios o autorizados.

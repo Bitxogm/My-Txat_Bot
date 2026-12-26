@@ -279,6 +279,11 @@ Después, el servidor tiene la última palabra (`LLMProvider.is_remote`). Un ali
   `PRIVATE_REPLY_OMITTED`.
   - Así una respuesta guardada cuando los writeups estaban como `private` (p. ej. por olvidar
     `_VISIBILITY`) no sale a la nube cuando pasan a `local`.
+  - **Respuestas derivadas** (añadido al implementarlo): una respuesta sin fragmentos puede resumir
+    otra que sí usó un writeup. Por eso cada respuesta hereda la visibilidad de las anteriores de su
+    conversación, salvo que la escribiera un modelo de la nube, que ya recibió la nota de respuesta
+    omitida. Las correcciones y `exclude_local` siguen la misma regla.
+  - Una corrección ya borrada no se puede comprobar: cuenta como `local`.
 - **Correcciones**: una corrección hecha sobre una respuesta que usó writeups podría citarlos. Su
   visibilidad es la más restrictiva entre `private` y la de los fragmentos de esa respuesta
   (`feedback.turn.rag_chunks`), recalculada igual.
@@ -302,6 +307,9 @@ writeups:
 - Se **reconstruye desde cero** (fichero temporal y `rename`) cuando cambia una fuente `local`, sin
   borrados incrementales. Borrar un writeup se reduce a sincronizar y ejecutar `rag-update`, sin
   restos en segmentos.
+- Chroma guarda cada escritura en un registro que no purga al borrar (lo mismo que con las
+  correcciones). Con cualquier cambio en una fuente `local`, `rag-update` la reconstruye entera y
+  compacta Chroma.
 - El backend solo lo abre con nivel `local`. Con cualquier otro nivel ni se abre.
 - El riesgo añadido es pequeño: el mismo texto ya está en Chroma y en `data/rag/sources/writeups/`.
   Las copias (`rag-index.tar.gz`, permisos 600) lo llevan, igual que la base de datos.

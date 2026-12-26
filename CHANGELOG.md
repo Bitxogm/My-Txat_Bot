@@ -8,6 +8,7 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 ## [Sin publicar]
 
 ### Conocimiento (RAG)
+- Writeups propios como fuente: `scripts/rag-sync-writeups.sh <carpeta>` copia tus `.md` y se indexan con la visibilidad nueva `local`, que nunca va a un modelo de la nube, ni con el interruptor encendido. Vale también para las respuestas que los citan, los resúmenes posteriores y sus correcciones. Tienen su propio índice de palabras exactas (`lexical-local.sqlite3`), y lo que se borra no deja rastro en el índice. **Cambio**: una fuente sin `_VISIBILITY` pasa de `private` a `local`. El export de valoraciones gana `exclude_local=true` (#108).
 - Páginas man como fuente: `scripts/rag-fetch-man.sh` renderiza en el host una lista fija de 22 herramientas (nmap, hydra, sqlmap, curl…) con el entorno limpio, y el cargador `man` las trocea por secciones y subsecciones. Las que no estén instaladas se saltan. GTFOBins y man ya no pasan por la limpieza de markdown, que borraba texto como `<!--`. Sin URL: «Fuentes» muestra «man · nmap > OPTIONS» (#107).
 - OWASP MASTG (pruebas de apps móviles) como fuente: `scripts/rag-fetch.sh mastg` baja sus pruebas, técnicas, conocimiento, herramientas y buenas prácticas a un commit fijado, con enlace a la página de `mas.owasp.org` en cada cita (#106).
 - OWASP WSTG (guía de pruebas web) como fuente: `scripts/rag-fetch.sh wstg`, 184 páginas a un commit fijado, con enlace a la página de `wstg.owasp.org` en cada cita (#105).
