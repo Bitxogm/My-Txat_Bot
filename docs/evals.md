@@ -39,14 +39,22 @@ Solo se acepta con modelos locales. Con el backend parado, desde `backend/`:
 
 ```bash
 cp -r ../evals/fixtures/writeups ../data/rag/sources/evalfixture
-export RAG_SOURCES=hacktricks,gtfobins,wstg,mastg,man,evalfixture   # las que ya uses, más evalfixture
+export RAG_SOURCES=hacktricks,gtfobins,wstg,mastg,man,writeups,evalfixture   # todas las que ya uses, más evalfixture
 export RAG_SOURCE_EVALFIXTURE_PATH=../data/rag/sources/evalfixture RAG_SOURCE_EVALFIXTURE_VISIBILITY=local
 uv run python -m app.cli rag-update --source evalfixture
 uv run python -m app.cli eval --models qwen3.5:9b --think off --personality Pentester --rag on --private on
 ```
 
-`evalfixture` se configura solo en esa terminal, nunca en el `.env`: así no aparece en el chat y el
-siguiente `rag-update` la borra del índice. `rag-search "<pregunta>" --private on` enseña lo que
+`evalfixture` se configura solo en esa terminal, nunca en el `.env`: así no aparece en el chat. Su
+`_PATH` es siempre esa copia, nunca una carpeta con writeups reales, porque la batería se fía del nombre.
+Al terminar, en otra terminal (sin esas variables), desde `backend/`:
+
+```bash
+rm ../data/rag/sources/evalfixture/txat-eval-lab.md && rmdir ../data/rag/sources/evalfixture
+uv run python -m app.cli rag-update
+```
+
+Eso la borra del índice y rehace el índice de palabras exactas local con tus fuentes. `rag-search "<pregunta>" --private on` enseña lo que
 recupera la batería.
 
 ## 2026-11-21 · medición de partida (PR #32) · capa base `b870d569`
