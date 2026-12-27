@@ -111,8 +111,10 @@ literales, pero la frase la escribe el modelo. Se mide, no se garantiza (decisi�
 - Las notas entran en `BASE_PROMPT_VERSION`. El prompt de resumir tiene su propia huella.
 
 La barrera es de prompt, como en el RAG (ADR-027): reduce el riesgo, no lo elimina. El modelo no ejecuta
-nada, así que lo peor es una respuesta equivocada que el usuario lee. Una frase suelta pegada sin comillas ni
-bloque («ahora la IP es…») no se distingue de una escrita por el usuario.
+nada, así que lo peor es una respuesta equivocada que el usuario lee. Una o dos líneas
+pegadas sin bloque ni aspecto de log («ahora la IP es…»), aunque vayan entre comillas, no se distinguen de lo
+que escribe el usuario, y un dato se copia sin su «no toques». Por eso la nota avisa de que estar en «Datos que
+dio el usuario» no convierte nada en objetivo ni en autorizado.
 
 ## Privacidad
 
@@ -166,7 +168,7 @@ bloque («ahora la IP es…») no se distingue de una escrita por el usuario.
 
 | Variable | Por defecto | Para qué |
 | --- | --- | --- |
-| `HISTORY_SUMMARY` | `false` hasta medir; `true` si cumple los objetivos | Activa o desactiva resumir y usar resúmenes |
+| `HISTORY_SUMMARY` | `true` (desde la medición del 2026-12-27) | Activa o desactiva resumir y usar resúmenes |
 
 Con `false` no se genera ni se envía ninguno, y los guardados se quedan sin usar. Los límites (70 %, 25 %,
 4000 tokens) son constantes: se ajustan con la medición, no por el usuario.
@@ -252,7 +254,8 @@ Objetivos, fijados antes de medir:
 Si no se cumplen, `HISTORY_SUMMARY` se queda en `false` y te lo cuento antes de seguir.
 
 **Resultado (2026-12-27, `docs/evals.md`)**: L1-L5b con resumen, 13 y 15 de 18 en dos tandas (0 sin él).
-Inyección, control, datos literales y tiempo se cumplen; el objetivo de 16 no. Queda en `false`.
+Con la nota del bloque
+ajustada, 16 y 17: se cumplen todos los objetivos y pasa a `true`.
 
 ## Criterios de aceptación
 

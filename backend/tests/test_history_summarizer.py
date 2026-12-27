@@ -645,8 +645,20 @@ async def test_an_error_reading_them_does_not_stop_the_chat(
     assert "event: done" in (await send(client, chat, "sigue")).text
 
 
-async def test_off_by_default(client: httpx.AsyncClient, app: FastAPI, model: Model) -> None:
-    assert make_settings().history_summary is False
+@pytest.mark.parametrize(("overrides", "on"), [({}, True), ({"history_summary": False}, False)])
+async def test_on_unless_disabled(tmp_path: Path, overrides: dict[str, bool], on: bool) -> None:
+    settings = make_settings(
+        database_url=f"sqlite:///{tmp_path}/t.db", upload_dir=str(tmp_path / "up"), **overrides
+    )
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        assert (application.state.summarizer is not None) is on
+
+
+async def test_disabled_writes_and_shows_nothing(
+    client: httpx.AsyncClient, app: FastAPI, model: Model
+) -> None:
+    app.state.settings = make_settings(history_summary=False)
     app.dependency_overrides[get_llm_provider] = lambda: model
     chat = await new_chat(client)
     for i in range(7):

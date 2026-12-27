@@ -246,7 +246,7 @@ class Settings(BaseSettings):
     ollama_num_ctx: int = Field(default=8192, ge=2048, le=131072)
     # Summarise the old messages that no longer fit instead of dropping them (ADR-030). Only with
     # local models.
-    history_summary: bool = False
+    history_summary: bool = True
     default_model: str = ""
 
     # OpenAI-compatible providers (ADR-019): PROVIDERS=groq,lmstudio and, for each one,
