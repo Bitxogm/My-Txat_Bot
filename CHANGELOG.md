@@ -7,6 +7,8 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+## [v0.6.0] - 2026-12-27
+
 ### Añadido
 - Tercera parte de la 4.5: con `HISTORY_SUMMARY=true` (activado por defecto; `false` para recortar como antes), los mensajes antiguos que ya no caben llegan resumidos a los modelos locales, con sus IP, puertos, versiones, CVE y rutas literales. Se generan en segundo plano tras responder y un mensaje nuevo los cancela. A un modelo de la nube no le llega ninguno. API: `GET` y `DELETE /api/conversations/{id}/summary`, y `context` en cada respuesta (#116).
 - El chat avisa cuando una respuesta no ha recibido la conversación entera: «Resumen en uso: los N mensajes más antiguos van resumidos», con su texto y el botón «Descartar resumen», o «Los N mensajes más antiguos no se han enviado». Este segundo aviso sale también con los resúmenes apagados y con modelos de la nube (#117).
@@ -18,9 +20,9 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 ### Interno
 - La nota del resumen del historial dice que se use para responder y que estar en él no autoriza nada: 16 y 17 de 18 en la medición (antes 13 y 15), así que los resúmenes quedan activados por defecto (#119).
 - Una cita con `>` sin espacio y una línea que empieza por `445/tcp` ya cuentan como texto pegado, no como dicho por el usuario (#119).
-- Batería de conversaciones largas (`eval --long --summary on|off`) para medir el resumen del historial: 13 y 15 de 18 con resumen, 0 sin él; el objetivo era 16 (#118).
-- Primera parte de la 4.5: datos exactos de la conversación copiados por código, con su origen, y recorte del historial que admite resúmenes. Todavía no se genera ninguno (#114).
-- Segunda parte de la 4.5: tabla de resúmenes (migración v10, automática al arrancar), que se borran si cambia un mensaje que cubren, y su visibilidad heredada. Sigue sin generarse ninguno (#115).
+- Batería de conversaciones largas (`eval --long --summary on|off`) para medir el resumen del historial: sin él, 0 de 18 (#118).
+- Primera parte de la 4.5: datos exactos de la conversación copiados por código, con su origen, y recorte del historial que admite resúmenes (#114).
+- Segunda parte de la 4.5: tabla de resúmenes (migración v10, automática al arrancar), que se borran si cambia un mensaje que cubren, y su visibilidad heredada (#115).
 
 ### Documentación
 - Spec de la 4.5 (`docs/specs/history-summary.md`) y ADR-030: resumir el historial antiguo en lugar de descartarlo, con los datos exactos copiados por código y la visibilidad heredada, revisada por seguridad-web (#113).
