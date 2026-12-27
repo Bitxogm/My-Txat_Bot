@@ -283,3 +283,27 @@ Estado: aceptado (spec `docs/specs/rag-sources.md`; implementado en #103-#108 y 
   - El texto de los writeups queda en `data/rag/sources/writeups/`, en el índice léxico y en las copias (permisos 600), igual que la base de datos.
   - La batería necesita `eval --private on` (solo modelos locales) y un writeup ficticio versionado como fuente propia (`evalfixture`) para medir P25.
   - Toda vía de salida futura (búsqueda web en la 4.4, memoria propuesta por el modelo) respeta el mismo nivel.
+
+## ADR-030: El historial antiguo se resume como dato derivado
+Estado: aceptada (spec `docs/specs/history-summary.md`, revisada por seguridad-web); sin implementar todavía.
+- **Contexto**: con 8192 tokens, el recorte de ADR-018 quita los mensajes más antiguos y el modelo pierde la IP, la versión o el hallazgo del principio, justo lo que hace falta en un lab largo. Subir el contexto cuesta VRAM en una GPU de 12 GB, y un modelo de 9B altera datos exactos al resumir.
+- **Decisión**:
+  - **Los originales no se tocan.** El resumen es un derivado por tramos, con la huella de los mensajes que cubre. Se invalida si cambian o se borran (huella y *trigger*) y se regenera de los originales.
+  - **Los datos exactos los saca el código** (IP, puertos, versiones, CVE, rutas, comandos) y se copian tal cual, con su origen (usuario, pegado o asistente): lo pegado nunca sustituye a lo que dijo el usuario. El modelo solo escribe la prosa, y se quita la frase que traiga un dato que no estaba.
+  - **Mismo modelo y mismo `num_ctx`** que la conversación, en segundo plano tras responder; un mensaje nuevo lo cancela.
+  - **Solo modelos locales** generan y reciben resúmenes en esta versión. El tramo hereda igualmente la visibilidad de lo que cubre y de lo anterior (`EffectiveVisibility`), para que lo `local` siga sin salir si algún día se admite la nube.
+  - **Entra como datos**, en un bloque `<resumen>` del mensaje del usuario, nunca en el system prompt.
+  - **ADR-018 sigue debajo**: si no hay resumen, falla o no se puede enviar, se recorta como ahora. Se desactiva con `HISTORY_SUMMARY`.
+- **Alternativas descartadas**:
+  - un modelo pequeño dedicado a resumir (otro modelo en la VRAM, ADR-020);
+  - un único resumen que se reescribe cada vez (acumula errores);
+  - resumir antes de responder (retrasa la respuesta justo cuando el chat ya es largo);
+  - buscar en el historial con embeddings (más piezas y otro índice con contenido `local`; se puede revisar si la medición no llega);
+  - resumir también con modelos de la nube: al cambiar de uno local a uno de la nube, saldrían mensajes antiguos y memoria citada que hoy el recorte deja en casa; los mensajes del usuario no llevan visibilidad que lo impida;
+  - una versión censurada del resumen para la nube (una sola fuga bastaría y no hay forma de comprobarla).
+- **Consecuencias**:
+  - La GPU trabaja unos segundos más tras algunas respuestas.
+  - Con un modelo de la nube, un chat largo sigue olvidando el principio.
+  - Los hallazgos dependen del modelo: se miden, no se garantizan.
+  - Un resumen puede arrastrar una inyección de un texto pegado durante más turnos que hoy, cuando el recorte acababa quitándola. Se mitiga con delimitadores, notas y la medición L7; la barrera sigue siendo de prompt.
+  - Hay más texto derivado en la base de datos y en las copias.

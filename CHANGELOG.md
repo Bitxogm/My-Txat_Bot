@@ -7,6 +7,9 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+### Documentación
+- Spec de la 4.5 (`docs/specs/history-summary.md`) y ADR-030: resumir el historial antiguo en lugar de descartarlo, con los datos exactos copiados por código y la visibilidad heredada, revisada por seguridad-web (#113).
+
 ## [v0.5.0] - 2026-12-27
 
 ### Conocimiento (RAG)
