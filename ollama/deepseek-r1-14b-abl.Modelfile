@@ -1,0 +1,47 @@
+# DeepSeek-R1-Distill-Qwen-14B-abliterated-v2 (docs/deploy.md, sección 5). La plantilla oficial de
+# deepseek-r1:14b, que sabe apagar el razonamiento (OLLAMA_THINK=false), más el formato de
+# herramientas. No quitar las herramientas aunque Txat no las use: si esta plantilla cubre menos
+# funciones que la del GGUF, Ollama (0.40.1) usa la del GGUF y el modelo razona siempre.
+FROM hf.co/QuantFactory/DeepSeek-R1-Distill-Qwen-14B-abliterated-v2-GGUF:Q4_K_M
+TEMPLATE """{{- if .System }}{{ .System }}{{ end }}
+{{- if .Tools }}
+
+# Tools
+You may call these functions:
+{{- range .Tools }}
+{{ .Function }}
+{{- end }}
+{{- end }}
+{{- range $i, $_ := .Messages }}
+{{- $last := eq (len (slice $.Messages $i)) 1}}
+{{- if eq .Role "user" }}<｜User｜>{{ .Content }}
+{{- else if eq .Role "assistant" }}<｜Assistant｜>
+  {{- if and $.IsThinkSet (and $last .Thinking) -}}
+<think>
+{{ .Thinking }}
+</think>
+{{- end }}{{ .Content }}
+{{- if .ToolCalls }}<｜tool▁calls▁begin｜>
+{{- range .ToolCalls }}<｜tool▁call▁begin｜>function<｜tool▁sep｜>{{ .Function.Name }}
+```json
+{{ .Function.Arguments }}
+```<｜tool▁call▁end｜>
+{{- end }}<｜tool▁calls▁end｜>
+{{- end }}{{- if not $last }}<｜end▁of▁sentence｜>{{- end }}
+{{- else if eq .Role "tool" }}<｜tool▁outputs▁begin｜><｜tool▁output▁begin｜>{{ .Content }}<｜tool▁output▁end｜><｜tool▁outputs▁end｜>
+{{- end }}
+{{- if and $last (ne .Role "assistant") }}<｜Assistant｜>
+{{- if and $.IsThinkSet (not $.Think) -}}
+<think>
+
+</think>
+
+{{ end }}
+{{- end -}}
+{{- end }}"""
+PARAMETER temperature 0.6
+PARAMETER top_p 0.95
+PARAMETER stop "<｜begin▁of▁sentence｜>"
+PARAMETER stop "<｜end▁of▁sentence｜>"
+PARAMETER stop "<｜User｜>"
+PARAMETER stop "<｜Assistant｜>"
