@@ -12,6 +12,7 @@ import {
   type MessageFeedback,
   type Conversation,
   type PersonalityRef,
+  type HistoryUse,
   type RagSource,
   type MessageStatus as StoredStatus,
   type StoredMessage,
@@ -35,6 +36,10 @@ export interface UiMessage {
   feedback?: MessageFeedback | null;
   /** RAG fragments an assistant reply was sent, for its [n] citations (docs/specs/rag.md). */
   sources?: RagSource[];
+  /** Messages an assistant reply wasn't sent whole (docs/specs/history-summary.md). */
+  context?: HistoryUse | null;
+  /** When the server saved it. */
+  createdAt?: string;
 }
 
 /** Replies that can be rated: stored, finished or stopped, with text. */
@@ -117,6 +122,8 @@ function fromStored(message: StoredMessage): UiMessage | null {
     serverId: message.id,
     feedback: message.feedback ?? null,
     sources: message.sources ?? undefined,
+    context: message.context ?? null,
+    createdAt: message.created_at,
   };
 }
 
@@ -261,7 +268,13 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
         }
         const last = detail.messages.at(-1);
         if (last?.role === 'assistant' && last.status === 'stopped') {
-          updateMessage(localId, (m) => ({ ...m, serverId: last.id, feedback: null }));
+          updateMessage(localId, (m) => ({
+            ...m,
+            serverId: last.id,
+            feedback: null,
+            context: last.context ?? null,
+            createdAt: last.created_at,
+          }));
           return;
         }
       }
@@ -347,6 +360,8 @@ export function useChat({ onActivity }: UseChatOptions = {}): UseChat {
           serverId: result.messageId ?? undefined,
           feedback: null,
           sources: result.sources ?? [],
+          context: result.context ?? null,
+          createdAt: result.createdAt ?? undefined,
         }));
       } catch (error) {
         if (isAbortError(error)) {

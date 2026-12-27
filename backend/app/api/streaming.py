@@ -12,15 +12,15 @@ from fastapi.responses import StreamingResponse
 from app.core.errors import AppError
 from app.core.request_id import get_request_id
 from app.domain.chat import ChatMessage
-from app.domain.conversation import MessageStatus
+from app.domain.conversation import MessageStatus, StoredMessage
 from app.domain.personality import GenerationParams
 from app.ports.llm import LLMProvider
 
 logger = logging.getLogger(__name__)
 
 # Called once with the full reply and how it ended (done / stopped by the client / error).
-# Returns the id of the saved message, if it was saved, for the `done` event.
-OnFinish = Callable[[str, MessageStatus], Awaitable[int | None]]
+# Returns the saved message, if it was saved, for the `done` event.
+OnFinish = Callable[[str, MessageStatus], Awaitable[StoredMessage | None]]
 
 
 def sse(event: str, data: dict[str, Any]) -> str:
@@ -83,11 +83,12 @@ async def stream_reply(
                 content += chunk
                 yield sse("token", {"content": chunk})
             status = "done"
-            message_id = await on_finish(content, status) if on_finish else None
+            saved = await on_finish(content, status) if on_finish else None
             finished = True
             done: dict[str, Any] = {"model": model}
-            if message_id is not None:
-                done["message_id"] = message_id
+            if saved is not None:
+                done["message_id"] = saved.id
+                done["created_at"] = saved.created_at.isoformat()
                 done["context"] = history
             yield sse("done", done)
         except AppError as exc:

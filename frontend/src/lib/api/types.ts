@@ -60,6 +60,32 @@ export interface ChatRequest {
   messages: ChatMessage[];
 }
 
+/**
+ * Messages a reply wasn't sent whole, oldest first: how many went summarised and how many didn't
+ * go at all (docs/specs/history-summary.md).
+ */
+export interface HistoryUse {
+  summarized: number;
+  dropped: number;
+}
+
+/** A run of old messages as a local model gets it. `text` is plain: never render it as Markdown. */
+export interface HistorySummaryPart {
+  first_message_id: number;
+  last_message_id: number;
+  messages: number;
+  text: string;
+  model: string;
+  created_at: string;
+}
+
+/** GET /api/conversations/{id}/summary. */
+export interface HistorySummary {
+  /** HISTORY_SUMMARY: when off, the parts are kept but not sent. */
+  enabled: boolean;
+  parts: HistorySummaryPart[];
+}
+
 /** A finished streamed reply. */
 export interface ChatResult {
   model: string;
@@ -68,6 +94,10 @@ export interface ChatResult {
   sources?: RagSource[];
   /** Id of the saved reply (persistent chat only). */
   messageId?: number | null;
+  /** When it was saved (persistent chat only). */
+  createdAt?: string | null;
+  /** What it wasn't sent whole; null if it was sent every message. */
+  context?: HistoryUse | null;
 }
 
 /** Body of POST /api/auth/login. */
@@ -215,6 +245,8 @@ export interface StoredMessage {
   feedback?: MessageFeedback | null;
   /** RAG fragments of an assistant reply; null for user messages and older replies. */
   sources?: RagSource[] | null;
+  /** What an assistant reply wasn't sent whole; null if it was, or if it is an older reply. */
+  context?: HistoryUse | null;
 }
 
 /** GET /api/conversations/{id}: the conversation with its messages. */

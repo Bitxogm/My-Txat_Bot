@@ -45,6 +45,8 @@ describe('streamChat', () => {
       model: 'm',
       content: 'Hola',
       messageId: null,
+      createdAt: null,
+      context: null,
       sources: [],
     });
     expect(onToken.mock.calls).toEqual([['Ho'], ['la']]);
@@ -129,13 +131,20 @@ describe('conversation endpoints', () => {
     const fetchMock = mockFetch(
       streamResponse([
         'event: token\ndata: {"content": "ok"}\n\n',
-        'event: done\ndata: {"model": "m", "message_id": 42}\n\n',
+        'event: done\ndata: {"model": "m", "message_id": 42, "created_at": "2026-12-27T10:00:00+00:00", "context": {"summarized": 4, "dropped": 1}}\n\n',
       ]),
     );
 
     await expect(
       sendMessage('abc', { content: 'hola', model: 'm' }, { onToken: vi.fn() }),
-    ).resolves.toEqual({ model: 'm', content: 'ok', messageId: 42, sources: [] });
+    ).resolves.toEqual({
+      model: 'm',
+      content: 'ok',
+      messageId: 42,
+      sources: [],
+      createdAt: '2026-12-27T10:00:00+00:00',
+      context: { summarized: 4, dropped: 1 },
+    });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/conversations/abc/messages');
     expect(init?.body).toBe('{"content":"hola","model":"m"}');

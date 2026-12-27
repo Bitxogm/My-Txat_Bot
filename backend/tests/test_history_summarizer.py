@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -154,6 +156,9 @@ async def test_old_messages_reach_the_model_summarised(
     assert '"context": {"summarized": ' in response.text
     detail = (await client.get(f"/api/conversations/{chat}")).json()["messages"]
     assert detail[-1]["context"]["summarized"] > 0
+    # The view compares it with the date of the parts.
+    [created_at] = re.findall(r'"created_at": "([^"]+)"', response.text)
+    assert datetime.fromisoformat(created_at) == datetime.fromisoformat(detail[-1]["created_at"])
     assert detail[1]["context"] is None
     # The originals are still there, whole.
     assert [m.content for m in before] == [m["content"] for m in detail[: len(before)]]

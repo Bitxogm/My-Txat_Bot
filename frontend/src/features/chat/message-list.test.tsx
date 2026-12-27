@@ -43,6 +43,13 @@ describe('MessageList', () => {
     expect(screen.queryByLabelText('Generando')).not.toBeInTheDocument();
   });
 
+  it('tells which old messages a reply was not sent, also in a reopened chat', () => {
+    const reply = { ...assistant('Hola', 'done'), context: { summarized: 6, dropped: 0 } };
+    render(<MessageList conversationId="c1" messages={[reply, assistant('Otra', 'done')]} />);
+
+    expect(screen.getAllByRole('button', { name: /los 6 mensajes más antiguos/ })).toHaveLength(1);
+  });
+
   it('shows the typing indicator while streaming', () => {
     render(<MessageList messages={[assistant('', 'streaming')]} />);
 

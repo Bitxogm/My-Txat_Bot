@@ -7,6 +7,7 @@ import { citationLabels } from './sources';
 import { SourcesList } from './sources-list';
 import { RememberButton } from '@/features/memory/remember-button';
 import { AttachmentChip } from './attachment-chip';
+import { HistoryNotice } from './history-notice';
 import { PendingReply } from './pending-reply';
 import { canRate, type UiMessage } from './use-chat';
 
@@ -185,6 +186,13 @@ export function MessageList({
                   >
                     {note.text}
                   </span>
+                )}
+                {message.role === 'assistant' && message.context && (
+                  <HistoryNotice
+                    use={message.context}
+                    conversationId={conversationId}
+                    repliedAt={message.createdAt}
+                  />
                 )}
                 {message.role === 'assistant' && message.sources && (
                   <SourcesList
