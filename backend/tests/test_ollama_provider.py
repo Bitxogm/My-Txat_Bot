@@ -8,6 +8,7 @@ from app.adapters.ollama.provider import OllamaProvider
 from app.core.config import Settings
 from app.core.errors import EmptyReplyError, ModelNotFoundError, ModelUnavailableError
 from app.domain.chat import ChatMessage, ModelInfo
+from app.domain.personality import GenerationParams
 
 
 def provider_with(handler: httpx.MockTransport) -> OllamaProvider:
@@ -308,3 +309,34 @@ async def test_is_remote_sees_a_name_recreated_from_a_cloud_model() -> None:
 
     shown["remote_host"] = "https://ollama.com"  # ollama create mio, now from a cloud model
     assert await provider.is_remote("mio") is True
+
+
+async def test_output_limit_and_reasoning_of_one_request() -> None:
+    sent: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"capabilities": ["completion"]})
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, text='{"message":{"content":"a"},"done":true}\n')
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://o")
+    provider = OllamaProvider(client, think=True)
+    message = [ChatMessage(role="user", content="x")]
+    for params in (None, GenerationParams(max_tokens=400, think=False)):
+        assert [c async for c in provider.stream_chat("m", message, params)] == ["a"]
+
+    assert sent[0]["think"] is True and "options" not in sent[0]
+    assert sent[1]["think"] is False and sent[1]["options"] == {"num_predict": 400}
+
+
+async def test_an_invalid_line_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="SECRETO sin json\n")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://o")
+    with pytest.raises(ModelUnavailableError):
+        message = [ChatMessage(role="user", content="x")]
+        [c async for c in OllamaProvider(client).stream_chat("m", message)]
+
+    assert "SECRETO" not in caplog.text

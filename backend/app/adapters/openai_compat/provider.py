@@ -121,12 +121,15 @@ class OpenAICompatibleProvider:
         if self._reasoning_effort:
             payload["reasoning_effort"] = self._reasoning_effort
         # temperature and top_p are top-level here; num_ctx has no equivalent in this API (the
-        # provider fixes the context window), so it is dropped on purpose.
+        # provider fixes the context window), so it is dropped on purpose. Neither has think: each
+        # server has its own values, and they are set with PROVIDER_<NAME>_REASONING_EFFORT.
         if params is not None:
             if params.temperature is not None:
                 payload["temperature"] = params.temperature
             if params.top_p is not None:
                 payload["top_p"] = params.top_p
+            if params.max_tokens is not None:
+                payload["max_tokens"] = params.max_tokens
         produced = False
         try:
             async with self._client.stream(
