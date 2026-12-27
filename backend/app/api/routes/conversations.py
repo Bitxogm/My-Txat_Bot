@@ -713,14 +713,14 @@ async def send_message(
         ),
     )
 
-    async def save_reply(content: str, status: MessageStatus) -> int:
+    async def save_reply(content: str, status: MessageStatus) -> StoredMessage:
         saved = await repo.add_message(conversation_id, "assistant", content, status, generation)
         if summarizer is not None and not remote and status != "error":
             # It starts once this reply has been sent whole.
             summarizer.schedule(
                 SummaryJob(conversation_id, model, params, budget, fitted.history_room)
             )
-        return saved.id
+        return saved
 
     async def undo_turn() -> None:
         # The model failed before answering (rate limit, unreachable...): the turn didn't
