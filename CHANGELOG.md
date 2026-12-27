@@ -7,6 +7,9 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+### Documentación
+- `Modelfile` de `qwen3-14b-abl` y `deepseek-r1-14b-abl` con la plantilla de chat corregida (`ollama/`), cómo importarlos en la Kali y su medición frente a `qwen3.5:9b`, que sigue por defecto (#121).
+
 ## [v0.6.0] - 2026-12-27
 
 ### Añadido

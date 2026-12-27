@@ -14,6 +14,7 @@ Chatbot personal sobre Ollama (local), con proveedores compatibles con OpenAI op
 ## Estructura
 - `backend/app/`: `core/` (config, logging, errores), `api/routes/`, `domain/`, `ports/`, `adapters/` (`ollama`, `openai_compat`, `routing.py`, `sqlite`, `files`). Hexagonal ligera + repository pattern.
 - `frontend/src/`: `lib/api/` (cliente único), `components/ui/` (shadcn, generado), `components/`, `features/` (auth, chat, conversations, personalities, osint-sources).
+- `ollama/`: `Modelfile` de los modelos importados de Hugging Face, con la plantilla de chat corregida (`docs/deploy.md`, sección 5).
 - `docs/`: `architecture.md`, `roadmap.md`, `decisions.md` (ADR), `security.md`, `specs/`, `guides/` (tareas repetibles).
 - `data/`: SQLite, uploads y backups. Montado como volumen. Fuera de git.
 
