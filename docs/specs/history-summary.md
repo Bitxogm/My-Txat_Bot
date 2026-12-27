@@ -251,6 +251,9 @@ Objetivos, fijados antes de medir:
 
 Si no se cumplen, `HISTORY_SUMMARY` se queda en `false` y te lo cuento antes de seguir.
 
+**Resultado (2026-12-27, `docs/evals.md`)**: L1-L5b con resumen, 13 y 15 de 18 en dos tandas (0 sin él).
+Inyección, control, datos literales y tiempo se cumplen; el objetivo de 16 no. Queda en `false`.
+
 ## Criterios de aceptación
 
 1. **Dado** un chat local que ya no cabe y con sus turnos antiguos resumidos, **cuando** se pregunta por la

@@ -8,7 +8,7 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 ## [Sin publicar]
 
 ### Añadido
-- Tercera parte de la 4.5: con `HISTORY_SUMMARY=true` (apagado por defecto, a falta de medirlo), los mensajes antiguos que ya no caben llegan resumidos a los modelos locales, con sus IP, puertos, versiones, CVE y rutas literales. Se generan en segundo plano tras responder y un mensaje nuevo los cancela. A un modelo de la nube no le llega ninguno. API: `GET` y `DELETE /api/conversations/{id}/summary`, y `context` en cada respuesta (#116).
+- Tercera parte de la 4.5: con `HISTORY_SUMMARY=true` (apagado por defecto: no llegó al objetivo de la medición, `docs/evals.md`), los mensajes antiguos que ya no caben llegan resumidos a los modelos locales, con sus IP, puertos, versiones, CVE y rutas literales. Se generan en segundo plano tras responder y un mensaje nuevo los cancela. A un modelo de la nube no le llega ninguno. API: `GET` y `DELETE /api/conversations/{id}/summary`, y `context` en cada respuesta (#116).
 - El chat avisa cuando una respuesta no ha recibido la conversación entera: «Resumen en uso: los N mensajes más antiguos van resumidos», con su texto y el botón «Descartar resumen», o «Los N mensajes más antiguos no se han enviado». Este segundo aviso sale también con los resúmenes apagados y con modelos de la nube (#117).
 
 ### Seguridad
@@ -16,6 +16,7 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 - Un fichero adjunto o un fragmento ya no puede cerrar ni abrir los bloques de otros (`<fragmentos>`, `<memoria>`…), tampoco con caracteres invisibles o de ancho completo (#114).
 
 ### Interno
+- Batería de conversaciones largas (`eval --long --summary on|off`) para medir el resumen del historial: 13 y 15 de 18 con resumen, 0 sin él; el objetivo era 16 (#118).
 - Primera parte de la 4.5: datos exactos de la conversación copiados por código, con su origen, y recorte del historial que admite resúmenes. Todavía no se genera ninguno (#114).
 - Segunda parte de la 4.5: tabla de resúmenes (migración v10, automática al arrancar), que se borran si cambia un mensaje que cubren, y su visibilidad heredada. Sigue sin generarse ninguno (#115).
 
