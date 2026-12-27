@@ -33,6 +33,9 @@ _BLANK_RUNS = re.compile(r"\n{3,}")
 _FRONT_MATTER_LINE = re.compile(r"[A-Za-z_][\w-]{0,60}:|- |\s|#|$")
 _FRONT_MATTER_TITLE = re.compile(r"^title:[ \t]*(.+)$", re.MULTILINE)
 MAX_FRONT_MATTER_CHARS = 16_384
+# WSTG opens each page with a one-cell table: |ID| / |---| / |WSTG-ATHZ-04|.
+_PAGE_ID_RULE = re.compile(r"\|\s{0,20}-{3,200}\s{0,20}\|")
+_PAGE_ID = re.compile(r"\|\s{0,20}([A-Za-z]{2,10}(?:-[A-Za-z0-9]{1,10}){1,4})\s{0,20}\|")
 MAX_TITLE_CHARS = 200
 
 
@@ -199,6 +202,35 @@ def strip_front_matter(text: str) -> str:
     return f"# {title[:MAX_TITLE_CHARS]}\n\n{body}"
 
 
+def title_with_page_id(text: str) -> str:
+    """Move the id of a page that opens with an ID table (OWASP WSTG) to its title.
+
+    A question can name the page only by that id (``WSTG-ATHZ-04``). In the title it reaches the
+    heading, the vector and the lexical index of every fragment of the page, not only of the one
+    with the table.
+
+    Args:
+        text: Clean markdown.
+
+    Returns:
+        ``# Title (ID)`` without the table; the same text if the page doesn't open like that.
+    """
+    lines = text.split("\n")
+    filled = [(i, line.strip()) for i, line in enumerate(lines[:20]) if line.strip()][:4]
+    if len(filled) < 4:
+        return text
+    (first, title), (_, header), (_, rule), (last, row) = filled
+    page_id = _PAGE_ID.fullmatch(row)
+    if (
+        not title.startswith("# ")
+        or header.strip("| ").upper() != "ID"
+        or not _PAGE_ID_RULE.fullmatch(rule)
+        or page_id is None
+    ):
+        return text
+    return "\n".join([*lines[:first], f"{title} ({page_id.group(1)})", *lines[last + 1 :]])
+
+
 def _heading_text(raw: str) -> str:
     text = raw.strip().rstrip("#").strip()
     text = _HEADING_ANCHOR.sub("", text)
@@ -347,7 +379,7 @@ def chunk_markdown(
     """
     merged: list[tuple[str, str]] = []
     pending = ""
-    for heading, body in _sections(clean_markdown(text) if clean else text):
+    for heading, body in _sections(title_with_page_id(clean_markdown(text)) if clean else text):
         body = f"{pending}\n\n{body}" if pending else body
         if len(body) < MIN_CHUNK_CHARS:
             pending = body

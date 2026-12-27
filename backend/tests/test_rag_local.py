@@ -26,6 +26,7 @@ from app.rag.corrections import sync_corrections
 from app.rag.retrieval import DROP_PRIVATE, retrieve, trace_retrieval
 from app.rag.visibility import EffectiveVisibility
 from tests.conftest import FakeLLMProvider
+from tests.rag_disk import LEAKY, on_disk
 from tests.test_conversations_api import parse_sse
 from tests.test_feedback_api import conversation
 from tests.test_feedback_api import rate as rate_api
@@ -402,11 +403,6 @@ def writeups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
-def on_disk(folder: Path, text: str) -> list[str]:
-    needle = text.encode()
-    return [p.name for p in folder.rglob("*") if p.is_file() and needle in p.read_bytes()]
-
-
 async def test_the_local_index_is_apart_and_a_deleted_writeup_leaves_no_trace(
     writeups: Path, tmp_path: Path
 ) -> None:
@@ -436,6 +432,24 @@ async def test_the_local_index_is_apart_and_a_deleted_writeup_leaves_no_trace(
         "lexical-local.sqlite3",
         "lame.md",
     }
+
+
+@pytest.mark.xfail(
+    reason="chromadb writes uninitialised memory to its vector files (docs/security.md)",
+    strict=False,
+)
+async def test_chroma_writes_process_memory_to_its_vector_files(
+    writeups: Path, tmp_path: Path
+) -> None:
+    """Expected to fail: the space not in use should be zeros. It can pass by chance, so a pass
+    doesn't mean chromadb fixed it."""
+    settings = command_settings(tmp_path)
+    assert await commands.run(settings, full=True, out=io.StringIO()) == 0
+    files = [p for p in (tmp_path / "data/rag/chroma").rglob("*") if p.name in LEAKY]
+    assert files, "chromadb no longer writes these files"
+    capacity, used = 100, 2  # vectors: chromadb's minimum, and one per writeup
+    dirty = {p.name for p in files if any(p.read_bytes()[p.stat().st_size // capacity * used :])}
+    assert dirty == set()
 
 
 async def test_an_edited_writeup_leaves_no_trace_and_no_change_embeds_nothing(

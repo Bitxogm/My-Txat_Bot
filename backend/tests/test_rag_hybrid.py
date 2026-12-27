@@ -576,6 +576,57 @@ def test_rag_search_refuses_while_the_backend_holds_the_index(
     assert "rag-search necesita el backend parado" in capsys.readouterr().err
 
 
+# --- codes (WSTG-ATHZ-04) -------------------------------------------------------------------
+
+
+async def test_a_page_asked_by_its_code_is_sent_however_low_its_similarity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(tmp_path, monkeypatch, rag_strong_score=0.55)
+    title = "Insecure Direct Object References (WSTG-ATHZ-04)"
+    rag = await build(
+        tmp_path,
+        {
+            "hacktricks": [
+                frag("idor#0", 0.10, "Change the identifier", title),  # under RAG_MIN_SCORE
+                frag("other#0", 0.60, "WSTG scenarios"),  # strong: the margin starts here
+                frag("weak#0", 0.10, "WSTG guide"),
+            ]
+        },
+    )
+
+    chunks = await retrieve(
+        rag, "¿Cómo hago la prueba WSTG-ATHZ-04?", settings, None, level="public"
+    )
+
+    assert {c.path for c in chunks} == {"idor", "other"}
+
+
+async def test_common_words_do_not_take_the_place_of_a_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(tmp_path, monkeypatch, rag_top_k=1)  # 3 lexical hits at most
+    common = [frag(f"n{i}#0", 0.40, "guía owasp comandos", f"N{i}") for i in range(4)]
+    others = [frag(f"o{i}#0", 0.10, "otro texto", f"O{i}") for i in range(40)]
+    page = frag("idor#0", 0.10, "relleno " * 300, "IDOR (WSTG-ATHZ-04)")
+    rag = await build(tmp_path, {"hacktricks": [*common, *others, page]})
+
+    [chunk] = await retrieve(
+        rag, "WSTG-ATHZ-04 de la guía owasp con comandos", settings, None, level="public"
+    )
+
+    assert chunk.path == "idor"
+
+
+async def test_other_exact_terms_still_need_the_minimum_similarity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(tmp_path, monkeypatch)
+    rag = await build(tmp_path, {"hacktricks": [frag("ftp#0", 0.10, "vsftpd 2.3.4")]})
+
+    assert await retrieve(rag, "¿vsftpd 2.3.4?", settings, None, level="public") == []
+
+
 # --- eval --rag on ---------------------------------------------------------------------------
 
 

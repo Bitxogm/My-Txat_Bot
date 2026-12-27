@@ -255,6 +255,7 @@ Estado: aceptado (spec `docs/specs/rag-hybrid.md`; implementado en #93-#98, umbr
   - El índice crece con el texto de las fuentes públicas en FTS5 (del orden de las decenas de MB para HackTricks).
   - Las anclas son una heurística: una pregunta con números irrelevantes (fechas de un log) puede filtrar fragmentos útiles. Se acepta y se mide; `RAG_LEXICAL=false` vuelve a lo anterior.
   - Cambia la capa base (instrucciones de cita): las mediciones nuevas se comparan con la base de #91 re-medida, no con tablas de otra huella.
+  - Añadido en la PR #111: el filtro de similitud descartaba páginas pedidas por su código (`WSTG-ATHZ-04`), que el modelo de embeddings no entiende. Un código exacto (tres o más partes con guiones y número final) se busca primero y no pasa por ese filtro; el resto de anclas (versiones, puertos, flags), sí.
   - La parte léxica aumenta la probabilidad de recuperar texto imperativo literal (las páginas de prompt injection de HackTricks). Se mitiga limitando los términos a la petición y dejando sin RAG los mensajes que son sobre todo contenido pegado. La barrera sigue siendo de prompt (ADR-027).
 
 ## ADR-029: Más fuentes del RAG con cargadores por formato y visibilidad `local`

@@ -111,6 +111,25 @@
   comprobación de la copia va con Python, no con el cliente `sqlite3`, cuyas funciones `edit()` y
   `writefile()` puede invocar el esquema de la base. Por lo mismo, si hay sospecha de que el backend
   está comprometido, no abrir con `sqlite3` ni una base de `data/` ni sus copias.
+- **Restos de memoria en los ficheros de Chroma** (deuda abierta; `chromadb` 1.5.9). Al guardar el
+  índice, Chroma escribe en `length.bin` y en `data_level0.bin` memoria que no ha inicializado: ahí
+  puede quedar cualquier texto que el proceso tuviera en ella.
+  - Qué queda: trozos sueltos, al azar. Con `rag-index`/`rag-update`, de las fuentes, también de un
+    writeup recién borrado. El backend también escribe el índice (correcciones), así que en teoría
+    puede quedar texto de los chats. `length.bin` ocupa 400 bytes en una fuente pequeña y unos 70 KB
+    en HackTricks. `data_level0.bin` es mucho mayor (320 KB y 59 MB); los restos vistos en él son de
+    pruebas con vectores pequeños: en el índice real que se miró, su espacio sin usar estaba a cero.
+  - Riesgo: «lo borrado no queda en el índice» no se cumple del todo para estos dos ficheros, ni para
+    las copias que los llevan. No sale de la máquina: Chroma no usa esos bytes y no llegan a ningún
+    modelo. Hace falta leer `data/rag/chroma` o una copia.
+  - Por qué se aplaza: el fallo es de Chroma y limpiarlo desde aquí es reescribir sus ficheros con su
+    formato interno, con riesgo de corromper el índice. Para quien necesite borrar de verdad un
+    writeup: con el backend parado, borrar `data/rag/chroma` y los índices léxicos, `rag-index`, y
+    borrar las copias antiguas. Lo que quede entonces solo puede venir de textos que siguen indexados
+    o de las correcciones actuales.
+  - En los tests: `tests/rag_disk.py` deja fuera estos dos ficheros y ningún otro, y
+    `test_chroma_writes_process_memory_to_its_vector_files` sale como `xfailed` en la CI para que no
+    se olvide. Revisarlo al subir la versión de `chromadb`.
 - Cerrojo del índice (`data/rag/chroma.lock`): el backend lo mantiene y `rag-index`/`rag-update` se
   niegan si está cogido. Es un `flock`, que solo se ve dentro del mismo kernel: con Docker Desktop,
   un comando lanzado en el host no ve el cerrojo del backend del contenedor. Los comandos se
@@ -137,7 +156,7 @@
   - No llevan enlaces: `_URL` se descarta, y una fuente que pasa a `local` pierde los que ya tenía.
   - En disco están en `data/rag/sources/writeups`, en Chroma y en `lexical-local.sqlite3` (0600,
     `secure_delete`). Con cualquier cambio, `rag-update` rehace la fuente y el índice léxico enteros
-    y compacta Chroma, así que lo borrado no queda en ellos; quitar la fuente de `RAG_SOURCES` borra su
+    y compacta Chroma, así que lo borrado no queda en ellos (salvo los restos de memoria de Chroma, arriba); quitar la fuente de `RAG_SOURCES` borra su
     colección. Cada `rag-index`/`rag-update` compacta Chroma al final. Sí queda en las copias ya hechas.
   - `rag-sync-writeups.sh` no sigue enlaces, no copia ocultos y no acepta el home, el repo ni un
     destino remoto; `rsync` corre con el entorno limpio.

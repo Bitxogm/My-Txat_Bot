@@ -16,6 +16,18 @@ export interface CitationLabel {
 const MARKER = /\[(?:fragmento\s{0,3}(?:n\s?=\s?)?)?\d{1,2}(?:\s{0,2},\s{0,2}\d{1,2}){0,9}\]/gi;
 const NUMBER = /\d{1,2}/g;
 
+// Bounded like MARKER: an unclosed fence runs to the end, as in Markdown.
+const CODE = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`/g;
+
+/** Numbers a reply cites with the markers `remarkCitations` accepts, leaving code out. */
+export function citedNumbers(content: string): Set<number> {
+  const cited = new Set<number>();
+  for (const marker of content.replace(CODE, ' ').matchAll(MARKER)) {
+    for (const n of marker[0].matchAll(NUMBER)) cited.add(Number(n[0]));
+  }
+  return cited;
+}
+
 /**
  * Turns the citation markers of a reply into citations (docs/specs/rag.md,
  * docs/specs/rag-hybrid.md). Besides `[n]` it accepts `[n, m]`, `[fragmento n]` and

@@ -303,7 +303,12 @@ en la 3060.
    ```
 3. Indexar con el backend parado, como en el paso 3 de GTFOBins.
 4. En la app: «¿cómo pruebo un IDOR en una aplicación web?». «Fuentes» muestra «OWASP WSTG ·
-   Insecure Direct Object References > …» con su enlace.
+   Insecure Direct Object References (WSTG-ATHZ-04) > …» con su enlace. También se puede preguntar por
+   el código: «¿cómo hago la prueba WSTG-ATHZ-04?».
+
+Si se indexó antes de la PR #111, reconstruirla una vez con `rag-index --source wstg`: el código de cada
+página pasó a su título, y `rag-update` no lo nota porque los ficheros no cambian. La guía cambió algunos
+códigos: inyección es ahora `WSTG-INJT-…`, y los antiguos `WSTG-INPV-…` no existen en ella.
 
 #### OWASP MASTG
 
@@ -364,7 +369,8 @@ interruptor «Enviar mis fuentes privadas a modelos de la nube» encendido.
    ```
 3. Indexar con el backend parado, como en el paso 3 de GTFOBins. Repetir los pasos 2 y 3 al añadir,
    cambiar o borrar writeups (para borrar el último, `--allow-empty` antes de la carpeta): con cualquier cambio la fuente se rehace entera, para que lo borrado no
-   deje rastro en el índice. En las copias de seguridad ya hechas sí sigue.
+   deje rastro en el índice (excepción: `docs/security.md`, «Restos de memoria en los ficheros de
+   Chroma»). En las copias de seguridad ya hechas sí sigue.
    Para quitar la fuente entera, sacarla de `RAG_SOURCES`, borrar `data/rag/sources/writeups` y lanzar
    `rag-update` (con `--drop-retired` si `RAG_SOURCES` queda vacío).
 4. En la app, con un modelo local, preguntar algo de un writeup: «Fuentes» muestra «writeup propio ·

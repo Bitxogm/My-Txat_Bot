@@ -1,8 +1,11 @@
+import pytest
+
 from app.domain.rag import (
     MAX_CHUNK_CHARS,
     chunk_markdown,
     clean_markdown,
     public_url,
+    title_with_page_id,
 )
 
 FILLER = "Texto de relleno suficiente para que la sección supere el mínimo de caracteres. " * 2
@@ -144,3 +147,31 @@ def test_hostile_input_is_chunked_quickly() -> None:
 
 def test_trailing_hashes_are_removed_from_headings() -> None:
     assert chunk(f"## Redis ##\n{FILLER}")[0].heading == "Redis"
+
+
+WSTG_PAGE = (
+    "# Insecure Direct Object References\n\n|ID          |\n|------------|\n|WSTG-ATHZ-04|\n\n"
+)
+
+
+def test_the_id_table_of_a_page_goes_to_every_heading() -> None:
+    chunks = chunk(f"{WSTG_PAGE}## Summary\n{FILLER}\n## How to Test\n{FILLER}")
+
+    title = "Insecure Direct Object References (WSTG-ATHZ-04)"
+    assert [c.heading for c in chunks] == [f"{title} > Summary", f"{title} > How to Test"]
+    assert "|" not in chunks[0].text
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "# Ports\n\n|Port|\n|----|\n|TCP-443-1|\n\n",  # another column
+        "# Users\n\n|ID|\n|----|\n|1|\n|2|\n\n",  # data, not the page's id
+        "# Users\n\n|ID|Name|\n|----|----|\n|AB-1|root|\n\n",
+        "Intro\n\n|ID|\n|----|\n|WSTG-ATHZ-04|\n\n",  # no title
+    ],
+)
+def test_other_tables_stay_as_they_are(page: str) -> None:
+    text = f"{page}{FILLER}"
+
+    assert title_with_page_id(text) == text

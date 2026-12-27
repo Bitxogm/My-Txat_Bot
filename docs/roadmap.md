@@ -52,7 +52,9 @@ Objetivo: respuestas basadas en documentación real, con citas de los fragmentos
 - [x] **4.3 Búsqueda híbrida** ([spec](specs/rag-hybrid.md), ADR-028): semántica + palabras exactas (flags, puertos, CVE) con FTS5 y RRF, anclas, suelo de contenido pegado, correcciones léxicas en memoria y citas [n] consistentes (cierra el criterio 1 de la 4.1). Irrelevantes de 40 a 15 frente a #91, citas del 33 % al 71 %, umbrales calibrados (`docs/evals.md`, 2026-12-18)
 - [ ] **4.4 Búsqueda web** (opcional): SearXNG como servicio propio en el Compose
 - [ ] **4.5 Compactar resumiendo**: al recortar el historial (ADR-018), resumir lo antiguo en lugar de descartarlo
-- [ ] *(mejora)* Búsqueda: encontrar una página de WSTG por su código (`WSTG-ATHZ-04`) y contar el nombre del fichero como término exacto en los writeups (`docs/evals.md`, 2026-12-26)
+- [x] *(mejora)* Búsqueda: encontrar una página de WSTG por su código (`WSTG-ATHZ-04`) (PR #111)
+- [ ] *(mejora)* Búsqueda: contar el nombre del fichero como término exacto en los writeups (`docs/evals.md`, 2026-12-26)
+- [ ] Restos de memoria que Chroma escribe en sus ficheros de vectores (`docs/security.md`): revisar con cada versión de `chromadb`
 - [ ] *(mejora)* Las correcciones se convierten en preguntas candidatas para la batería de evaluación
 - [ ] Indexar conversaciones marcadas como útiles
 
