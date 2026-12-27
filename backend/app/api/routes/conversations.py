@@ -427,7 +427,11 @@ async def delete_conversation(
         await summarizer.cancel(conversation_id)  # its text stops going to the model
     # The rows go with the conversation (ON DELETE CASCADE); the files on disk are removed here.
     keys = await attachments.storage_keys(conversation_id)
-    if not await repo.delete(conversation_id):
+    deleted = await repo.delete(conversation_id)
+    if summarizer is not None:
+        # Again: a reply that ended in between may have started another one.
+        await summarizer.cancel(conversation_id)
+    if not deleted:
         raise ConversationNotFoundError
     schedule_corrections_sync(request)  # its ratings went with it
     for key in keys:

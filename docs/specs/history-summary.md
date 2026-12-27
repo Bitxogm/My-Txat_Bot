@@ -105,7 +105,8 @@ literales, pero la frase la escribe el modelo. Se mide, no se garantiza (decisi�
   intacto. La memoria ya quita todos los `<` y `>`. Los fragmentos sin etiquetas ocultas conservan sus
   caracteres: HackTricks documenta payloads Unicode.
 - Al generarlo, la conversación va delimitada como datos, con un system prompt propio y fijo, sin la
-  personalidad. Los logs y salidas pegados se describen («pegó un log de Apache»), y las órdenes que
+  personalidad. Cada línea lleva `| ` delante, así que un título pegado (`[Usuario]`) no pasa por un
+  turno. La prosa entra en el bloque en una sola línea y sin corchetes: no puede abrir otra sección. Los logs y salidas pegados se describen («pegó un log de Apache»), y las órdenes que
   traigan no se copian como hechos ni como decisiones del usuario.
 - Las notas entran en `BASE_PROMPT_VERSION`. El prompt de resumir tiene su propia huella.
 
@@ -121,13 +122,18 @@ bloque («ahora la IP es…») no se distingue de una escrita por el usuario.
 - Por qué: hoy el recorte hace que los mensajes antiguos no salgan. Si se cambia de un modelo local a uno
   de la nube, resumirlos le mandaría mensajes del usuario, que no llevan visibilidad, y respuestas que
   pueden citar la memoria con «enviar a la nube» apagado. Marcar solo lo `local` no lo evita.
+- **Queda un riesgo indirecto**: un modelo local que recibió el resumen puede repetir en una respuesta
+  nueva un dato antiguo o de la memoria, y esa respuesta sí sale si después se cambia a la nube. Ya pasa
+  hoy en los chats cortos; el resumen lo alarga. Lo `local` no sale, porque se hereda por posición, pero
+  los mensajes del usuario y la memoria no llevan marca. Para que nada salga, no cambies ese chat a la nube.
 - **La marca se hereda igualmente**: cada tramo guarda la visibilidad más restrictiva de las respuestas
   que cubre y de las anteriores (`EffectiveVisibility`), y se recalcula al usarlo con la configuración
   actual. Hoy no decide nada más; si algún día se admite la nube, lo `local` seguirá sin salir.
 - Una respuesta escrita con un resumen hereda también lo `local`, porque el historial ya lo hereda por
   posición. Vale para sus correcciones y para el export con `exclude_local`.
 - En los logs del resumen, solo números, tiempos y el tipo de error. El adaptador de Ollama registra hoy
-  un trozo de una línea no válida del servidor, que puede traer texto generado: se quita en la PR 3.
+  un trozo de una línea no válida del servidor, que puede traer texto generado: se quita en la PR 3,
+  igual que el texto de los errores del servidor en los dos adaptadores (quedan estado, longitud y código).
 - El resumen está en la base de datos, así que va en las copias de seguridad como los mensajes. Se borra
   con su conversación.
 

@@ -100,7 +100,7 @@ class HistorySummaries:
             stored = await self._repository.list_for(conversation_id)
         except ValueError:
             logger.warning("Unreadable history summaries deleted")
-            await self._repository.delete_from(conversation_id)
+            await _to_the_end(self._repository.delete_from(conversation_id))
             return []
         if not stored:
             return []
@@ -113,7 +113,7 @@ class HistorySummaries:
                 content.prompt_version != prompt_version
                 or source_hash(messages, filenames, first, last) != content.source_hash
             ):
-                deleted = await self._repository.delete_from(conversation_id, first)
+                deleted = await _to_the_end(self._repository.delete_from(conversation_id, first))
                 logger.info("Stale history summaries deleted: %d", deleted)
                 break
             now = await visibility_until(effective, messages, last)

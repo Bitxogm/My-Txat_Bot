@@ -146,7 +146,7 @@ class OpenAICompatibleProvider:
                         break
                     chunk = _parse(data)
                     if "error" in chunk:
-                        logger.warning("%s stream error: %s", self.name, _error_text(chunk))
+                        logger.warning("%s stream error: %s", self.name, _error_code(chunk))
                         raise ModelUnavailableError("El modelo en la nube falló al responder")
                     choice = (chunk.get("choices") or [{}])[0]
                     content = (choice.get("delta") or {}).get("content") or ""
@@ -167,7 +167,13 @@ class OpenAICompatibleProvider:
         if status == httpx.codes.OK:
             return
         # Never log request headers: they carry the API key.
-        logger.warning("%s answered %d: %.300s", self.name, status, response.text)
+        logger.warning(
+            "%s answered %d: %s (%d characters)",
+            self.name,
+            status,
+            _body_error_code(response),
+            len(response.text),
+        )
         if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
             raise ModelUnavailableError(
                 f"{self.name} rechazó la clave de API (revisa {self._key_variable})"
@@ -251,6 +257,9 @@ def retry_after(headers: httpx.Headers) -> int | None:
     return min(max(math.ceil(seconds), 1), RETRY_AFTER_MAX_SECONDS)
 
 
+_ERROR_CODE = re.compile(r"[a-z0-9_]{1,40}")
+
+
 def _parse(data: str) -> dict[str, Any]:
     try:
         parsed = json.loads(data)
@@ -261,8 +270,21 @@ def _parse(data: str) -> dict[str, Any]:
     return parsed
 
 
-def _error_text(chunk: dict[str, Any]) -> str:
+def _error_code(chunk: dict[str, Any]) -> str:
+    """The provider's code for an error, for the log. Never its message: it may quote the
+    conversation (Groq's failed_generation, for one)."""
     error = chunk.get("error")
     if isinstance(error, dict):
-        return str(error.get("message", ""))[:300]
-    return str(error)[:300]
+        for key in ("code", "type"):
+            value = str(error.get(key) or "")
+            if _ERROR_CODE.fullmatch(value):
+                return value
+    return "unknown error"
+
+
+def _body_error_code(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return "unknown error"
+    return _error_code(body) if isinstance(body, dict) else "unknown error"

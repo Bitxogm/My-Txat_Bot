@@ -342,3 +342,26 @@ async def test_reasoning_content_never_leaks_into_the_reply() -> None:
     reply = [c async for c in provider.stream_chat("q", [ChatMessage(role="user", content="?")])]
 
     assert reply == ["cuatro"]
+
+
+_ERROR = (
+    '{"error":{"message":"SECRETO","code":"json_validate_failed","failed_generation":"SECRETO"}}'
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "body"), [(500, _ERROR), (500, "SECRETO"), (200, f"data: {_ERROR}\n\n")]
+)
+async def test_provider_errors_are_logged_without_their_text(
+    status: int, body: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
+        base_url="http://p",
+    )
+    with pytest.raises(ModelUnavailableError):
+        message = [ChatMessage(role="user", content="x")]
+        [c async for c in OpenAICompatibleProvider(client, "p").stream_chat("m", message)]
+
+    assert "SECRETO" not in caplog.text
+    assert ("json_validate_failed" if body != "SECRETO" else "unknown error") in caplog.text

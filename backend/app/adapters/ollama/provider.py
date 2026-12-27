@@ -147,12 +147,15 @@ class OllamaProvider:
                     raise ModelNotFoundError(f"El modelo '{model}' no existe en Ollama")
                 if response.status_code != httpx.codes.OK:
                     await response.aread()
+                    overflow = _is_context_overflow(response.text)
+                    # Not its text: a server error may quote the conversation.
                     logger.warning(
-                        "Ollama answered %d on /api/chat: %.300s",
+                        "Ollama answered %d on /api/chat (%d characters, context overflow: %s)",
                         response.status_code,
-                        response.text,
+                        len(response.text),
+                        overflow,
                     )
-                    if _is_context_overflow(response.text):
+                    if overflow:
                         raise ContextTooLongError
                     raise ModelUnavailableError
                 async for line in response.aiter_lines():
@@ -160,7 +163,9 @@ class OllamaProvider:
                         continue
                     chunk = _parse_line(line)
                     if "error" in chunk:
-                        logger.warning("Ollama stream error: %s", chunk["error"])
+                        logger.warning(
+                            "Ollama stream error (%d characters)", len(str(chunk["error"]))
+                        )
                         raise ModelUnavailableError("El modelo falló al generar la respuesta")
                     content = chunk.get("message", {}).get("content", "")
                     if content:

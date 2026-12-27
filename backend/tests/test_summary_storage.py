@@ -1,7 +1,7 @@
 """Stored summaries: migration, triggers, fingerprint, races and inherited visibility."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -351,6 +351,43 @@ async def test_cancelling_never_leaves_it_half_done(
         kept = [s.content.source_hash for s in await summaries.list_for(conversation_id)]
         assert "otra" not in kept
     assert cancelled
+
+
+@pytest.mark.parametrize("action", ["save", "discard", "valid"])
+async def test_cancelled_between_a_write_and_its_commit(
+    action: str,
+    db: aiosqlite.Connection,
+    history: HistorySummaries,
+    repo: SqliteConversationRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The transaction would stay open on the connection every request shares."""
+    conversation_id, ids = await three(history, repo)
+    messages = await repo.messages(conversation_id)
+    new = await summary(history, repo, conversation_id, ids[6], ids[7])
+    writing, go = asyncio.Event(), asyncio.Event()
+    commit = db.commit
+
+    async def slow() -> None:
+        writing.set()
+        await go.wait()
+        await commit()
+
+    monkeypatch.setattr(db, "commit", slow)
+    work: Coroutine[object, object, object] = {
+        "save": lambda: history.save(new),
+        "discard": lambda: history.discard(conversation_id),
+        "valid": lambda: history.valid(conversation_id, messages, effective(), "otro prompt"),
+    }[action]()
+    task = asyncio.ensure_future(work)
+    await asyncio.wait_for(writing.wait(), 5)
+    task.cancel()
+    await asyncio.sleep(0.01)
+    go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert not db.in_transaction
 
 
 # --- visibility ----------------------------------------------------------------------------

@@ -14,7 +14,7 @@ from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, replace
 
 from app.core.config import Settings
-from app.core.errors import AppError, EmptyReplyError
+from app.core.errors import EmptyReplyError
 from app.domain.attachment import Attachment
 from app.domain.chat import ChatMessage
 from app.domain.context import CHARS_PER_TOKEN, SUMMARY_SHARE, Turn, turn_tokens
@@ -218,12 +218,15 @@ class HistorySummarizer:
         )
         covered = stored[-1].content.last_message_id if stored else 0
         files = await self._attachments.list_for_conversation(conversation_id)
-        exchanges = [e for e in exchanges_of(messages, files) if e.first_message_id > covered]
+        pending = [m for m in messages if m.id > covered]
+        # Long texts: out of the event loop, like everything below that reads them whole.
+        exchanges = await asyncio.to_thread(exchanges_of, pending, files)
         limit = input_limit(job.budget)
         chosen = to_summarize(exchanges, job.history_room, limit)
         if chosen:
             first, last = chosen[0].first_message_id, chosen[-1].last_message_id
-            request, replaced = summary_request(chosen, limit), list[StoredSummary]()
+            request = await asyncio.to_thread(summary_request, chosen, limit)
+            replaced: list[StoredSummary] = []
         elif self._too_long(stored, job.history_room):
             replaced = stored[:2]
             first = replaced[0].content.first_message_id
@@ -246,7 +249,8 @@ class HistorySummarizer:
         try:
             async with asyncio.timeout(TIMEOUT_SECONDS):
                 prose = await self._write(job, request)
-        except (AppError, TimeoutError) as exc:
+        except Exception as exc:
+            # Also an answer with an odd shape: it would fail the same way after every reply.
             if len(self._failures) >= _MAX_TRACKED_FAILURES:
                 self._failures.clear()
             self._failures[key] = (failures + 1, questions)

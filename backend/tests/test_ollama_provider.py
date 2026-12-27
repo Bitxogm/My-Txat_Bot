@@ -340,3 +340,21 @@ async def test_an_invalid_line_is_not_logged(caplog: pytest.LogCaptureFixture) -
         [c async for c in OllamaProvider(client).stream_chat("m", message)]
 
     assert "SECRETO" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [(500, '{"error":"failed to parse: SECRETO"}'), (200, '{"error":"raw=SECRETO"}\n')],
+)
+async def test_server_errors_are_logged_without_their_text(
+    status: int, body: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(status, text=body)),
+        base_url="http://o",
+    )
+    with pytest.raises(ModelUnavailableError):
+        message = [ChatMessage(role="user", content="x")]
+        [c async for c in OllamaProvider(client).stream_chat("m", message)]
+
+    assert "Ollama" in caplog.text and "SECRETO" not in caplog.text
