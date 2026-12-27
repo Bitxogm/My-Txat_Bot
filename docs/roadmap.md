@@ -44,13 +44,13 @@ Spec: [ux-sidebar-contrast](specs/ux-sidebar-contrast.md).
 - [x] Barra lateral colapsable (botón y Ctrl+B en escritorio, se recuerda; panel superpuesto en móvil)
 - [x] Revisión de contraste de colores WCAG AA, en modo claro y oscuro (comprobada en CI por `theme-contrast.test.ts`)
 
-## Fase 4: Conocimiento (actual)
+## Fase 4: Conocimiento
 Objetivo: respuestas basadas en documentación real, con citas de los fragmentos usados (ADR-023, ADR-027).
 
 - [x] **4.1 Base** (v0.3.0) ([spec](specs/rag.md)): embeddings locales con `embeddinggemma:300m` en Ollama, ChromaDB embebido en `data/rag/`, RAG automático en cada mensaje por encima de un umbral (con interruptor por conversación en el compositor), como mucho ~2000 tokens de fragmentos descontados del historial, fragmentos como datos en el mensaje del usuario, fuentes públicas/privadas (las privadas solo a modelos locales salvo interruptor), citas [n] con lista de fuentes desplegable, fragmentos usados guardados en cada respuesta, su valoración y el export, y `eval --rag on|off` con la P9 como pregunta testigo. Fuentes: *(mejora)* las correcciones de los 👎 (privadas) y HackTricks (pública, fijada a un commit). Comandos `app.cli rag-index` y `rag-update`
 - [x] **4.2 Más fuentes** ([spec](specs/rag-sources.md), ADR-029): GTFOBins, OWASP WSTG/MASTG, páginas man (lista blanca) y writeups propios (visibilidad `local`, nunca a la nube), con un cargador por formato; scripts del host dejan cada fuente en `data/rag/sources/`. PR #103-#108 y batería P21-P25 (PR #110): sin regresiones en P1-P20, irrelevantes de 17 a 13, y las cinco preguntas nuevas correctas, aunque solo 2 o 3 citan su fuente en cada pasada (`docs/evals.md`, 2026-12-26)
 - [x] **4.3 Búsqueda híbrida** ([spec](specs/rag-hybrid.md), ADR-028): semántica + palabras exactas (flags, puertos, CVE) con FTS5 y RRF, anclas, suelo de contenido pegado, correcciones léxicas en memoria y citas [n] consistentes (cierra el criterio 1 de la 4.1). Irrelevantes de 40 a 15 frente a #91, citas del 33 % al 71 %, umbrales calibrados (`docs/evals.md`, 2026-12-18)
-- [ ] **4.4 Búsqueda web** (opcional): SearXNG como servicio propio en el Compose
+- [ ] **4.4 Búsqueda web** (opcional, **aparcada** el 2026-12-27 para pasar al asistente Kali): SearXNG como servicio propio en el Compose
 - [x] **4.5 Compactar resumiendo** ([spec](specs/history-summary.md), ADR-030): al recortar el historial (ADR-018), resumir lo antiguo en lugar de descartarlo. PR #113-#119. En conversaciones que no caben, el modelo recuerda lo del principio en 16 y 17 de 18 respuestas, frente a 0 sin resumen (`docs/evals.md`, 2026-12-27)
 - [x] *(mejora)* Búsqueda: encontrar una página de WSTG por su código (`WSTG-ATHZ-04`) (PR #111)
 - [ ] *(mejora)* Búsqueda: contar el nombre del fichero como término exacto en los writeups (`docs/evals.md`, 2026-12-26)
@@ -58,10 +58,12 @@ Objetivo: respuestas basadas en documentación real, con citas de los fragmentos
 - [ ] *(mejora)* Las correcciones se convierten en preguntas candidatas para la batería de evaluación
 - [ ] Indexar conversaciones marcadas como útiles
 
-## Fase 5: Asistente Kali
-- [ ] Sugerencia de comandos con explicación
-- [ ] *(mejora)* Verificación de comandos: antes de sugerir uno, comprobar en el entorno aislado con `--help`/`man` que la herramienta y sus flags existen; si no, avisar en vez de inventar
-- [ ] Ejecución solo tras confirmación explícita, en entorno aislado, con registro
+## Fase 5: Asistente Kali (actual)
+Objetivo: acompañar un lab autorizado proponiendo comandos, con el alcance comprobado por código (ADR-031).
+
+- [ ] **5.1 Solo sugiere** ([spec](specs/lab-assistant.md), pendiente de aprobar): sesiones de lab con objetivos autorizados, sugerencias con objetivo, riesgo y copiar, salida pegada como datos, modo solo local y borrador de writeup. Txat no ejecuta nada
+- [ ] **5.2 Ejecución con confirmación** (v2, con su propia spec): solo tras confirmación explícita, en entorno aislado, con registro
+- [ ] *(mejora, con la 5.2)* Verificación de comandos: antes de sugerir uno, comprobar en el entorno aislado con `--help`/`man` que la herramienta y sus flags existen; si no, avisar en vez de inventar
 
 ## Fase 6: Modelo propio (fine-tuning)
 Cuando haya unos cientos de ejemplos valorados.

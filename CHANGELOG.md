@@ -7,6 +7,9 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+### Documentación
+- Spec del asistente Kali v1, que solo sugiere comandos (`docs/specs/lab-assistant.md`), y ADR-031: el alcance lo comprueba el código. La búsqueda web (4.4) queda aparcada (#123).
+
 ## [v0.6.1] - 2026-12-27
 
 ### Documentación

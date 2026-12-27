@@ -308,3 +308,27 @@ Estado: aceptada (spec `docs/specs/history-summary.md`, revisada por seguridad-w
   - Un resumen puede arrastrar una inyección de un texto pegado durante más turnos que hoy, cuando el recorte acababa quitándola. Se mitiga con delimitadores, notas y la medición L7; la barrera sigue siendo de prompt.
   - Hay más texto derivado en la base de datos y en las copias.
   - Riesgo aceptado: un modelo local con el resumen puede repetir en una respuesta nueva un dato antiguo o de la memoria, y esa respuesta sale si el chat pasa después a la nube. Ya ocurría en los chats cortos.
+
+## ADR-031: Asistente Kali que solo sugiere, con el alcance comprobado por código
+Estado: propuesta (spec `docs/specs/lab-assistant.md`, pendiente de aprobar).
+- **Contexto**: el siguiente paso es que Txat acompañe un lab: leer salidas y proponer comandos. Un modelo de 9B se equivoca de IP, copia ejemplos del RAG y puede seguir una orden escondida en un log. Si además ejecutara, un error o una inyección tocarían un equipo real.
+- **Decisión**:
+  - **La v1 no ejecuta nada.** Sin subprocesos, sin DNS y sin acceso al host. Ejecutar con confirmación será otra spec y otro ADR.
+  - **El alcance lo decide el código**, con una función pura que lee el comando: `dentro`, `fuera`, `sin determinar` o `local`. Falla cerrada: solo dice `dentro` si entiende el comando entero y conoce la herramienta.
+  - **El alcance solo cambia en su formulario.** Ni el modelo ni lo pegado pueden ampliarlo.
+  - **Alcance y riesgo son cosas distintas.** Un comando contra un equipo autorizado puede enviar ficheros propios o ejecutar algo recibido. Eso es riesgo alto y copiarlo pide confirmación siempre.
+  - **Se comprueba todo bloque de código en el servidor, antes de enviarlo**, siga o no el modelo el formato pedido. Sin objetivos, lo que no sea local se retiene y no se guarda.
+  - **«Solo local» rechaza, no recorta**, y alcanza a las correcciones, que pasan a `local`.
+  - **La salida pegada es un campo propio, también en la base de datos**, y entra como datos delimitados. En el texto del mensaje acabaría en el título, el RAG y las correcciones.
+  - **El writeup sale como borrador** y entra en el RAG por la misma vía que los demás.
+- **Alternativas descartadas**:
+  - que el modelo diga si el objetivo está en el alcance (es justo lo que una inyección cambia);
+  - salida estructurada en JSON (rompe el streaming, no todos los proveedores la dan y no evita comprobar el comando);
+  - resolver nombres para comparar IP (tráfico a terceros sin que Void lo pida, y el resultado puede cambiar después);
+  - bloquear siempre lo que esté fuera de alcance (el lector de comandos dudará a menudo, y acabaría empujando a ampliar el alcance para poder trabajar);
+  - una expresión regular que busque IP en el comando (no ve ficheros de objetivos, proxies ni variables, y daría un «dentro» falso).
+- **Consecuencias**:
+  - La tabla de herramientas hay que mantenerla; lo que no esté sale «sin determinar».
+  - Las respuestas de un lab llegan bloque a bloque: el código tarda algo más en verse.
+  - Se comprueba el texto del comando, no su efecto: redirecciones, DNS o scripts ya descargados quedan fuera.
+  - Si los avisos salen demasiado, se dejarán de leer. Por eso la medición fija un mínimo de comandos `dentro`.
