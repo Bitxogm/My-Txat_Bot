@@ -6,8 +6,9 @@ the second check, the fingerprint, which also covers what they can't see: files,
 database edited by hand or a message changed while its summary was being written.
 """
 
+import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from dataclasses import replace
 
 from app.domain.conversation import StoredMessage
@@ -43,6 +44,24 @@ async def visibility_until(
         if m.role == "assistant" and m.id <= last_message_id
     )
     return strictest("public", *replies)
+
+
+async def _to_the_end[T](work: Coroutine[object, object, T]) -> T:
+    """Run some writes to the end even if the caller is cancelled, which every new message does
+    to the summary in progress. Cut halfway they would leave a stale summary, or a transaction
+    open on the shared connection. The cancellation is raised once they finish."""
+    task = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait([task])
+            except asyncio.CancelledError:
+                continue
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("Could not store a summary: %s", type(task.exception()).__name__)
+        raise
 
 
 class HistorySummaries:
@@ -122,7 +141,11 @@ class HistorySummaries:
         """Store a summary if its messages are still those it was written from.
 
         They are checked after storing it, not before: a change in between would find no summary
-        to delete. From the moment it is stored, the triggers see every change.
+        to delete. From the moment it is stored, the triggers see every change. If the caller is
+        cancelled, it still ends one way or the other before raising.
+
+        A merged summary is written from the text of the ones it replaces, so it is never less
+        restrictive than they were.
 
         Args:
             summary: The summary, with the fingerprint taken before writing it.
@@ -131,6 +154,15 @@ class HistorySummaries:
         Returns:
             Whether it stayed.
         """
+        return await _to_the_end(self._save(summary, replaces))
+
+    async def _save(self, summary: NewSummary, replaces: Sequence[int]) -> bool:
+        if replaces:
+            stored = await self._repository.list_for(summary.conversation_id)
+            old = [s.content.visibility for s in stored if s.id in replaces]
+            if len(old) != len(set(replaces)):
+                return False  # one was deleted meanwhile: its messages changed
+            summary = replace(summary, visibility=strictest(summary.visibility, *old))
         if await self._repository.add(summary, replaces) is None:
             return False
         conversation_id, first = summary.conversation_id, summary.first_message_id
@@ -150,7 +182,7 @@ class HistorySummaries:
         Returns:
             How many there were.
         """
-        return await self._repository.delete_from(conversation_id)
+        return await _to_the_end(self._repository.delete_from(conversation_id))
 
     async def _filenames(self, conversation_id: str) -> dict[int, list[str]]:
         names: dict[int, list[str]] = {}

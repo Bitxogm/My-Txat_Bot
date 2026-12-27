@@ -80,6 +80,23 @@ class SqliteSummaryRepository:
 
     async def add(self, summary: NewSummary, replaces: Sequence[int] = ()) -> int | None:
         s = summary
+        # Before writing anything, so a value that can't be stored leaves nothing half done.
+        values = (
+            s.conversation_id,
+            s.first_message_id,
+            s.last_message_id,
+            s.prose,
+            literals_to_json(s.literals),
+            s.visibility,
+            s.source_hash,
+            s.model,
+            s.prompt_version,
+            datetime.now(UTC).isoformat(timespec="microseconds"),
+            s.conversation_id,
+            s.conversation_id,
+            s.last_message_id,
+            s.first_message_id,
+        )
         # If the insert doesn't happen the replaced ones are lost: they are derived data, and
         # they are written again from the messages.
         for summary_id in replaces:
@@ -96,22 +113,7 @@ class SqliteSummaryRepository:
             " WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?)"
             " AND NOT EXISTS (SELECT 1 FROM conversation_summaries WHERE conversation_id = ?"
             " AND first_message_id <= ? AND last_message_id >= ?)",
-            (
-                s.conversation_id,
-                s.first_message_id,
-                s.last_message_id,
-                s.prose,
-                literals_to_json(s.literals),
-                s.visibility,
-                s.source_hash,
-                s.model,
-                s.prompt_version,
-                datetime.now(UTC).isoformat(timespec="microseconds"),
-                s.conversation_id,
-                s.conversation_id,
-                s.last_message_id,
-                s.first_message_id,
-            ),
+            values,
         )
         await self._db.commit()
         return cursor.lastrowid if cursor.rowcount == 1 else None

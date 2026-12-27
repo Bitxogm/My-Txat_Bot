@@ -60,7 +60,7 @@ _CHANGE = re.compile(
 )
 # In a line with one of these the address may be the user's own machine or the old one.
 _NOT_THE_TARGET = re.compile(
-    r"\b(?:mi|mis|m[ií][ao]|propi[ao]|my|mine|kali|atacante|lhost|lport|tun\d|vpn"
+    r"\b(?:no|escuch\w{1,6}|dns|gateway|proxy|mi|mis|m[ií][ao]|propi[ao]|my|mine|kali|atacante|lhost|lport|tun\d|vpn"
     r"|antes|anterior|era|viej[oa]|ya no)\b",
     re.IGNORECASE,
 )
@@ -328,8 +328,8 @@ def _in_message(message: ChatMessage) -> Iterator[tuple[LiteralKind, str, Origin
 def extract_literals(messages: Sequence[ChatMessage]) -> Literals:
     """The exact data of some messages, within MAX_LITERALS and MAX_LITERALS_CHARS.
 
-    When they don't all fit, the user's own go first, then those in more messages, then the most
-    recent. A value over MAX_VALUE_CHARS is left out whole, never cut.
+    When they don't all fit, the latest address goes first, then the user's own, then those in
+    more messages, then the most recent. A value over MAX_VALUE_CHARS is left out whole, never cut.
 
     Args:
         messages: The original messages, in order.
@@ -350,10 +350,17 @@ def extract_literals(messages: Sequence[ChatMessage]) -> Literals:
                 entry.origin = origin
             if changes:
                 latest[kind] = value
+            elif origin == "user" and latest.get(kind) != value:
+                latest.pop(kind, None)  # they talk about another one: no longer sure
 
     ranked = sorted(
         seen.items(),
-        key=lambda item: (item[1].origin != "user", -len(item[1].messages), -item[1].last),
+        key=lambda item: (
+            latest.get(item[0][0]) != item[0][1],
+            item[1].origin != "user",
+            -len(item[1].messages),
+            -item[1].last,
+        ),
     )
     kept: list[tuple[int, LiteralFact]] = []
     chars = 0
@@ -369,8 +376,8 @@ def extract_literals(messages: Sequence[ChatMessage]) -> Literals:
 
 
 def only_last_change(groups: Sequence[Literals]) -> list[Literals]:
-    """The groups with ``latest`` only on the last one of each kind: an older summary's "most
-    recent" address stops being it when a later one has another.
+    """The groups with ``latest`` only where no later one has another address (or port) from the
+    user: an older summary's "most recent" one stops being it.
 
     Args:
         groups: The data of consecutive parts of a conversation, oldest first.
@@ -378,15 +385,18 @@ def only_last_change(groups: Sequence[Literals]) -> list[Literals]:
     Returns:
         The same groups, in the same order.
     """
-    found: set[LiteralKind] = set()
+    later: dict[LiteralKind, set[str]] = {}
     result: list[Literals] = []
     for group in reversed(groups):
-        here = {fact.kind for fact in group.facts if fact.latest}
         facts = tuple(
-            replace(fact, latest=False) if fact.latest and fact.kind in found else fact
+            replace(fact, latest=False)
+            if fact.latest and later.get(fact.kind, set()) - {fact.value}
+            else fact
             for fact in group.facts
         )
-        found |= here
+        for fact in group.facts:
+            if fact.origin == "user":
+                later.setdefault(fact.kind, set()).add(fact.value)
         result.append(replace(group, facts=facts))
     result.reverse()
     return result
@@ -396,7 +406,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _EDGES = "\"'`*_()[]{}«»“”,;:!?."
 
 
-_DOMAIN = re.compile(r"(?<![\w@/.-])[\w-]{1,63}(?:\.[\w-]{1,63}){1,6}")
+_DOMAIN = re.compile(r"(?<![\w/.-])[\w-]{1,63}(?:\.[\w-]{1,63}){1,6}")
 _PROSE_FLAG = re.compile(r"(?<!\S)--?[A-Za-z][\w-]{0,40}")
 
 
@@ -411,9 +421,10 @@ def _checked_values(sentence: str) -> set[str]:
     """What a sentence says that must be in the originals, in parts, because prose may join them
     differently ("10.10.11.42:8443", "Apache/2.4.49", "8443/tcp")."""
     values: set[str] = set()
-    rest = sentence
-    for _, kind, value in sorted(_in_text(sentence), key=lambda item: -len(item[2])):
-        rest = rest.replace(value, " ")
+    left = list(sentence)
+    for position, kind, value in _in_text(sentence):
+        # By position: port 80 is also inside 8080.
+        left[position : position + len(value)] = " " * len(value)
         if kind == "ip" and value.count(":") == 1:
             values.update(value.split(":"))
         elif kind == "port":
@@ -423,6 +434,7 @@ def _checked_values(sentence: str) -> set[str]:
         else:
             values.add(value)
     values |= {code.group(1).strip() for code in _INLINE_CODE.finditer(sentence)}
+    rest = "".join(left)
     values |= {flag.group(0) for flag in _PROSE_FLAG.finditer(rest)}
     values |= {domain.group(0) for domain in _DOMAIN.finditer(rest)}
     for word in rest.split():

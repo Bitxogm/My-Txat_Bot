@@ -177,6 +177,40 @@ def test_pasted_prose_is_not_a_command(line: str) -> None:
     assert commands in ([], ["nmap -sV 1.1.1.1"])
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ahora la 10.10.11.42 no responde",
+        "vuelve a ser la 10.10.11.42",
+        "ahora escucho en 10.10.14.7",
+        "cambio de tema: el DNS es 8.8.8.8",
+        "mira también 10.10.11.60",
+    ],
+)
+def test_another_address_later_takes_the_mark_away(text: str) -> None:
+    changed = user("se reinició, ahora es 10.10.11.50")
+
+    assert latest(changed) == ["10.10.11.50"]
+    assert latest(changed, user(text)) == []
+    assert latest(changed, user("sigo con 10.10.11.50")) == ["10.10.11.50"]
+    # The same when they are in different summaries.
+    groups = only_last_change([extract_literals([changed]), extract_literals([user(text)])])
+    assert not any(f.latest for group in groups for f in group.facts)
+
+
+def test_an_address_that_is_no_longer_the_target() -> None:
+    assert latest(user("ahora la IP no es 10.10.11.42")) == []
+
+
+def test_the_new_address_always_has_room() -> None:
+    old = [user("la máquina es 10.10.11.42")] * 3
+    paths = [user(f"mira /srv/{i}/datos") for i in range(45)]
+
+    result = extract_literals([*old, user("ahora la IP es 10.10.11.50"), *paths])
+
+    assert LiteralFact("ip", "10.10.11.50", "user", latest=True) in result.facts
+
+
 def test_an_older_change_stops_being_the_latest() -> None:
     old = Literals((LiteralFact("ip", "10.0.0.1", "user", True),))
     port = Literals((LiteralFact("port", "80", "user", True),))
@@ -280,6 +314,9 @@ def test_repetitive_prose_is_checked_in_time() -> None:
         "Se ejecutó nmap --script vuln.",
         "El puerto 2021 está abierto.",
         "Corre Apache 2.3.4.",
+        "Con el 8443 abierto, el panel usa el puerto 18443.",
+        "El puerto 8443 está abierto y también 84430.",
+        "El usuario es admin@evil.htb.",
     ],
 )
 def test_a_sentence_with_an_invented_datum_goes(invented: str) -> None:

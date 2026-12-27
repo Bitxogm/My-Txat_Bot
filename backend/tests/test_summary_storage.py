@@ -1,5 +1,6 @@
 """Stored summaries: migration, triggers, fingerprint, races and inherited visibility."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -323,6 +324,35 @@ async def test_deleting_the_conversation_deletes_them(
     assert row is not None and row[0] == 0
 
 
+async def test_cancelling_never_leaves_it_half_done(
+    db: aiosqlite.Connection,
+    history: HistorySummaries,
+    summaries: SqliteSummaryRepository,
+    repo: SqliteConversationRepository,
+) -> None:
+    """A new message cancels the summary in progress, at any point."""
+    cancelled = 0
+    for steps in range(40):
+        conversation_id, ids = await three(history, repo)
+        old = await summaries.list_for(conversation_id)
+        stale = await summary(history, repo, conversation_id, ids[0], ids[3])
+        # Changed without the trigger seeing the ones it would merge.
+        stale = replace(stale, source_hash="otra")
+        task = asyncio.create_task(history.save(stale, replaces=[old[0].id, old[1].id]))
+        for _ in range(steps):
+            await asyncio.sleep(0)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            cancelled += 1
+
+        assert not db.in_transaction
+        kept = [s.content.source_hash for s in await summaries.list_for(conversation_id)]
+        assert "otra" not in kept
+    assert cancelled
+
+
 # --- visibility ----------------------------------------------------------------------------
 
 
@@ -403,3 +433,24 @@ async def test_upgrading_a_database_keeps_its_messages(tmp_path: Path) -> None:
     async with db.execute("PRAGMA foreign_key_check") as cursor:
         assert await cursor.fetchall() == []
     await db.close()
+
+
+async def test_merging_keeps_the_strictest_visibility(
+    history: HistorySummaries,
+    summaries: SqliteSummaryRepository,
+    repo: SqliteConversationRepository,
+) -> None:
+    """Its source was local when they were written and is public now."""
+    conversation_id, ids = await conversation(repo)
+    for first, visibility in ((0, "local"), (2, "public")):
+        new = await summary(history, repo, conversation_id, ids[first], ids[first + 1])
+        await history.save(replace(new, visibility=visibility))
+    old = [s.id for s in await summaries.list_for(conversation_id)]
+    merged = await summary(history, repo, conversation_id, ids[0], ids[3])
+
+    assert await history.save(merged, replaces=old)
+
+    [stored] = await summaries.list_for(conversation_id)
+    assert stored.content.visibility == "local"
+    # One of them is gone: what it was merged from no longer exists.
+    assert not await history.save(merged, replaces=[old[0]])
