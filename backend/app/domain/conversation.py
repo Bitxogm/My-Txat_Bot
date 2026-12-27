@@ -48,6 +48,14 @@ class Conversation:
 
 
 @dataclass(frozen=True, slots=True)
+class HistoryUse:
+    """How many of the oldest messages a reply was sent summarised, or not at all (ADR-030)."""
+
+    summarized: int
+    dropped: int
+
+
+@dataclass(frozen=True, slots=True)
 class Generation:
     """What produced an assistant reply. Replies saved before it was recorded have none."""
 
@@ -60,6 +68,8 @@ class Generation:
     # The RAG fragments it was sent, without their text (docs/specs/rag.md): () none, None for
     # replies saved before this was recorded.
     rag_chunks: tuple[RagChunk, ...] | None = None
+    # None when it was sent the whole history, or saved before this was recorded.
+    history: HistoryUse | None = None
 
 
 @dataclass(frozen=True, slots=True)

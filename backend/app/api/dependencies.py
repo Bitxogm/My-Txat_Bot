@@ -2,12 +2,15 @@
 provider, repositories, storage, auth), so routes can be tested with other instances.
 """
 
+from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Cookie, Depends, Request
 
 from app.core.auth import SESSION_COOKIE, AuthService, Session
 from app.core.config import Settings
+from app.history.summaries import HistorySummaries
+from app.history.summarizer import HistorySummarizer
 from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.feedback import FeedbackRepository
@@ -53,6 +56,28 @@ def schedule_corrections_sync(request: Request) -> None:
     rag = getattr(request.app.state, "rag", None)
     if rag is not None:
         rag.corrections.schedule()
+
+
+def get_history_summaries(request: Request) -> HistorySummaries:
+    summaries: HistorySummaries = request.app.state.history_summaries
+    return summaries
+
+
+def get_summarizer(request: Request) -> HistorySummarizer | None:
+    """The background summaries, or None when HISTORY_SUMMARY is off (ADR-030)."""
+    summarizer: HistorySummarizer | None = getattr(request.app.state, "summarizer", None)
+    return summarizer
+
+
+async def reply_in_progress(request: Request) -> AsyncIterator[None]:
+    """For the routes that stream a reply: stops the summary in progress, and lets none start
+    until the last byte is sent (FastAPI ends it then, also on errors and disconnections)."""
+    summarizer = get_summarizer(request)
+    if summarizer is None:
+        yield
+        return
+    async with summarizer.reply():
+        yield
 
 
 def get_memory_repository(request: Request) -> MemoryRepository:

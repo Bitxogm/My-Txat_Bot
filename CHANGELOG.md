@@ -7,7 +7,11 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+### Añadido
+- Tercera parte de la 4.5: con `HISTORY_SUMMARY=true` (apagado por defecto, a falta de medirlo), los mensajes antiguos que ya no caben llegan resumidos a los modelos locales, con sus IP, puertos, versiones, CVE y rutas literales. Se generan en segundo plano tras responder y un mensaje nuevo los cancela. A un modelo de la nube no le llega ninguno. API: `GET` y `DELETE /api/conversations/{id}/summary`, y `context` en cada respuesta (#116).
+
 ### Seguridad
+- El adaptador de Ollama ya no escribe en el log el texto de una línea no válida, que podía traer parte de la conversación (#116).
 - Un fichero adjunto o un fragmento ya no puede cerrar ni abrir los bloques de otros (`<fragmentos>`, `<memoria>`…), tampoco con caracteres invisibles o de ancho completo (#114).
 
 ### Interno

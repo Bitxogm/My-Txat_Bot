@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.dependencies import get_app_settings, get_llm_provider
+from app.api.dependencies import get_app_settings, get_llm_provider, reply_in_progress
 from app.api.generation import context_for
 from app.api.streaming import stream_reply
 from app.core.config import Settings
@@ -37,6 +37,7 @@ class ChatRequest(BaseModel):
     "/chat",
     response_class=StreamingResponse,
     responses={200: {"content": {"text/event-stream": {}}}},
+    dependencies=[Depends(reply_in_progress)],
 )
 async def chat(
     body: ChatRequest,

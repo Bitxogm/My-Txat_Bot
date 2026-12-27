@@ -117,13 +117,15 @@ class Turn:
 @dataclass(frozen=True, slots=True)
 class FittedHistory:
     """What fit_history sends, and what it had to leave out (to log it and tell the model).
-    `summarized_turns` go as a summary, and don't count as dropped."""
+    `summarized_turns` go as a summary, and don't count as dropped. `history_room` are the tokens
+    the earlier turns had, summary included."""
 
     messages: list[ChatMessage]
     dropped_turns: int
     dropped_images: int
     omitted_files: int
     summarized_turns: int = 0
+    history_room: int = 0
 
 
 def _variants(turn: Turn) -> list[tuple[ChatMessage, int, int]]:
@@ -139,6 +141,11 @@ def _variants(turn: Turn) -> list[tuple[ChatMessage, int, int]]:
         stub = format_attachments_for_model(turn.files, turn.text, max_chars_per_file=0)
         options.append((ChatMessage(role="user", content=stub), len(turn.images), text_files))
     return options
+
+
+def turn_tokens(turn: Turn) -> int:
+    """Tokens of an earlier turn sent whole, with its images and files."""
+    return message_tokens(_variants(turn)[0][0])
 
 
 def _current_message(turn: Turn, room: int) -> ChatMessage:
@@ -272,4 +279,5 @@ def fit_history(
         dropped_images=dropped_images,
         omitted_files=omitted_files,
         summarized_turns=covered,
+        history_room=room,
     )

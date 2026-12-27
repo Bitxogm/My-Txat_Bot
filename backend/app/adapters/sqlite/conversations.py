@@ -11,6 +11,7 @@ from app.domain.chat import Role
 from app.domain.conversation import (
     Conversation,
     Generation,
+    HistoryUse,
     MessageStatus,
     PersonalitySnapshot,
     StoredMessage,
@@ -104,6 +105,19 @@ def rag_chunks_from_json(value: str | None) -> tuple[RagChunk, ...] | None:
     )
 
 
+def _history_to_json(history: HistoryUse | None) -> str | None:
+    if history is None:
+        return None
+    return json.dumps({"summarized": history.summarized, "dropped": history.dropped})
+
+
+def _history_from_json(value: str | None) -> HistoryUse | None:
+    if value is None:
+        return None
+    data = json.loads(value)
+    return HistoryUse(summarized=int(data["summarized"]), dropped=int(data["dropped"]))
+
+
 def _message(row: aiosqlite.Row) -> StoredMessage:
     return StoredMessage(
         id=row["id"],
@@ -119,6 +133,7 @@ def _message(row: aiosqlite.Row) -> StoredMessage:
                 base_prompt_version=row["base_prompt_version"] or "",
                 memories=memories_from_json(row["memories"]),
                 rag_chunks=rag_chunks_from_json(row["rag_chunks"]),
+                history=_history_from_json(row["context"]),
             )
             if row["model"]
             else None
@@ -275,8 +290,8 @@ class SqliteConversationRepository:
         gen = generation
         cursor = await self._db.execute(
             "INSERT INTO messages (conversation_id, role, content, status, created_at,"
-            " model, provider, base_prompt_version, memories, rag_chunks)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " model, provider, base_prompt_version, memories, rag_chunks, context)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 conversation_id,
                 role,
@@ -288,6 +303,7 @@ class SqliteConversationRepository:
                 gen.base_prompt_version if gen else None,
                 memories_to_json(gen.memories) if gen else None,
                 rag_chunks_to_json(gen.rag_chunks) if gen else None,
+                _history_to_json(gen.history) if gen else None,
             ),
         )
         await self._db.execute(

@@ -19,11 +19,14 @@ from app.api.dependencies import (
     get_conversation_repository,
     get_feedback_repository,
     get_file_storage,
+    get_history_summaries,
     get_llm_provider,
     get_memory_repository,
     get_osint_source_repository,
     get_personality_repository,
     get_rag,
+    get_summarizer,
+    reply_in_progress,
     schedule_corrections_sync,
 )
 from app.api.generation import context_for
@@ -51,12 +54,14 @@ from app.domain.conversation import (
     TITLE_MAX_CHARS,
     Conversation,
     Generation,
+    HistoryUse,
     MessageStatus,
     PersonalitySnapshot,
     StoredMessage,
     title_from_message,
 )
 from app.domain.feedback import Feedback, FeedbackReason, Rating
+from app.domain.history_summary import SummaryPart, format_parts, to_parts
 from app.domain.memory import MemorySnapshot, format_memory_block, sent_memories
 from app.domain.osint import format_osint_catalog, needs_osint_catalog
 from app.domain.personality import DEFAULT_PERSONALITY_ID, Personality
@@ -69,6 +74,9 @@ from app.domain.rag import (
     allowed,
     format_fragments_block,
 )
+from app.domain.summary_prompt import SUMMARY_PROMPT_VERSION
+from app.history.summaries import HistorySummaries
+from app.history.summarizer import HistorySummarizer, SummaryJob, is_history
 from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.feedback import FeedbackRepository
@@ -174,6 +182,18 @@ class RagSourceOut(BaseModel):
         )
 
 
+class HistoryUseOut(BaseModel):
+    """What a reply wasn't sent whole: how many of the oldest messages went summarised, and how
+    many didn't go at all (ADR-030)."""
+
+    summarized: int
+    dropped: int
+
+    @classmethod
+    def of(cls, h: HistoryUse | None) -> "HistoryUseOut | None":
+        return cls(summarized=h.summarized, dropped=h.dropped) if h else None
+
+
 class MessageOut(BaseModel):
     id: int
     role: Role
@@ -184,6 +204,8 @@ class MessageOut(BaseModel):
     feedback: MessageFeedback | None = None
     # The RAG fragments the reply was sent; None for user messages and older replies.
     sources: list["RagSourceOut"] | None = None
+    # None if it was sent the whole history, for user messages and for older replies.
+    context: HistoryUseOut | None = None
 
     @classmethod
     def of(
@@ -201,6 +223,7 @@ class MessageOut(BaseModel):
             status=m.status,
             created_at=m.created_at,
             feedback=MessageFeedback.of(feedback) if feedback else None,
+            context=HistoryUseOut.of(m.generation.history) if m.generation else None,
             sources=(
                 [RagSourceOut.of(c, rag_sources) for c in m.generation.rag_chunks]
                 if m.generation and m.generation.rag_chunks is not None
@@ -263,6 +286,10 @@ class SendMessage(BaseModel):
 
 
 Attachments = Annotated[AttachmentRepository, Depends(get_attachment_repository)]
+
+
+# Far above what a part can take: the view shows them whole.
+SUMMARY_VIEW_MAX_CHARS = 100_000
 
 
 def _by_message(attachments: list[Attachment]) -> dict[int, list[Attachment]]:
@@ -393,8 +420,11 @@ async def delete_conversation(
     repo: Repo,
     attachments: Attachments,
     storage: Annotated[FileStorage, Depends(get_file_storage)],
+    summarizer: Annotated[HistorySummarizer | None, Depends(get_summarizer)],
 ) -> None:
     """Delete it with its messages, ratings and files (also on disk)."""
+    if summarizer is not None:
+        await summarizer.cancel(conversation_id)  # its text stops going to the model
     # The rows go with the conversation (ON DELETE CASCADE); the files on disk are removed here.
     keys = await attachments.storage_keys(conversation_id)
     if not await repo.delete(conversation_id):
@@ -407,10 +437,89 @@ async def delete_conversation(
             logger.warning("Could not delete an attachment file: %s", type(exc).__name__)
 
 
+class SummaryPartOut(BaseModel):
+    """A run of old messages as the model gets it. The text is plain: it may quote anything that
+    was pasted in the conversation."""
+
+    first_message_id: int
+    last_message_id: int
+    messages: int
+    text: str
+    model: str
+    created_at: datetime
+
+
+class SummaryOut(BaseModel):
+    # Whether HISTORY_SUMMARY is on: with it off the parts are kept, but not sent.
+    enabled: bool
+    parts: list[SummaryPartOut]
+
+
+@router.get("/{conversation_id}/summary")
+async def get_summary(
+    conversation_id: ConversationId,
+    repo: Repo,
+    summaries: Annotated[HistorySummaries, Depends(get_history_summaries)],
+    feedback: Annotated[FeedbackRepository, Depends(get_feedback_repository)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> SummaryOut:
+    """The summary of its old messages as it is now, only what still matches them."""
+    await _require(repo, conversation_id)
+    messages = await repo.messages(conversation_id)
+    ids = [m.id for m in messages if is_history(m)]
+    parts: list[SummaryPartOut] = []
+    for summary in await summaries.valid(
+        conversation_id, messages, EffectiveVisibility(settings, feedback), SUMMARY_PROMPT_VERSION
+    ):
+        for part in to_parts([summary], ids):
+            parts.append(
+                SummaryPartOut(
+                    first_message_id=summary.content.first_message_id,
+                    last_message_id=summary.content.last_message_id,
+                    messages=part.end - part.start,
+                    text="\n".join(format_parts([part], SUMMARY_VIEW_MAX_CHARS)),
+                    model=summary.content.model,
+                    created_at=summary.created_at,
+                )
+            )
+    return SummaryOut(enabled=settings.history_summary, parts=parts)
+
+
+@router.delete("/{conversation_id}/summary", status_code=204)
+async def delete_summary(
+    conversation_id: ConversationId,
+    repo: Repo,
+    summaries: Annotated[HistorySummaries, Depends(get_history_summaries)],
+    summarizer: Annotated[HistorySummarizer | None, Depends(get_summarizer)],
+) -> None:
+    """Discard the summary; the messages stay. It is written again after a later reply."""
+    await _require(repo, conversation_id)
+    if summarizer is not None:
+        await summarizer.cancel(conversation_id)
+    await summaries.discard(conversation_id)
+
+
+async def _summary_parts(
+    summaries: HistorySummaries,
+    conversation_id: str,
+    messages: list[StoredMessage],
+    effective: EffectiveVisibility,
+) -> list[SummaryPart]:
+    """The summaries as parts of the history that is sent. Any error is the same as having none:
+    the history is trimmed as always."""
+    try:
+        valid = await summaries.valid(conversation_id, messages, effective, SUMMARY_PROMPT_VERSION)
+    except Exception as exc:
+        logger.warning("Could not read the history summaries: %s", type(exc).__name__)
+        return []
+    return to_parts(valid, [m.id for m in messages if is_history(m)])
+
+
 @router.post(
     "/{conversation_id}/messages",
     response_class=StreamingResponse,
     responses={200: {"content": {"text/event-stream": {}}}},
+    dependencies=[Depends(reply_in_progress)],
 )
 async def send_message(
     conversation_id: ConversationId,
@@ -425,6 +534,8 @@ async def send_message(
     app_settings: Annotated[AppSettingsRepository, Depends(get_app_settings_repository)],
     feedback: Annotated[FeedbackRepository, Depends(get_feedback_repository)],
     rag: Annotated[RagRuntime | None, Depends(get_rag)],
+    summaries: Annotated[HistorySummaries, Depends(get_history_summaries)],
+    summarizer: Annotated[HistorySummarizer | None, Depends(get_summarizer)],
 ) -> StreamingResponse:
     """Save the user message, stream the reply (same SSE events as /api/chat) and save it.
 
@@ -484,7 +595,7 @@ async def send_message(
 
     # File contents go inside the user's message as delimited DATA, never in the system prompt.
     by_message = _by_message(await attachments.list_for_conversation(conversation_id))
-    earlier = [m for m in previous if m.status != "error" and m.content.strip()]
+    earlier = [m for m in previous if is_history(m)]
     # Images travel as images, only to a vision model, and only the newest few (each costs
     # hundreds of tokens and GPU time on every turn); older ones keep just their name.
     images = [
@@ -512,8 +623,9 @@ async def send_message(
     # that may not see them, even as history. Worked out again on every request.
     replies = [m for m in earlier if m.role == "assistant"]
     hidden: set[int] = set()
+    effective = EffectiveVisibility(settings, feedback)
     if level != "local":
-        visibilities = await EffectiveVisibility(settings, feedback).replies(
+        visibilities = await effective.replies(
             ReplyUse(m.generation.model, m.generation.rag_chunks)
             if m.generation
             else ReplyUse(None, None)
@@ -525,6 +637,11 @@ async def send_message(
         text = PRIVATE_REPLY_OMITTED if m.id in hidden else m.content
         turns.append(Turn(role=m.role, text=text, files=files, images=await images_of(files)))
     sending_images = await images_of(sending)
+    # Only a local model gets summaries, whatever they cover: to a cloud one they would take old
+    # messages that trimming keeps at home (ADR-030).
+    parts: list[SummaryPart] = []
+    if summarizer is not None and not remote:
+        parts = await _summary_parts(summaries, conversation_id, previous, effective)
     # Shaped to the model's window BEFORE anything is stored: a message that can't fit is
     # refused (400 CONTEXT_TOO_LONG) instead of failing at the model. Fragments go before the
     # history; if even the message doesn't fit with them, the least relevant go first.
@@ -536,16 +653,23 @@ async def send_message(
             images=sending_images,
         )
         try:
-            fitted = fit_history(system_prompt, turns, current, budget)
+            fitted = fit_history(system_prompt, turns, current, budget, parts)
             break
         except ContextTooLongError:
             if not chunks:
                 raise
             chunks = chunks[:-1]
-    if fitted.dropped_turns or fitted.dropped_images or fitted.omitted_files:
+    if (
+        fitted.dropped_turns
+        or fitted.summarized_turns
+        or fitted.dropped_images
+        or fitted.omitted_files
+    ):
         logger.info(
-            "History fitted to %d tokens: %d turns dropped, %d images and %d files left out",
+            "History fitted to %d tokens: %d turns summarised, %d dropped, %d images and %d files"
+            " left out",
             budget,
+            fitted.summarized_turns,
             fitted.dropped_turns,
             fitted.dropped_images,
             fitted.omitted_files,
@@ -578,10 +702,20 @@ async def send_message(
         # The same list that went into the prompt, not one read again later.
         memories=tuple(injected),
         rag_chunks=tuple(replace(c, text="") for c in chunks),
+        history=(
+            HistoryUse(fitted.summarized_turns, fitted.dropped_turns)
+            if fitted.summarized_turns or fitted.dropped_turns
+            else None
+        ),
     )
 
     async def save_reply(content: str, status: MessageStatus) -> int:
         saved = await repo.add_message(conversation_id, "assistant", content, status, generation)
+        if summarizer is not None and not remote and status != "error":
+            # It starts once this reply has been sent whole.
+            summarizer.schedule(
+                SummaryJob(conversation_id, model, params, budget, fitted.history_room)
+            )
         return saved.id
 
     async def undo_turn() -> None:
@@ -598,6 +732,7 @@ async def send_message(
         params=params,
         on_early_error=undo_turn,
         sources=[RagSourceOut.of(c, settings.rag_sources_by_name).model_dump() for c in chunks],
+        history=used.model_dump() if (used := HistoryUseOut.of(generation.history)) else None,
     )
     # Only once the model has started answering does the conversation take its model and title.
     await repo.update(

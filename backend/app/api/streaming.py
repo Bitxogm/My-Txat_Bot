@@ -48,6 +48,7 @@ async def stream_reply(
     params: GenerationParams | None = None,
     on_early_error: Callable[[], Awaitable[None]] | None = None,
     sources: list[dict[str, Any]] | None = None,
+    history: dict[str, int] | None = None,
 ) -> StreamingResponse:
     """Stream a model reply as SSE: `token`* then `done`, or `error`.
 
@@ -56,6 +57,7 @@ async def stream_reply(
     the first token, `on_early_error` (if given) runs instead of `on_finish("", "error")`, so
     the caller can undo the turn. With `sources` (the RAG fragments sent, docs/specs/rag.md), a
     `sources` event goes first, so the client can link the [n] citations while they stream.
+    `history` (messages summarised or left out) goes in `done` as `context`.
     """
     chunks = aiter(llm.stream_chat(model, messages, params))
     # Pull the first chunk here so early failures become a normal HTTP error response.
@@ -86,6 +88,7 @@ async def stream_reply(
             done: dict[str, Any] = {"model": model}
             if message_id is not None:
                 done["message_id"] = message_id
+                done["context"] = history
             yield sse("done", done)
         except AppError as exc:
             status = "error"

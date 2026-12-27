@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime, timedelta
 
 import aiosqlite
@@ -447,7 +448,7 @@ async def last_reply(client: httpx.AsyncClient, model: str, fake_llm: FakeLLMPro
         f"/api/conversations/{created.json()['id']}/messages", json={"content": "hola"}
     )
     assert response.status_code == 200
-    return int(response.text.split('"message_id": ')[1].split("}")[0])
+    return int(re.findall(r'"message_id": (\d+)', response.text)[-1])
 
 
 async def test_each_reply_keeps_the_memories_it_was_given_and_its_rating_copies_them(
