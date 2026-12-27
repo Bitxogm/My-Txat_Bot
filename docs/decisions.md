@@ -285,7 +285,7 @@ Estado: aceptado (spec `docs/specs/rag-sources.md`; implementado en #103-#108 y 
   - Toda vía de salida futura (búsqueda web en la 4.4, memoria propuesta por el modelo) respeta el mismo nivel.
 
 ## ADR-030: El historial antiguo se resume como dato derivado
-Estado: propuesta (spec `docs/specs/history-summary.md`, revisada por seguridad-web, pendiente de aprobar).
+Estado: aceptada (spec `docs/specs/history-summary.md`, revisada por seguridad-web); sin implementar todavía.
 - **Contexto**: con 8192 tokens, el recorte de ADR-018 quita los mensajes más antiguos y el modelo pierde la IP, la versión o el hallazgo del principio, justo lo que hace falta en un lab largo. Subir el contexto cuesta VRAM en una GPU de 12 GB, y un modelo de 9B altera datos exactos al resumir.
 - **Decisión**:
   - **Los originales no se tocan.** El resumen es un derivado por tramos, con la huella de los mensajes que cubre. Se invalida si cambian o se borran (huella y *trigger*) y se regenera de los originales.

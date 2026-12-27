@@ -1,6 +1,6 @@
 # Spec: compactar el historial resumiendo (4.5)
 
-Estado: borrador (revisado por seguridad-web)
+Estado: aprobada (2026-12-27)
 
 ## Objetivo
 
@@ -169,7 +169,7 @@ null` en cada mensaje y en el evento `done`.
 
 ## Datos (SQL propuesto, migración v10)
 
-Para revisar ahora: no se aplica nada hasta aprobar la spec.
+Se añade en la PR 2.
 
 ```sql
 CREATE TABLE conversation_summaries (
@@ -265,9 +265,9 @@ Si no se cumplen, `HISTORY_SUMMARY` se queda en `false` y te lo cuento antes de 
 - API: `GET` y `DELETE …/summary` sin sesión dan 401.
 - Sin resumen, `fit_history` devuelve exactamente lo mismo que ahora.
 
-## Decisiones para aprobar
+## Decisiones de la spec
 
-Lo ya decidido por Void está recogido arriba. Esto es lo que añade la spec y hay que confirmar:
+Aprobadas por Void el 2026-12-27, además de las que ya dio al pedirla:
 
 1. **Solo modelos locales en esta versión.** Con uno de la nube, el chat recorta como hoy. Sin esto, resumir
    sacaría mensajes que hoy no salen, y gastaría cuota del proveedor.
