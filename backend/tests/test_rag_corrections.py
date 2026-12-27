@@ -21,6 +21,7 @@ from app.rag.corrections import (
 )
 from app.rag.indexing import IndexReport
 from tests.conftest import FakeLLMProvider
+from tests.rag_disk import on_disk
 from tests.test_feedback_api import ask, conversation, rate
 from tests.test_rag_indexing import FakeEmbedder
 
@@ -67,9 +68,8 @@ async def test_a_correction_is_indexed_without_its_text(
     assert embedder.embedded == ["Corrección"]
     [hit] = await index.search([CORRECTIONS], embedder.model, [1.0, 0.0], limit=5)
     assert (hit.path, hit.text, hit.visibility, hit.heading) == (str(reply), "", "private", "")
-    on_disk = b"".join(p.read_bytes() for p in (tmp_path / "chroma").rglob("*") if p.is_file())
-    assert b"MARCADORPRIVADO" not in on_disk
-    assert b"versiones con nmap" not in on_disk
+    assert on_disk(tmp_path / "chroma", "MARCADORPRIVADO") == []
+    assert on_disk(tmp_path / "chroma", "versiones con nmap") == []
 
 
 async def test_changes_and_removals_follow_the_database(
