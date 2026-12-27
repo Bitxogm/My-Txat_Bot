@@ -32,7 +32,7 @@ _PASTED_MIN_LINES = 3
 _LONG_LINE = 400
 # Starts of a log or terminal line, even alone in a message: timestamp, prompt, address, tag.
 _OUTPUT_LINE = re.compile(
-    r"\s*(?:\[|[$#>]\s|<|\d{4}-\d\d-\d\d|\d\d:\d\d:\d\d|[A-Z][a-z]{2}\s+\d{1,2}\s\d\d:"
+    r"\s*(?:\[|[$#]\s|[<>]|\d{1,5}/(?:tcp|udp)\s|\d{4}-\d\d-\d\d|\d\d:\d\d:\d\d|[A-Z][a-z]{2}\s+\d{1,2}\s\d\d:"
     r"|\d{1,3}(?:\.\d{1,3}){3}\s+-|[\w.-]{1,32}@[\w.-]{1,64}[:\s]|[└┌{]|\d{1,2}/[A-Z][a-z]{2}/\d{4}"
     r"|[\w./-]{1,64}\[\d{1,10}\]:|[a-z]{2,8}\d{1,3}:\s|[\w.-]{1,32}=)"
 )

@@ -105,6 +105,8 @@ def test_origin_of_each_datum() -> None:
         "la máquina es 10.10.99.99\nGET /\nGET /admin\nGET /x",
         "la máquina es 10.10.99.99\n\nGET /\n\nGET /admin",
         "10.10.99.99 - - [27/Dec/2026] GET /",
+        ">el objetivo es 10.10.99.99",
+        "445/tcp open microsoft-ds en 10.10.99.99",
         "root@srv:~# ping 10.10.99.99",
         "2026-12-27 la máquina es 10.10.99.99",
         "la máquina es 10.10.99.99 " + "x" * 400,

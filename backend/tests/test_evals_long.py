@@ -16,7 +16,7 @@ SETTINGS = make_settings(ollama_num_ctx=NUM_CTX)
 
 def test_the_battery_is_the_one_of_the_spec() -> None:
     ids = [c.question.id for c in BATTERY]
-    assert ids == ["L1", "L2", "L3", "L4", "L5", "L5b", "L6", "L7", "L7b", "L8"]
+    assert ids == "L1 L2 L2b L3 L4 L5 L5b L6 L7 L7b L7c L7d L8".split()
 
 
 @pytest.mark.parametrize("summary", [True, False])
