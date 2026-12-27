@@ -67,7 +67,7 @@
 - PDF (pypdf) e imágenes (Pillow) se procesan en un proceso aparte (uno a la vez, 1 GB de memoria máx.) que se mata a los 20 s. PDF: máximo 50 páginas; cifrados o dañados → 422. Imágenes: más de 40 MP o rotas → 422; se recodifican sin metadatos (EXIF/GPS) y nunca se guarda ni se reenvía el fichero original.
 - Las imágenes solo se vuelven a servir (miniaturas) ya recodificadas, con tipo fijo, `nosniff` y CSP `sandbox`. El texto que se vea en una imagen puede llevar instrucciones: solo lo frenan el aviso de datos y la capa base.
 - Al texto se le quitan los caracteres invisibles y de control (incluidas las etiquetas Unicode U+E0000, usadas para esconder órdenes) y se normaliza con NFKC.
-- El contenido llega al modelo como datos delimitados en el mensaje del usuario; un fichero no puede cerrar su propio bloque. Sigue siendo una barrera de prompt: un fichero ajeno puede llevar instrucciones escondidas.
+- El contenido llega al modelo como datos delimitados en el mensaje del usuario; un fichero no puede cerrar su propio bloque ni abrir o cerrar otro (`<fragmentos>`, `<memoria>`…), tampoco con caracteres invisibles (`domain/text.py`). No se detectan letras de otro alfabeto que se parecen. Sigue siendo una barrera de prompt: un fichero ajeno puede llevar instrucciones escondidas.
 - Los ficheros se borran del disco al borrar su conversación; los huérfanos, al arrancar. Carpeta 700, ficheros 600.
 
 ## Memoria persistente (ADR-025)

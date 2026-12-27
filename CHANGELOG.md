@@ -7,6 +7,12 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+### Seguridad
+- Un fichero adjunto o un fragmento ya no puede cerrar ni abrir los bloques de otros (`<fragmentos>`, `<memoria>`…), tampoco con caracteres invisibles o de ancho completo (#114).
+
+### Interno
+- Primera parte de la 4.5: datos exactos de la conversación copiados por código, con su origen, y recorte del historial que admite resúmenes. Todavía no se genera ninguno (#114).
+
 ### Documentación
 - Spec de la 4.5 (`docs/specs/history-summary.md`) y ADR-030: resumir el historial antiguo en lugar de descartarlo, con los datos exactos copiados por código y la visibilidad heredada, revisada por seguridad-web (#113).
 

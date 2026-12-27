@@ -39,12 +39,12 @@ from app.domain.attachment import (
     PDF_MAX_PAGES,
     Attachment,
     AttachmentKind,
-    clean_text,
     clip,
     decode_text,
     detect_kind,
     sanitize_filename,
 )
+from app.domain.text import clean_text
 from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.file_storage import FileStorage
