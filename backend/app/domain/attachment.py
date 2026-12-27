@@ -216,12 +216,11 @@ def format_attachments_for_model(
                 ' contenido="omitido por espacio"/>'
             )
             continue
-        text, cut = clip(clean_text(attachment.text), max_chars_per_file)
+        text, cut = clip(neutralize_tags(clean_text(attachment.text)), max_chars_per_file)
         truncated = cut or attachment.truncated
-        body = neutralize_tags(text)
         blocks.append(
             f'<fichero nombre="{attachment.filename}" tipo="{attachment.kind}"'
-            f' recortado="{"sí" if truncated else "no"}">\n{body}\n</fichero>'
+            f' recortado="{"sí" if truncated else "no"}">\n{text}\n</fichero>'
         )
     blocks.append(user_text)
     return "\n\n".join(blocks)

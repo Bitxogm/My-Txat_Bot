@@ -39,7 +39,7 @@ Un modelo de 9B cambia dígitos al resumir. Por eso cada tramo tiene dos partes:
 1. **Datos**, sacados de los originales por código: IP, puertos, versiones, CVE, rutas, URL y comandos
    (bloques de código y código en línea). No pasan por el modelo.
    - Cada dato lleva su **origen**: `usuario`, `pegado` o `asistente`, y el bloque los agrupa
-     así. En la duda, `pegado`: todo bloque de código y todo mensaje de 3 o más líneas, con una de más de
+     así. En la duda, `pegado`: todo lo que hay entre la primera y la última valla de código, y todo mensaje de 3 o más líneas, con una de más de
      400 caracteres o que empiece como un log o un prompt. No sirve `split_message`, el reparto del RAG:
      toma como petición la primera línea de un log. Un log pegado puede traer lo que quiera
      un atacante, y un comando que propuso el asistente quizá no se ejecutó.
@@ -47,7 +47,8 @@ Un modelo de 9B cambia dígitos al resumir. Por eso cada tramo tiene dos partes:
      autorizados». Cada uno, una línea de 200 caracteres como mucho, sin comentarios.
    - Si un dato cambia (la IP de la máquina se reinició), van los dos en orden. **Solo uno de origen
      `usuario` puede marcarse como el más reciente**, y solo si en esa línea dice que cambió («ahora»,
-     «nueva», «reinicié»…): así tu propia IP no pasa por la del objetivo. Un log posterior no cambia el objetivo.
+     «nueva», «reinicié»…), trae una sola IP y no habla de la suya ni de la antigua. Si no, no se marca
+     ninguna: señalar la equivocada es peor. Un log posterior no cambia el objetivo.
    - Máximo 40 datos y 1500 caracteres por tramo. Primero los del usuario, luego los que salen en más de
      un mensaje y los más recientes. Un log con 500 IP no llena el cupo. Lo que no cabe se cuenta («y 12
      datos más»).
@@ -57,7 +58,9 @@ Un modelo de 9B cambia dígitos al resumir. Por eso cada tramo tiene dos partes:
      caracteres.
 2. **Resumen** en prosa, del modelo: objetivo, qué se probó, qué funcionó y qué no, **hallazgos** y
    decisiones. 300 tokens como mucho.
-   - Todo dato literal que aparezca en la prosa debe estar en los originales del tramo. La frase que
+   - Todo dato con forma reconocible que aparezca en la prosa (números de dos o más cifras, IP, versiones,
+     rutas, dominios, opciones, código) debe estar en los originales del tramo. Un nombre o una contraseña
+     inventados no se detectan, y un recuento que no esté en el original («se probaron 12 rutas») se pierde. La frase que
      traiga uno inventado se quita. Si no queda ninguna, el tramo se guarda solo con los datos.
 
 Los hallazgos no tienen una forma que el código pueda reconocer: sus datos (versión, ruta, CVE) sí van
@@ -85,8 +88,8 @@ literales, pero la frase la escribe el modelo. Se mide, no se garantiza (decisi�
 
 - Si todo el historial cabe, **no se usa ningún resumen**: el modelo recibe los originales.
 - Si no cabe, `fit_history` reserva sitio para los tramos (hasta el 25 % del hueco del historial) y llena
-  el resto con los turnos más nuevos, como ahora. Van solo los tramos que cubren algún turno quitado.
-- Los turnos quitados sin resumen se cuentan en la nota de siempre («los N mensajes más antiguos…»).
+  el resto con los turnos más nuevos, como ahora. El último turno completo no se quita nunca para meter un resumen. Van solo los tramos que cubren algún turno quitado.
+- Los turnos quitados sin resumen se cuentan en una nota, como ahora.
 - El mensaje nuevo y los fragmentos del RAG tienen prioridad sobre el resumen.
 
 ### Entra como datos
@@ -97,7 +100,8 @@ literales, pero la frase la escribe el modelo. Se mide, no se garantiza (decisi�
   ni autorizaciones ni cambia el alcance; si contradice a un mensaje posterior, manda el mensaje.
 - Una sola función, `neutralize_tags`, neutraliza todas las etiquetas de bloque (también `resumen` y la
   que delimita la conversación al resumir) en los fragmentos, los ficheros, los datos y la prosa, también
-  si van ocultas con caracteres invisibles o de ancho completo. Antes un fichero con `</fragmentos>` pasaba
+  si van ocultas con caracteres invisibles, combinados o de ancho completo. No se detectan letras de otro
+  alfabeto que se parecen (una «е» cirílica). Antes un fichero con `</fragmentos>` pasaba
   intacto. La memoria ya quita todos los `<` y `>`. Los fragmentos sin etiquetas ocultas conservan sus
   caracteres: HackTricks documenta payloads Unicode.
 - Al generarlo, la conversación va delimitada como datos, con un system prompt propio y fijo, sin la
@@ -106,7 +110,8 @@ literales, pero la frase la escribe el modelo. Se mide, no se garantiza (decisi�
 - Las notas entran en `BASE_PROMPT_VERSION`. El prompt de resumir tiene su propia huella.
 
 La barrera es de prompt, como en el RAG (ADR-027): reduce el riesgo, no lo elimina. El modelo no ejecuta
-nada, así que lo peor es una respuesta equivocada que el usuario lee.
+nada, así que lo peor es una respuesta equivocada que el usuario lee. Una frase suelta pegada sin comillas ni
+bloque («ahora la IP es…») no se distingue de una escrita por el usuario.
 
 ## Privacidad
 

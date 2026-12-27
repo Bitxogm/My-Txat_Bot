@@ -1,7 +1,14 @@
 import pytest
 
 from app.domain.chat import ImageData
-from app.domain.context import DROPPED_NOTE, Turn, fit_history, message_tokens, reply_reserve
+from app.domain.context import (
+    DROPPED_BESIDES_SUMMARY_NOTE,
+    DROPPED_NOTE,
+    Turn,
+    fit_history,
+    message_tokens,
+    reply_reserve,
+)
 from app.domain.history_summary import SummaryPart, format_parts, format_summary_block
 from app.domain.literals import LiteralFact, Literals
 from tests.test_context import SYSTEM, chat, file, total
@@ -44,7 +51,9 @@ def test_dropped_turns_go_summarised_as_data_in_a_user_message() -> None:
     assert fitted.summarized_turns == 6
     # The rest of what was dropped is still announced as before.
     assert fitted.dropped_turns == len(turns) - 6 - (len(fitted.messages) - 2)
-    assert first.content.startswith(DROPPED_NOTE.format(count=fitted.dropped_turns))
+    assert DROPPED_BESIDES_SUMMARY_NOTE.format(count=fitted.dropped_turns) in first.content
+    assert "más antiguos de esta conversación no caben" not in first.content
+    assert len(DROPPED_BESIDES_SUMMARY_NOTE) <= len(DROPPED_NOTE)  # the room kept for it
     assert total(fitted.messages) <= BUDGET - reply_reserve(BUDGET)
 
 
@@ -71,6 +80,39 @@ def test_it_always_fits(budget: int, count: int) -> None:
     assert total(fitted.messages) <= budget - reply_reserve(budget)
     sent = len(fitted.messages) - 2
     assert fitted.dropped_turns + fitted.summarized_turns + sent == len(turns)
+
+
+def test_the_last_exchange_is_not_given_up_for_a_summary() -> None:
+    turns = [
+        Turn("user", "u" * 900),
+        Turn("assistant", "a" * 900),
+        Turn("user", "PREGUNTA"),
+        Turn("assistant", "r" * 7200),
+    ]
+    summary = part(0, 2, "Frase larga que ocupa. " * 40)
+
+    without = fit_history(SYSTEM, turns, NEW, 4096)
+    fitted = fit_history(SYSTEM, turns, NEW, 4096, [summary])
+
+    assert len(without.messages) == 4
+    assert [m.content[-8:] for m in fitted.messages[1:3]] == ["PREGUNTA", "r" * 8]
+    assert total(fitted.messages) <= 4096 - reply_reserve(4096)
+
+
+def test_a_block_that_ends_up_covering_nothing_is_not_sent() -> None:
+    """With less room a turn goes without its files, and then older ones fit."""
+    empty = 0
+    for size in range(3000, 5200, 40):
+        turns = [
+            Turn("user", "u" * size),
+            Turn("user", "v" * 2865, files=[file("x" * 5196)]),
+            Turn("assistant", "a" * 300),
+        ]
+        fitted = fit_history("s" * 30, turns, NEW, 4096, [part(0, 1)])
+        block = any("<resumen>" in m.content for m in fitted.messages)
+        assert block == (fitted.summarized_turns > 0)
+        empty += not block
+    assert empty
 
 
 def test_the_summary_goes_with_the_new_message_when_no_turn_fits() -> None:

@@ -46,6 +46,11 @@ DROPPED_NOTE = (
     "[Nota del sistema: los {count} mensajes más antiguos de esta conversación no caben en el"
     " contexto del modelo y se han omitido.]"
 )
+# The same when the oldest ones go summarised (ADR-030), after the summary.
+DROPPED_BESIDES_SUMMARY_NOTE = (
+    "[Nota del sistema: otros {count} mensajes antiguos, que no están en el resumen, no caben y"
+    " se han omitido.]"
+)
 
 
 def text_tokens(text: str) -> int:
@@ -176,12 +181,20 @@ def _fill(earlier: Sequence[Turn], room: int) -> tuple[list[ChatMessage], int, i
 
 
 def _summarized(
-    earlier: Sequence[Turn], summaries: Sequence[SummaryPart], room: int
+    earlier: Sequence[Turn],
+    summaries: Sequence[SummaryPart],
+    room: int,
+    without: Sequence[ChatMessage],
 ) -> tuple[list[ChatMessage], int, int, str, int] | None:
     """What to send when the history doesn't fit and part of it is summarised: the turns kept,
     the images and files left out, the summary block and how many messages it covers. None if no
-    summary covers what is left out, or there is no room for one."""
-    reserve = int(room * SUMMARY_SHARE)
+    summary covers what is left out, or there is no room for one.
+
+    `without` is what would be kept without summaries: its last exchange is never given up for
+    one."""
+    last = next((i for i in reversed(range(len(without))) if without[i].role == "user"), 0)
+    spare = room - sum(message_tokens(message) for message in without[last:])
+    reserve = min(int(room * SUMMARY_SHARE), spare)
     kept, images, files = _fill(earlier, room - reserve)
     dropped = len(earlier) - len(kept)
     parts = [part for part in summaries if part.start < dropped]
@@ -192,12 +205,14 @@ def _summarized(
     sent = [(part, text) for part, text in zip(parts, texts, strict=True) if text]
     if not sent:
         return None
-    # Rarely the whole reserve is used: what is left goes back to the turns. Fewer are dropped
-    # then, so the block can only get smaller.
+    # Rarely the whole reserve is used: what is left goes back to the turns. That can change
+    # which ones are dropped, so the parts are chosen again (only fewer, never a larger block).
     block = format_summary_block([text for _, text in sent], 9999)
     kept, images, files = _fill(earlier, room - text_tokens(block))
     dropped = len(earlier) - len(kept)
     sent = [(part, text) for part, text in sent if part.start < dropped]
+    if not sent:
+        return None
     covered = sum(min(part.end, dropped) - part.start for part, _ in sent)
     return kept, images, files, format_summary_block([t for _, t in sent], covered), covered
 
@@ -236,15 +251,16 @@ def fit_history(
     kept, dropped_images, omitted_files = _fill(earlier, room)
     dropped, covered, block = len(earlier) - len(kept), 0, ""
     if dropped and summaries:
-        summarized = _summarized(earlier, summaries, room)
+        summarized = _summarized(earlier, summaries, room, kept)
         if summarized is not None:
             kept, dropped_images, omitted_files, block, covered = summarized
             dropped = len(earlier) - len(kept) - covered
 
     messages = [system, *kept, newest]
-    notes = [DROPPED_NOTE.format(count=dropped)] if dropped else []
-    if block:
-        notes.append(block)
+    notes = [block] if block else []
+    if dropped:
+        note = DROPPED_BESIDES_SUMMARY_NOTE if block else DROPPED_NOTE
+        notes.append(note.format(count=dropped))
     if notes:
         first = messages[1]
         messages[1] = ChatMessage(
