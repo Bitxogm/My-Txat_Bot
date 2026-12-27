@@ -16,6 +16,7 @@ from app.adapters.sqlite.feedback import SqliteFeedbackRepository
 from app.adapters.sqlite.memories import SqliteAppSettingsRepository, SqliteMemoryRepository
 from app.adapters.sqlite.osint_sources import SqliteOsintSourceRepository
 from app.adapters.sqlite.personalities import SqlitePersonalityRepository
+from app.adapters.sqlite.summaries import SqliteSummaryRepository
 from app.api.dependencies import get_llm_provider
 from app.core.auth import create_auth_service
 from app.core.config import Settings
@@ -24,6 +25,7 @@ from app.domain.builtin_osint_sources import BUILTIN_OSINT_SOURCES
 from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
 from app.domain.chat import ChatMessage, ModelInfo
 from app.domain.personality import GenerationParams
+from app.history.summaries import HistorySummaries
 from app.main import create_app
 
 
@@ -152,6 +154,9 @@ async def app(
     application.state.memories = SqliteMemoryRepository(db)
     application.state.app_settings = SqliteAppSettingsRepository(db)
     application.state.file_storage = LocalFileStorage(tmp_path / "uploads")
+    application.state.history_summaries = HistorySummaries(
+        SqliteSummaryRepository(db), repo, application.state.attachments
+    )
     return await with_auth(application, db)
 
 

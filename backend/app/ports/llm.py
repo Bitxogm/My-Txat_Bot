@@ -40,7 +40,7 @@ class LLMProvider(Protocol):
         Images on a message (ChatMessage.images) are only sent to models that support vision;
         callers check supports_vision first.
 
-        `params` (temperature, top_p, num_ctx) are applied when the backend supports them and
-        silently ignored when it doesn't; None values keep the model's defaults.
+        `params` (temperature, top_p, num_ctx, max_tokens, think) are applied when the backend
+        supports them and silently ignored when it doesn't; None values keep the model's defaults.
         """
         ...

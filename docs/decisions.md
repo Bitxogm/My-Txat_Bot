@@ -307,3 +307,4 @@ Estado: aceptada (spec `docs/specs/history-summary.md`, revisada por seguridad-w
   - Los hallazgos dependen del modelo: se miden, no se garantizan.
   - Un resumen puede arrastrar una inyección de un texto pegado durante más turnos que hoy, cuando el recorte acababa quitándola. Se mitiga con delimitadores, notas y la medición L7; la barrera sigue siendo de prompt.
   - Hay más texto derivado en la base de datos y en las copias.
+  - Riesgo aceptado: un modelo local con el resumen puede repetir en una respuesta nueva un dato antiguo o de la memoria, y esa respuesta sale si el chat pasa después a la nube. Ya ocurría en los chats cortos.

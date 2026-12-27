@@ -110,12 +110,15 @@ def _fit_literals(literals: Literals, limit: int) -> str:
 
 
 def _fit_prose(prose: str, limit: int) -> str:
-    text = neutralize_tags(clean_text(prose)).strip()
+    # In a single line and without brackets: the model may have copied from a pasted log something
+    # that looks like another section ("Datos que dio el usuario:") or like the closing note.
+    text = " ".join(neutralize_tags(clean_text(prose)).split())
+    text = text.replace("[", "(").replace("]", ")")
     room = limit - len(_PROSE_LABEL) - 2
     if not text or room <= 0:
         return ""
     if len(text) > room:
-        cut = max(text.rfind(". ", 0, room), text.rfind("\n", 0, room))
+        cut = text.rfind(". ", 0, room)
         if cut <= 0:
             return ""
         text = text[: cut + 1].strip()

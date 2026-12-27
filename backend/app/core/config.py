@@ -244,6 +244,9 @@ class Settings(BaseSettings):
     # Context window (tokens) for local models when the personality doesn't set num_ctx. Ollama's
     # own default (4096) fills up in two or three turns with an image or long answers.
     ollama_num_ctx: int = Field(default=8192, ge=2048, le=131072)
+    # Summarise the old messages that no longer fit instead of dropping them (ADR-030). Only with
+    # local models.
+    history_summary: bool = False
     default_model: str = ""
 
     # OpenAI-compatible providers (ADR-019): PROVIDERS=groq,lmstudio and, for each one,

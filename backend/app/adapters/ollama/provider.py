@@ -131,7 +131,7 @@ class OllamaProvider:
             "model": model,
             "messages": [_ollama_message(m) for m in messages],
             "stream": True,
-            "think": self._think,
+            "think": self._think if params is None or params.think is None else params.think,
         }
         if self._keep_alive is not None:
             payload["keep_alive"] = self._keep_alive
@@ -147,12 +147,15 @@ class OllamaProvider:
                     raise ModelNotFoundError(f"El modelo '{model}' no existe en Ollama")
                 if response.status_code != httpx.codes.OK:
                     await response.aread()
+                    overflow = _is_context_overflow(response.text)
+                    # Not its text: a server error may quote the conversation.
                     logger.warning(
-                        "Ollama answered %d on /api/chat: %.300s",
+                        "Ollama answered %d on /api/chat (%d characters, context overflow: %s)",
                         response.status_code,
-                        response.text,
+                        len(response.text),
+                        overflow,
                     )
-                    if _is_context_overflow(response.text):
+                    if overflow:
                         raise ContextTooLongError
                     raise ModelUnavailableError
                 async for line in response.aiter_lines():
@@ -160,7 +163,9 @@ class OllamaProvider:
                         continue
                     chunk = _parse_line(line)
                     if "error" in chunk:
-                        logger.warning("Ollama stream error: %s", chunk["error"])
+                        logger.warning(
+                            "Ollama stream error (%d characters)", len(str(chunk["error"]))
+                        )
                         raise ModelUnavailableError("El modelo falló al generar la respuesta")
                     content = chunk.get("message", {}).get("content", "")
                     if content:
@@ -196,7 +201,12 @@ def _ollama_options(params: GenerationParams | None) -> dict[str, float | int]:
     """Ollama takes sampling parameters under "options"; None keeps the model's default."""
     if params is None:
         return {}
-    options = {"temperature": params.temperature, "top_p": params.top_p, "num_ctx": params.num_ctx}
+    options = {
+        "temperature": params.temperature,
+        "top_p": params.top_p,
+        "num_ctx": params.num_ctx,
+        "num_predict": params.max_tokens,
+    }
     return {key: value for key, value in options.items() if value is not None}
 
 
@@ -237,7 +247,8 @@ def _parse_line(line: str) -> dict[str, Any]:
     try:
         parsed = json.loads(line)
     except json.JSONDecodeError as exc:
-        logger.warning("Invalid JSON line from Ollama: %.200s", line)
+        # Not the line: it may carry text of the conversation.
+        logger.warning("Invalid JSON line from Ollama (%d characters)", len(line))
         raise ModelUnavailableError("Respuesta no válida del servidor de modelos") from exc
     if not isinstance(parsed, dict):
         raise ModelUnavailableError("Respuesta no válida del servidor de modelos")

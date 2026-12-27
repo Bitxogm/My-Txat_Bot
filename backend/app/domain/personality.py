@@ -20,11 +20,17 @@ COPY_SUFFIX = " (copia)"
 
 @dataclass(frozen=True, slots=True)
 class GenerationParams:
-    """Sampling parameters; None means "use the model's default"."""
+    """Sampling parameters; None means "use the model's default".
+
+    `max_tokens` and `think` aren't part of a personality: only the backend's own requests (the
+    history summary) set them. `think=False` turns the reasoning off for that request.
+    """
 
     temperature: float | None = None
     top_p: float | None = None
     num_ctx: int | None = None
+    max_tokens: int | None = None
+    think: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

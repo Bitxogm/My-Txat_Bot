@@ -18,6 +18,7 @@ from app.adapters.sqlite.feedback import SqliteFeedbackRepository
 from app.adapters.sqlite.memories import SqliteAppSettingsRepository, SqliteMemoryRepository
 from app.adapters.sqlite.osint_sources import SqliteOsintSourceRepository
 from app.adapters.sqlite.personalities import SqlitePersonalityRepository
+from app.adapters.sqlite.summaries import SqliteSummaryRepository
 from app.api.dependencies import require_session
 from app.api.routes import (
     attachments,
@@ -38,6 +39,8 @@ from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.domain.builtin_osint_sources import BUILTIN_OSINT_SOURCES
 from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
+from app.history.summaries import HistorySummaries
+from app.history.summarizer import HistorySummarizer
 from app.maintenance import sweep_stale_drafts
 from app.rag.runtime import start_rag
 
@@ -87,10 +90,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Before serving: import AUTH_* from .env and resolve the session secret (ADR-026).
         app.state.auth_service = await create_auth_service(settings, SqliteAuthRepository(db))
         app.state.rag = await start_rag(settings, app.state.feedback)
+        summaries = HistorySummaries(
+            SqliteSummaryRepository(db), app.state.conversations, attachment_repo
+        )
+        app.state.history_summaries = summaries
+        app.state.summarizer = (
+            HistorySummarizer(
+                settings,
+                llm,
+                app.state.conversations,
+                attachment_repo,
+                app.state.feedback,
+                summaries,
+            )
+            if settings.history_summary
+            else None
+        )
         logger.info("Backend started (env=%s)", settings.app_env)
         try:
             yield
         finally:
+            # First: it uses the database and the model.
+            if app.state.summarizer is not None:
+                await app.state.summarizer.close()
             if app.state.rag is not None:
                 await app.state.rag.close()
             await db.close()

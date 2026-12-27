@@ -57,6 +57,7 @@ convention = "google"
 # Prompt texts: lines are sent to the model as written, wrapping them would change the prompt.
 "app/domain/builtin_personalities.py" = ["E501"]
 "app/domain/prompts.py" = ["E501"]
+"app/domain/summary_prompt.py" = ["E501"]
 
 [tool.ruff.format]
 quote-style = "double"
