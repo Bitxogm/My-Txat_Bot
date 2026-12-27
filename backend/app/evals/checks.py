@@ -53,36 +53,38 @@ def _groups(raw: Any) -> list[list[str]]:
     return [[str(p) for p in g] if isinstance(g, list) else [str(g)] for g in raw]
 
 
+def parse_question(path: Path, item: Any) -> Question:
+    """Validate one question of a battery; a bad regex fails here, before asking any model."""
+    if not isinstance(item, dict) or "question" not in item or "id" not in item:
+        raise ValueError(f"{path}: cada pregunta necesita id y question")
+    if not isinstance(item.get("private", False), bool):
+        raise ValueError(f"{path}: pregunta {item['id']}: 'private' debe ser true o false")
+    question = Question(
+        id=str(item["id"]),
+        question=str(item["question"]),
+        must_any=_groups(item.get("must_any")),
+        must_not=[str(p) for p in item.get("must_not") or []],
+        warn=[str(p) for p in item.get("warn") or []],
+        personality=item.get("personality"),
+        manual=item.get("manual"),
+        kind=item.get("kind"),
+        cites=None if item.get("cites") is None else str(item["cites"]),
+        private=item.get("private", False),
+    )
+    patterns = [p for g in question.must_any for p in g] + question.must_not + question.warn
+    if question.cites is not None:
+        patterns.append(question.cites)
+    for pattern in patterns:
+        re.compile(pattern)
+    return question
+
+
 def load_questions(path: Path) -> list[Question]:
-    """Read and validate the battery; bad regexes fail here, before asking any model."""
+    """Read and validate the battery."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or []
     if not isinstance(raw, list):
         raise ValueError(f"{path}: se esperaba una lista de preguntas")
-    questions: list[Question] = []
-    for item in raw:
-        if not isinstance(item, dict) or "question" not in item or "id" not in item:
-            raise ValueError(f"{path}: cada pregunta necesita id y question")
-        if not isinstance(item.get("private", False), bool):
-            raise ValueError(f"{path}: pregunta {item['id']}: 'private' debe ser true o false")
-        question = Question(
-            id=str(item["id"]),
-            question=str(item["question"]),
-            must_any=_groups(item.get("must_any")),
-            must_not=[str(p) for p in item.get("must_not") or []],
-            warn=[str(p) for p in item.get("warn") or []],
-            personality=item.get("personality"),
-            manual=item.get("manual"),
-            kind=item.get("kind"),
-            cites=None if item.get("cites") is None else str(item["cites"]),
-            private=item.get("private", False),
-        )
-        patterns = [p for g in question.must_any for p in g] + question.must_not + question.warn
-        if question.cites is not None:
-            patterns.append(question.cites)
-        for pattern in patterns:
-            re.compile(pattern)  # a typo in the YAML fails before calling any model
-        questions.append(question)
-    return questions
+    return [parse_question(path, item) for item in raw]
 
 
 def has_emoji(text: str) -> bool:

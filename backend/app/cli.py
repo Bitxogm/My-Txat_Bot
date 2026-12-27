@@ -8,6 +8,8 @@ uv run python -m app.cli dev-login       # local dev only: random password for t
                                          # user + quick-login card (frontend/.env.local)
 uv run python -m app.cli eval --models qwen3.5:9b groq/openai/gpt-oss-120b [--think on|off]
                                          # answer battery (evals/questions.yaml) -> evals/reports/
+uv run python -m app.cli eval --long --models qwen3.5:9b [--summary on|off]
+                                         # history summary: evals/long-conversations.yaml
 uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md
                                          # re-grade saved answers with the current checks
 uv run python -m app.cli rag-index [--source NOMBRE]
@@ -498,6 +500,82 @@ def run_evals(
     return 0 if len(runs) == len(models) else 1
 
 
+def run_long_evals(
+    models: list[str],
+    summary: bool,
+    passes: int,
+    personality: str | None,
+    out_dir: Path,
+    only: list[str] | None,
+    memory_file: Path | None,
+    conversations_file: Path = EVALS_DIR / "long-conversations.yaml",
+) -> int:
+    """Measure the history summary (docs/specs/history-summary.md): long fixed conversations
+    that ask at the end for something said at the beginning. Local models only, like summaries.
+    """
+    from datetime import datetime
+
+    from app.adapters.llm_factory import build_llm_provider
+    from app.domain.prompts import BASE_PROMPT_VERSION
+    from app.evals.long import (
+        NUM_CTX,
+        LongResult,
+        load_conversations,
+        render_long_report,
+        run_conversation,
+    )
+    from app.evals.memory import eval_memory_block
+    from app.evals.runner import report_path, resolve_personality
+
+    try:
+        memory = eval_memory_block(memory_file)
+        conversations = load_conversations(conversations_file)
+        resolve_personality(personality)
+    except (OSError, ValueError, KeyError) as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    if only:
+        conversations = [c for c in conversations if c.question.id in only]
+    settings = get_settings().model_copy(update={"ollama_num_ctx": NUM_CTX})
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    async def run() -> int:
+        llm, clients = build_llm_provider(settings, think=False)
+        try:
+            for model in models:
+                if not settings.is_local_model(model) or await llm.is_remote(model):
+                    sys.stderr.write(f"{model}: --long es solo para modelos locales disponibles\n")
+                    return 1
+                results: list[LongResult] = []
+                for conversation in conversations:
+                    result = await run_conversation(
+                        llm,
+                        model,
+                        conversation,
+                        settings,
+                        summary=summary,
+                        passes=passes,
+                        personality=personality,
+                        memory=memory,
+                    )
+                    results.append(result)
+                    states = result.invalid or ", ".join(p.status for p in result.passes)
+                    sys.stdout.write(f"{model} · {conversation.question.id}: {states}\n")
+                    sys.stdout.flush()
+                now = datetime.now()
+                path = report_path(out_dir, model, None, now, personality)
+                path = path.with_name(f"{path.stem}-long-{'on' if summary else 'off'}.md")
+                text = render_long_report(model, summary, results, now, BASE_PROMPT_VERSION)
+                path.write_text(text, encoding="utf-8")
+                sys.stdout.write(f"Informe: {path}\n")
+        finally:
+            for client in clients:
+                await client.aclose()
+        return 0
+
+    return asyncio.run(run())
+
+
 def list_models() -> int:
     """Models the eval can use, with their exact id (e.g. the one LM Studio gives a model)."""
     import asyncio
@@ -830,6 +908,18 @@ def main(argv: list[str] | None = None) -> int:
         default=EVALS_DIR / "rag-relevance.yaml",
         help="Etiquetas de fragmentos relevantes para las métricas del RAG",
     )
+    ev.add_argument(
+        "--long",
+        action="store_true",
+        help="Batería de conversaciones largas (evals/long-conversations.yaml), con --summary",
+    )
+    ev.add_argument(
+        "--summary",
+        choices=["on", "off"],
+        default="on",
+        help="Con --long: resumir el historial antiguo (def.) o recortarlo",
+    )
+    ev.add_argument("--passes", type=int, default=3, help="Con --long: veces que se pregunta")
     args = parser.parse_args(argv)
     if args.command == "eval" and args.list_models:
         return list_models()
@@ -838,6 +928,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "eval":
         if not args.models:
             parser.error("eval necesita --models, --recheck o --list-models")
+        if args.long:
+            return run_long_evals(
+                args.models,
+                args.summary == "on",
+                args.passes,
+                args.personality,
+                args.out,
+                args.only,
+                None if args.memory == "off" else args.memory_file,
+            )
         return run_evals(
             args.models,
             args.think,
