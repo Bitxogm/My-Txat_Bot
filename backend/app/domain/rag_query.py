@@ -20,6 +20,8 @@ MAX_TERMS = 32
 MAX_TERM_CHARS = 64
 
 _CVE = re.compile(r"^cve-\d{4}-\d+$")
+# WSTG-ATHZ-04, MASTG-TEST-0287, CVE-2011-2523. Three parts, so utf-8 or sha-256 aren't codes.
+_CODE = re.compile(r"[a-z]{2,10}(?:-[a-z0-9]{1,10}){1,3}-\d{2,8}")
 _INTERIOR = frozenset("-./_:")
 
 # Short lists: only words that would match almost every fragment of a technical source.
@@ -114,6 +116,18 @@ def is_anchor(term: str) -> bool:
         or any(c in _INTERIOR for c in term[1:-1])
         or bool(_CVE.fullmatch(term))
     )
+
+
+def is_code(term: str) -> bool:
+    """Whether an anchor is the code of a page, a test or a vulnerability.
+
+    Args:
+        term: An anchor (trimmed, lowercase).
+
+    Returns:
+        True for ``wstg-athz-04`` or ``cve-2011-2523``; False for ``2.3.4``, ``-p-`` or ``utf-8``.
+    """
+    return bool(_CODE.fullmatch(term))
 
 
 def _bounded(text: str) -> str:

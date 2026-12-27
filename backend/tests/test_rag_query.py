@@ -11,6 +11,7 @@ from app.domain.rag_query import (
     fts_match_expression,
     index_text,
     is_anchor,
+    is_code,
     parse_query,
     tokenize,
 )
@@ -95,6 +96,18 @@ def test_anchors(text: str, anchors: set[str]) -> None:
 def test_is_anchor_ignores_edge_punctuation() -> None:
     assert not is_anchor("/etc")
     assert is_anchor("--script")
+
+
+@pytest.mark.parametrize("term", ["wstg-athz-04", "mastg-test-0287", "cve-2011-2523"])
+def test_codes(term: str) -> None:
+    assert is_code(term)
+
+
+@pytest.mark.parametrize(
+    "term", ["2.3.4", "-p-", "--connect-to", "utf-8", "sha-256", "443", "a-b-1"]
+)
+def test_other_anchors_are_not_codes(term: str) -> None:
+    assert not is_code(term)
 
 
 def test_stopwords_and_punctuation_are_not_terms() -> None:

@@ -30,6 +30,7 @@ from app.domain.rag_query import (
     LexicalQuery,
     anchors_in,
     fts_match_expression,
+    is_code,
     parse_query,
     split_message,
 )
@@ -316,6 +317,16 @@ async def trace_retrieval(
             rag, settings, lexical_query, limit, level
         )
         trace.lexical = "on" if lexical_found is not None else "no disponible"
+        # What contains a code goes first: common words in the same request ("guía", "OWASP")
+        # could fill the limit before its page.
+        codes = tuple(term for term in lexical_query.terms if is_code(term))
+        if codes and lexical_found:
+            exact, _ = await _lexical_searches(
+                rag, settings, LexicalQuery(codes, frozenset(codes)), limit, level
+            )
+            seen = {(source, hit.fragment_id) for source, hit in exact}
+            rest = [item for item in lexical_hits if (item[0], item[1].fragment_id) not in seen]
+            lexical_hits = [*exact, *rest][:limit]
     # Corrections by text: only when private sources may go; otherwise not even read.
     correction_ids: list[str] = []
     if (
@@ -423,7 +434,11 @@ async def trace_retrieval(
     kept = []
     for candidate in alive:
         score = candidate.score or 0.0
-        if score < settings.rag_min_score:
+        # The embeddings model doesn't know what a code means: a fragment with the exact one
+        # asked for is right however low its similarity is.
+        if any(is_code(anchor) for anchor in candidate.anchors):
+            kept.append(candidate)
+        elif score < settings.rag_min_score:
             candidate.dropped = DROP_MIN_SCORE
         elif score < best - settings.rag_score_margin:
             candidate.dropped = DROP_MARGIN
