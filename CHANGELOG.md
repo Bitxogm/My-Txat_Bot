@@ -7,6 +7,8 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+## [v0.6.1] - 2026-12-27
+
 ## [v0.6.0] - 2026-12-27
 
 ### Añadido
