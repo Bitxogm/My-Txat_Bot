@@ -187,7 +187,11 @@ export function MessageList({
                   </span>
                 )}
                 {message.role === 'assistant' && message.sources && (
-                  <SourcesList sources={message.sources} onOpenCorrection={onOpenCorrection} />
+                  <SourcesList
+                    sources={message.sources}
+                    content={message.content}
+                    onOpenCorrection={onOpenCorrection}
+                  />
                 )}
                 {onRemember && message.role === 'user' && message.content.trim() && (
                   <RememberButton onRemember={() => onRemember(message.content)} />
