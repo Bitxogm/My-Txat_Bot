@@ -7,6 +7,8 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+## [v0.5.0] - 2026-12-27
+
 ### Conocimiento (RAG)
 - Preguntar por un código de WSTG (`WSTG-ATHZ-04`) encuentra su página, y «Fuentes» distingue las citadas de las solo consultadas. Quien ya tuviera WSTG indexada: `rag-index --source wstg` una vez (#111).
 - Documentado que Chroma puede dejar restos de texto en sus ficheros de vectores (`docs/security.md`); las pruebas ya no fallan al azar por ello (#111).
