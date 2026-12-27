@@ -224,7 +224,11 @@ fragmentos: salen más de lo que pesan en el índice (15 %), pero casi siempre s
 pregunta. Si molestan en el uso, se quitan en `rag-fetch.sh`.
 
 **Límites de la búsqueda**, vistos al preparar las preguntas:
-- Preguntar por un código de WSTG (`WSTG-ATHZ-04`) no recupera nada: está solo en la tabla del
-  principio de la página.
+- Preguntar por un código de WSTG (`WSTG-ATHZ-04`) no recuperaba nada: la búsqueda exacta sí daba con la
+  página, pero la descartaba el filtro de similitud, porque el modelo de embeddings no entiende los
+  códigos. Corregido en la PR #111: los 135 códigos de la guía encuentran su página en tres formas de
+  preguntar, con las seis fuentes. En P1-P25 solo cambian los fragmentos de P3, P19 y P22; en P1-P20 son
+  15 irrelevantes de 46 (antes, 13 de 45), sin relevantes perdidos. Al modelo
+  solo se le han vuelto a hacer esas tres, y las tres pasan.
 - El nombre de una máquina con guiones cuenta como término exacto y tiene que estar en cada fragmento o
   en su encabezado. En los writeups, el título (`# nombre`) debe escribirlo igual que se pregunta.

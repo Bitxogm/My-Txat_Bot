@@ -176,7 +176,8 @@ coinciden (se cambió `_VISIBILITY` sin reindexar), gana la más restrictiva.
   conversación (columna nueva en `conversations`). Apagado, esa conversación no busca fragmentos.
 - **Respuesta**: los marcadores [1], [2]… del texto se muestran como referencias. Debajo, una lista
   "Fuentes (N)" plegada por defecto. Al desplegarla, cada fuente muestra el número, la fuente, la
-  sección y el enlace a la página original si es pública (HackTricks). Las correcciones muestran
+  sección, el enlace a la página original si es pública (HackTricks) y si la respuesta la cita o solo se
+  consultó. Las correcciones muestran
   "Tu corrección" y enlazan a ella en "Correcciones".
 - Un marcador que no corresponde a ningún fragmento enviado (el modelo se lo inventa) se muestra
   como texto normal, sin enlace.
