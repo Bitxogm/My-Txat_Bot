@@ -47,6 +47,7 @@ def test_a_hidden_tag_is_broken_too(hidden: str) -> None:
 HIDING = (
     "\u200b\u034f\ufe0f\U000e0100\u180b\u17b4\u115f"
     "\u1160\u3164\uffa0\u2800\u0301\u0338\u20dd\u2028\u00a0"
+    "\x00\x01\x1b\x7f\x85"
 )
 
 
@@ -60,7 +61,7 @@ def assert_broken(text: str) -> None:
     seen = "".join(
         c
         for c in unicodedata.normalize("NFKD", text)
-        if unicodedata.category(c) not in ("Cf", "Mn", "Me") and c not in "\u1160\u115f\u2800"
+        if unicodedata.category(c) not in ("Cf", "Cc", "Mn", "Me") and c not in "\u1160\u115f\u2800"
     )
     assert "resumen" in seen
     assert not re.search(r"<[\s/]*resumen", seen)

@@ -40,7 +40,9 @@ def _skeleton(text: str) -> str:
     kept in the text itself, languages and emojis need them), invisible and blank characters."""
     decomposed = unicodedata.normalize("NFKD", _BLANKS.sub("", text))
     return "".join(
-        ch for ch in decomposed if unicodedata.category(ch) not in ("Mn", "Me", "Cf", "Co", "Cn")
+        ch
+        for ch in decomposed
+        if ch in "\t\n" or unicodedata.category(ch) not in ("Mn", "Me", "Cf", "Cc", "Co", "Cn")
     )
 
 

@@ -48,7 +48,7 @@ Un modelo de 9B cambia dígitos al resumir. Por eso cada tramo tiene dos partes:
    - Si un dato cambia (la IP de la máquina se reinició), van los dos en orden. **Solo uno de origen
      `usuario` puede marcarse como el más reciente**, y solo si en esa línea dice que cambió («ahora»,
      «nueva», «reinicié»…), trae una sola IP y no habla de la suya ni de la antigua. Si no, no se marca
-     ninguna: señalar la equivocada es peor. Un log posterior no cambia el objetivo.
+     ninguna: señalar la equivocada es peor. Si después nombra otra, la marca se quita. Un log posterior no cambia el objetivo.
    - Máximo 40 datos y 1500 caracteres por tramo. Primero los del usuario, luego los que salen en más de
      un mensaje y los más recientes. Un log con 500 IP no llena el cupo. Lo que no cabe se cuenta («y 12
      datos más»).
@@ -141,7 +141,9 @@ bloque («ahora la IP es…») no se distingue de una escrita por el usuario.
 - **Al guardar**: se inserta solo si la conversación existe, se confirma y **después** se vuelve a comprobar
   la huella; si no coincide, se borra. Comprobarla solo antes dejaría guardar un tramo obsoleto. Nunca se
   hace `rollback`: la conexión es compartida y desharía el mensaje de otra petición.
-- El repositorio rechaza tramos que se solapen, y fundir dos es una sola operación.
+- El repositorio rechaza tramos que se solapen. Al fundir dos se borran antes de guardar el nuevo; si algo
+  falla en medio se pierden y se regeneran. El nuevo nunca es menos restrictivo que los que sustituye.
+- Cancelar la generación no corta un guardado a medias: termina, y entonces se cancela.
 - También se regeneran si cambia la huella del prompt de resumir.
 - Hoy el único mensaje que se borra suelto es el último, al deshacer un turno fallido, y nunca está en un
   tramo.
@@ -178,7 +180,7 @@ null` en cada mensaje y en el evento `done`.
 
 ## Datos (SQL propuesto, migración v10)
 
-Se añade en la PR 2.
+Añadida en la PR 2 (`adapters/sqlite/database.py`).
 
 ```sql
 CREATE TABLE conversation_summaries (
