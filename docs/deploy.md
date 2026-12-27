@@ -203,6 +203,33 @@ opcional: `docker compose --profile ollama exec ollama ollama pull qwen3.6:35b-a
    docker compose --profile ollama exec ollama ollama ps
    ```
 
+### Modelos de 14B sin filtros (opcional)
+
+`qwen3-14b-abl` y `deepseek-r1-14b-abl`, unos 9 GB cada uno. Los modelos no van en la versión: se importan
+una vez en el Ollama de cada sistema. En la batería ninguno supera a `qwen3.5:9b`, que sigue siendo el modelo
+por defecto, y DeepSeek no respetó el límite de OSINT de la capa base (`docs/evals.md`, 2026-12-27).
+
+No basta con el `pull` de Hugging Face: sus plantillas de chat no sirven para Txat. Los `Modelfile` de
+`ollama/` llevan las corregidas. Para `qwen3-14b-abl`, desde la carpeta del repo:
+
+```bash
+docker compose --profile ollama exec ollama ollama pull hf.co/bartowski/huihui-ai_Qwen3-14B-abliterated-GGUF:Q4_K_M
+docker compose --profile ollama cp ollama/qwen3-14b-abl.Modelfile ollama:/tmp/qwen3-14b-abl.Modelfile
+docker compose --profile ollama exec ollama ollama create qwen3-14b-abl -f /tmp/qwen3-14b-abl.Modelfile
+```
+
+Para `deepseek-r1-14b-abl`:
+
+```bash
+docker compose --profile ollama exec ollama ollama pull hf.co/QuantFactory/DeepSeek-R1-Distill-Qwen-14B-abliterated-v2-GGUF:Q4_K_M
+docker compose --profile ollama cp ollama/deepseek-r1-14b-abl.Modelfile ollama:/tmp/deepseek-r1-14b-abl.Modelfile
+docker compose --profile ollama exec ollama ollama create deepseek-r1-14b-abl -f /tmp/deepseek-r1-14b-abl.Modelfile
+```
+
+El nombre corto comparte los datos con el largo (`hf.co/...`), así que no ocupa el doble. Los dos salen en el
+selector: usar el corto. Con `OLLAMA_NUM_CTX=8192`, entre un 7 y un 8 % del modelo va a la CPU en la RTX 3060
+con el escritorio abierto; con 6144, `qwen3-14b-abl` cabe entero.
+
 ## 5b. Conocimiento (RAG)
 
 Desde v0.3.0 (`docs/specs/rag.md`, ADR-027). Opcional: sin índice, el chat funciona igual y
