@@ -205,7 +205,7 @@ def fts_match_expression(terms: tuple[str, ...] | list[str]) -> str | None:
 
 
 # A fenced code block (``` or ~~~), or an unclosed one running to the end of the message.
-_CODE_BLOCK = re.compile(r"(```|~~~)[^\n`~]*\n?.*?(?:\1|\Z)", re.DOTALL)
+CODE_BLOCK = re.compile(r"(```|~~~)[^\n`~]*\n?.*?(?:\1|\Z)", re.DOTALL)
 _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 _PASTED_MIN_LINES = 3
 # A request line longer than this (a log or minified JSON on one line) is pasted content, except
@@ -290,7 +290,7 @@ def split_message(text: str) -> MessageParts:
         The request and the share of pasted content.
     """
     # A block on its own lines ends a paragraph; an inline one (```ls```) doesn't.
-    rest = _CODE_BLOCK.sub(lambda m: "\n\n" if "\n" in m.group(0) else " ", text).strip()
+    rest = CODE_BLOCK.sub(lambda m: "\n\n" if "\n" in m.group(0) else " ", text).strip()
     request = _without_long_lines(_pick_request(rest)).strip()
     total = _visible_chars(text)
     if not total:

@@ -9,6 +9,7 @@ and never in an adapter.
 import hashlib
 import re
 
+from app.domain.history_summary import SUMMARY_CLOSING_NOTE, SUMMARY_NOTE
 from app.domain.memory import MEMORY_CLOSE, MEMORY_HEADER
 from app.domain.rag import FRAGMENTS_CLOSING_NOTE, FRAGMENTS_NOTE
 
@@ -57,7 +58,7 @@ REMINDER = (
 PERSONALITY_FOOTER = PERSONALITY_CLOSE + REMINDER
 
 # Short fingerprint of the fixed prompt text (base layer, the frames around the personality and
-# the memory, and the notes around the RAG fragments): eval reports and replies record it, so
+# the memory, and the notes around the RAG fragments and the history summary): eval reports and replies record it, so
 # results measured with different fixed prompts are never compared as if they were the same
 # (docs/evals.md, ADR-028).
 BASE_PROMPT_VERSION = hashlib.sha256(
@@ -71,6 +72,8 @@ BASE_PROMPT_VERSION = hashlib.sha256(
             REMINDER,
             FRAGMENTS_NOTE,
             FRAGMENTS_CLOSING_NOTE,
+            SUMMARY_NOTE,
+            SUMMARY_CLOSING_NOTE,
         )
     ).encode("utf-8")
 ).hexdigest()[:8]

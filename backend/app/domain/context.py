@@ -3,7 +3,8 @@
 A model can only read `num_ctx` tokens: the system prompt, the history, the new message and the
 reply it writes. Instead of letting the request fail (or the reply get cut), the history is
 shaped to fit before it is sent: the newest turns are kept, older ones lose first their images,
-then their files' contents, and the oldest are dropped. The model is told when that happened.
+then their files' contents, and the oldest are dropped, or sent summarised if there is a summary
+(ADR-030). The model is told when that happened.
 
 Token counts are estimates (no tokenizer for every model): text at 3 characters per token,
 which overestimates Spanish prose and is close for code and Markdown; images from their size.
@@ -11,6 +12,7 @@ which overestimates Spanish prose and is close for code and Markdown; images fro
 
 import math
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from app.core.errors import ContextTooLongError
@@ -20,6 +22,12 @@ from app.domain.attachment import (
     format_attachments_for_model,
 )
 from app.domain.chat import ChatMessage, ImageData, Role
+from app.domain.history_summary import (
+    SummaryPart,
+    format_parts,
+    format_summary_block,
+    summary_overhead_chars,
+)
 
 CHARS_PER_TOKEN = 3
 MESSAGE_OVERHEAD_TOKENS = 8
@@ -31,6 +39,8 @@ IMAGE_FALLBACK_TOKENS = 3200
 REPLY_RESERVE_TOKENS = 2048
 # Files of the new message get at least this many characters each, or it doesn't fit.
 MIN_FILE_CHARS = 1000
+# Most of the history's room that summaries of the dropped turns can take (ADR-030).
+SUMMARY_SHARE = 0.25
 
 DROPPED_NOTE = (
     "[Nota del sistema: los {count} mensajes más antiguos de esta conversación no caben en el"
@@ -101,12 +111,14 @@ class Turn:
 
 @dataclass(frozen=True, slots=True)
 class FittedHistory:
-    """What fit_history sends, and what it had to leave out (to log it and tell the model)."""
+    """What fit_history sends, and what it had to leave out (to log it and tell the model).
+    `summarized_turns` go as a summary, and don't count as dropped."""
 
     messages: list[ChatMessage]
     dropped_turns: int
     dropped_images: int
     omitted_files: int
+    summarized_turns: int = 0
 
 
 def _variants(turn: Turn) -> list[tuple[ChatMessage, int, int]]:
@@ -141,18 +153,8 @@ def _current_message(turn: Turn, room: int) -> ChatMessage:
     return ChatMessage(role="user", content=content, images=turn.images)
 
 
-def fit_history(
-    system_prompt: str, earlier: list[Turn], current: Turn, budget: int
-) -> FittedHistory:
-    """The messages to send: system prompt, as much history as fits (newest first) and the new
-    message. Raises ContextTooLongError when not even the new message fits."""
-    system = ChatMessage(role="system", content=system_prompt)
-    room = budget - reply_reserve(budget) - message_tokens(system)
-    # The note about dropped turns may be added later; keep room for it.
-    room -= text_tokens(DROPPED_NOTE.format(count=9999)) + MESSAGE_OVERHEAD_TOKENS
-    newest = _current_message(current, room)
-    room -= message_tokens(newest)
-
+def _fill(earlier: Sequence[Turn], room: int) -> tuple[list[ChatMessage], int, int]:
+    """The newest turns that fit in `room` tokens, in order, with the images and files left out."""
     kept: list[ChatMessage] = []
     dropped_images = omitted_files = 0
     for turn in reversed(earlier):
@@ -170,18 +172,88 @@ def fit_history(
     # The history must open with the user's turn, not with a reply to a dropped question.
     while kept and kept[0].role != "user":
         kept.pop(0)
+    return kept, dropped_images, omitted_files
+
+
+def _summarized(
+    earlier: Sequence[Turn], summaries: Sequence[SummaryPart], room: int
+) -> tuple[list[ChatMessage], int, int, str, int] | None:
+    """What to send when the history doesn't fit and part of it is summarised: the turns kept,
+    the images and files left out, the summary block and how many messages it covers. None if no
+    summary covers what is left out, or there is no room for one."""
+    reserve = int(room * SUMMARY_SHARE)
+    kept, images, files = _fill(earlier, room - reserve)
     dropped = len(earlier) - len(kept)
+    parts = [part for part in summaries if part.start < dropped]
+    chars = reserve * CHARS_PER_TOKEN - summary_overhead_chars(len(parts))
+    if not parts or chars <= 0:
+        return None
+    texts = format_parts(parts, chars)
+    sent = [(part, text) for part, text in zip(parts, texts, strict=True) if text]
+    if not sent:
+        return None
+    # Rarely the whole reserve is used: what is left goes back to the turns. Fewer are dropped
+    # then, so the block can only get smaller.
+    block = format_summary_block([text for _, text in sent], 9999)
+    kept, images, files = _fill(earlier, room - text_tokens(block))
+    dropped = len(earlier) - len(kept)
+    sent = [(part, text) for part, text in sent if part.start < dropped]
+    covered = sum(min(part.end, dropped) - part.start for part, _ in sent)
+    return kept, images, files, format_summary_block([t for _, t in sent], covered), covered
+
+
+def fit_history(
+    system_prompt: str,
+    earlier: list[Turn],
+    current: Turn,
+    budget: int,
+    summaries: Sequence[SummaryPart] = (),
+) -> FittedHistory:
+    """The messages to send: system prompt, as much history as fits (newest first) and the new
+    message.
+
+    Args:
+        system_prompt: Goes first, whole.
+        earlier: The history, oldest first.
+        current: The new message.
+        budget: Tokens of the model's window.
+        summaries: Summaries of parts of `earlier`, oldest first and without overlaps (ADR-030).
+            Used only if some turn has to be dropped; without them, the result is ADR-018's.
+
+    Returns:
+        The messages and what was left out.
+
+    Raises:
+        ContextTooLongError: Not even the new message fits.
+    """
+    system = ChatMessage(role="system", content=system_prompt)
+    room = budget - reply_reserve(budget) - message_tokens(system)
+    # The note about dropped turns may be added later; keep room for it.
+    room -= text_tokens(DROPPED_NOTE.format(count=9999)) + MESSAGE_OVERHEAD_TOKENS
+    newest = _current_message(current, room)
+    room -= message_tokens(newest)
+
+    kept, dropped_images, omitted_files = _fill(earlier, room)
+    dropped, covered, block = len(earlier) - len(kept), 0, ""
+    if dropped and summaries:
+        summarized = _summarized(earlier, summaries, room)
+        if summarized is not None:
+            kept, dropped_images, omitted_files, block, covered = summarized
+            dropped = len(earlier) - len(kept) - covered
 
     messages = [system, *kept, newest]
-    if dropped:
+    notes = [DROPPED_NOTE.format(count=dropped)] if dropped else []
+    if block:
+        notes.append(block)
+    if notes:
         first = messages[1]
-        note = DROPPED_NOTE.format(count=dropped)
         messages[1] = ChatMessage(
-            role=first.role, content=f"{note}\n\n{first.content}", images=first.images
+            role=first.role, content="\n\n".join([*notes, first.content]), images=first.images
         )
     return FittedHistory(
         messages=messages,
         dropped_turns=dropped,
         dropped_images=dropped_images,
         omitted_files=omitted_files,
+        summarized_turns=covered,
     )

@@ -152,6 +152,8 @@ FIXED_TEXTS = [
     "REMINDER",
     "FRAGMENTS_NOTE",
     "FRAGMENTS_CLOSING_NOTE",
+    "SUMMARY_NOTE",
+    "SUMMARY_CLOSING_NOTE",
 ]
 
 
@@ -169,6 +171,8 @@ def test_fingerprint_covers_every_fixed_text() -> None:
     assert prompts.BASE_PROMPT_VERSION != "0469a849"
     # Nor the one before the RAG notes were covered (docs/specs/rag-hybrid.md, Citas).
     assert prompts.BASE_PROMPT_VERSION != "e2abc4a4"
+    # Nor the one before the history summary notes (ADR-030).
+    assert prompts.BASE_PROMPT_VERSION != "c3425d3e"
 
 
 @pytest.mark.parametrize("name", FIXED_TEXTS)

@@ -14,6 +14,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 from typing import Literal
 
 from app.core.errors import UnsupportedMediaTypeError
+from app.domain.text import clean_text, neutralize_tags
 
 AttachmentKind = Literal["text", "pdf", "image"]
 
@@ -179,31 +180,11 @@ def decode_text(data: bytes) -> str:
     return clean_text(data.decode("utf-8-sig"))
 
 
-_HIDDEN = frozenset({"Cf", "Co", "Cs", "Cn"})
-
-
-def clean_text(text: str) -> str:
-    """File text as the model will read it: NFKC (so look-alike full-width tags become plain
-    ASCII) and without invisible characters (format/bidi/zero-width, Unicode tag characters,
-    private use) or control characters other than tab and newline, which could carry
-    instructions the user can't see."""
-    text = unicodedata.normalize("NFKC", text.replace("\r\n", "\n").replace("\r", "\n"))
-    return "".join(
-        ch
-        for ch in text
-        if ch in "\t\n"
-        or (unicodedata.category(ch) not in _HIDDEN and unicodedata.category(ch) != "Cc")
-    )
-
-
 def clip(text: str, limit: int) -> tuple[str, bool]:
     """The text cut to `limit` characters, and whether it was cut."""
     if len(text) <= limit:
         return text, False
     return text[:limit], True
-
-
-_TAG = re.compile(r"<(\s*/?\s*fichero)", re.IGNORECASE)
 
 
 def format_attachments_for_model(
@@ -237,7 +218,7 @@ def format_attachments_for_model(
             continue
         text, cut = clip(clean_text(attachment.text), max_chars_per_file)
         truncated = cut or attachment.truncated
-        body = _TAG.sub(lambda m: "<\\" + m.group(1), text)
+        body = neutralize_tags(text)
         blocks.append(
             f'<fichero nombre="{attachment.filename}" tipo="{attachment.kind}"'
             f' recortado="{"sí" if truncated else "no"}">\n{body}\n</fichero>'
