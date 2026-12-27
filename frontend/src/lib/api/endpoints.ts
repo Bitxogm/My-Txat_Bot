@@ -14,6 +14,8 @@ import type {
   FeedbackPage,
   MessageFeedback,
   HealthResponse,
+  HistorySummary,
+  HistoryUse,
   Memory,
   MemoryInput,
   MemoryList,
@@ -114,6 +116,14 @@ function asString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+function parseHistoryUse(value: unknown): HistoryUse | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { summarized, dropped } = value as Record<string, unknown>;
+  return typeof summarized === 'number' && typeof dropped === 'number'
+    ? { summarized, dropped }
+    : null;
+}
+
 /** The `sources` event's list, keeping only well-formed entries (the server's own data). */
 export function parseSources(value: unknown): RagSource[] {
   if (!Array.isArray(value)) return [];
@@ -163,7 +173,14 @@ async function streamReply(
         onToken(token);
       } else if (event === 'done') {
         const messageId = typeof payload.message_id === 'number' ? payload.message_id : null;
-        return { model: asString(payload.model) ?? fallbackModel, content, messageId, sources };
+        return {
+          model: asString(payload.model) ?? fallbackModel,
+          content,
+          messageId,
+          sources,
+          createdAt: asString(payload.created_at),
+          context: parseHistoryUse(payload.context),
+        };
       } else if (event === 'error') {
         throw new ApiError({
           kind: 'server',
@@ -240,6 +257,16 @@ export function setConversationPersonality(
 /** Delete a conversation with its messages, files and ratings. */
 export async function deleteConversation(id: string): Promise<void> {
   await send(`/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** The summary of a conversation's oldest messages, as it is now. */
+export function getHistorySummary(id: string, signal?: AbortSignal): Promise<HistorySummary> {
+  return request<HistorySummary>(`/conversations/${encodeURIComponent(id)}/summary`, { signal });
+}
+
+/** Discard that summary; the messages stay. It is written again after a later reply. */
+export async function discardHistorySummary(id: string): Promise<void> {
+  await send(`/conversations/${encodeURIComponent(id)}/summary`, { method: 'DELETE' });
 }
 
 /** Persistent chat: the server stores the turn and builds the history. Same events as streamChat. */

@@ -9,6 +9,7 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ### Añadido
 - Tercera parte de la 4.5: con `HISTORY_SUMMARY=true` (apagado por defecto, a falta de medirlo), los mensajes antiguos que ya no caben llegan resumidos a los modelos locales, con sus IP, puertos, versiones, CVE y rutas literales. Se generan en segundo plano tras responder y un mensaje nuevo los cancela. A un modelo de la nube no le llega ninguno. API: `GET` y `DELETE /api/conversations/{id}/summary`, y `context` en cada respuesta (#116).
+- El chat avisa cuando una respuesta no ha recibido la conversación entera: «Resumen en uso: los N mensajes más antiguos van resumidos», con su texto y el botón «Descartar resumen», o «Los N mensajes más antiguos no se han enviado». Este segundo aviso sale también con los resúmenes apagados y con modelos de la nube (#117).
 
 ### Seguridad
 - Los adaptadores de Ollama y de los proveedores ya no escriben en el log el texto de los errores del servidor, que podía citar la conversación: solo el estado, la longitud y el código (#116).
