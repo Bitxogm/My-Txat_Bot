@@ -181,6 +181,38 @@ MIGRATIONS: list[str] = [
     ALTER TABLE messages ADD COLUMN rag_chunks TEXT;
     ALTER TABLE message_feedback ADD COLUMN rag_chunks TEXT;
     """,
+    # v10: summaries of old messages (ADR-030, docs/specs/history-summary.md). Derived data: the
+    # triggers delete a summary, and the later ones of its conversation (their visibility depends
+    # on what came before), in the same transaction that changes or deletes a message it covers.
+    # messages.context: what a reply was sent of the history, JSON {summarized, dropped}; NULL =
+    # everything, or saved before this was recorded.
+    """
+    CREATE TABLE conversation_summaries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id TEXT NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+        first_message_id INTEGER NOT NULL,
+        last_message_id INTEGER NOT NULL,
+        summary TEXT NOT NULL,
+        facts TEXT NOT NULL CHECK (json_valid(facts)),
+        visibility TEXT NOT NULL CHECK (visibility IN ('public', 'private', 'local')),
+        source_hash TEXT NOT NULL,
+        model TEXT NOT NULL,
+        prompt_version TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        CHECK (first_message_id <= last_message_id),
+        UNIQUE (conversation_id, first_message_id)
+    );
+    CREATE TRIGGER summaries_after_message_delete AFTER DELETE ON messages BEGIN
+        DELETE FROM conversation_summaries
+        WHERE conversation_id = OLD.conversation_id AND last_message_id >= OLD.id;
+    END;
+    CREATE TRIGGER summaries_after_message_update
+    AFTER UPDATE OF content, status, role ON messages BEGIN
+        DELETE FROM conversation_summaries
+        WHERE conversation_id = OLD.conversation_id AND last_message_id >= OLD.id;
+    END;
+    ALTER TABLE messages ADD COLUMN context TEXT CHECK (context IS NULL OR json_valid(context));
+    """,
 ]
 
 

@@ -178,7 +178,7 @@ null` en cada mensaje y en el evento `done`.
 
 ## Datos (SQL propuesto, migración v10)
 
-Se añade en la PR 2.
+Añadida en la PR 2 (`adapters/sqlite/database.py`).
 
 ```sql
 CREATE TABLE conversation_summaries (

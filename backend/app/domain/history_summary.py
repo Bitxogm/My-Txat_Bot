@@ -2,13 +2,20 @@
 docs/specs/history-summary.md).
 
 A summary is derived data: it goes inside a user message as delimited DATA, never in the system
-prompt, and grants nothing. Only the formatting is here; domain/context.py decides when it goes.
+prompt, and grants nothing. Here are its formatting and what ties a stored summary to its
+messages; domain/context.py decides when it goes.
 """
 
-from collections.abc import Sequence
+import hashlib
+import json
+from bisect import bisect_left, bisect_right
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
+from app.domain.conversation import StoredMessage
 from app.domain.literals import LiteralFact, Literals, Origin, only_last_change
+from app.domain.rag import Visibility
 from app.domain.text import clean_text, neutralize_tags
 
 # Around the block. Part of BASE_PROMPT_VERSION (domain/prompts.py).
@@ -171,3 +178,84 @@ def format_summary_block(texts: Sequence[str], covered: int) -> str:
             SUMMARY_CLOSING_NOTE,
         )
     )
+
+
+@dataclass(frozen=True, slots=True)
+class NewSummary:
+    """A summary of consecutive messages, before it is stored.
+
+    Attributes:
+        conversation_id: Its conversation.
+        first_message_id: First message it covers.
+        last_message_id: Last one, included.
+        literals: Exact data, copied by code.
+        prose: What the model wrote; may be empty.
+        visibility: The most restrictive of the replies up to the last message. Only a floor:
+            it is worked out again on each use.
+        source_hash: Fingerprint of the messages it covers (:func:`source_hash`).
+        model: Model that wrote it.
+        prompt_version: Fingerprint of the prompt it was written with.
+    """
+
+    conversation_id: str
+    first_message_id: int
+    last_message_id: int
+    literals: Literals
+    prose: str
+    visibility: Visibility
+    source_hash: str
+    model: str
+    prompt_version: str
+
+
+@dataclass(frozen=True, slots=True)
+class StoredSummary:
+    """A summary with its id and date."""
+
+    id: int
+    created_at: datetime
+    content: NewSummary
+
+
+def source_hash(
+    messages: Sequence[StoredMessage], filenames: Mapping[int, Sequence[str]], first: int, last: int
+) -> str:
+    """Fingerprint of what a summary covers: id, role, status and text of each message, and the
+    names of its files. Failed messages count too: one that stops being failed changes it.
+
+    Args:
+        messages: The messages of the conversation.
+        filenames: Names of the files of each message, by its id.
+        first: Id of the first message covered.
+        last: Id of the last one, included.
+
+    Returns:
+        SHA-256, in hexadecimal.
+    """
+    covered = [
+        [m.id, m.role, m.status, m.content, list(filenames.get(m.id, ()))]
+        for m in messages
+        if first <= m.id <= last
+    ]
+    # JSON, so no text can move the limit between two fields.
+    return hashlib.sha256(json.dumps(covered).encode("ascii")).hexdigest()
+
+
+def to_parts(summaries: Sequence[StoredSummary], message_ids: Sequence[int]) -> list[SummaryPart]:
+    """The summaries as positions in the history that is going to be sent.
+
+    Args:
+        summaries: Valid summaries, oldest first.
+        message_ids: Ids of the messages of that history, in order.
+
+    Returns:
+        One part per summary that covers some of them.
+    """
+    parts: list[SummaryPart] = []
+    for summary in summaries:
+        content = summary.content
+        start = bisect_left(message_ids, content.first_message_id)
+        end = bisect_right(message_ids, content.last_message_id)
+        if start < end:
+            parts.append(SummaryPart(start, end, content.literals, content.prose))
+    return parts
