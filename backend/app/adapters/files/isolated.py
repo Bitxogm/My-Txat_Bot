@@ -27,7 +27,7 @@ _slot = asyncio.Semaphore(1)
 def _child(conn: Connection, target: Callable[..., Any], args: tuple[Any, ...]) -> None:
     import os
 
-    # Same user and files as the backend, but no secrets (SESSION_SECRET, cloud API key) in the
+    # Same user and files as the backend, but no secrets (the cloud API keys) in the
     # memory of the process that parses untrusted bytes.
     os.environ.clear()
     try:

@@ -1,6 +1,6 @@
 # Spec: login sin tocar ficheros
 
-Estado: implementada (#67-#73)
+Estado: sustituida por `docs/specs/user-accounts.md` (ADR-032). Se implementó en #67-#73 y ya no está en el código.
 
 ## Objetivo
 

@@ -2,7 +2,6 @@
 
 import logging
 from pathlib import Path
-from urllib.parse import quote
 
 import aiosqlite
 
@@ -213,11 +212,75 @@ MIGRATIONS: list[str] = [
     END;
     ALTER TABLE messages ADD COLUMN context TEXT CHECK (context IS NULL OR json_valid(context));
     """,
+    # v11: accounts and sessions (ADR-032). The single user of v8 is gone, with its password. Until
+    # somebody signs up, what was already there has no owner (user_id NULL) and nobody sees it; the
+    # first account takes all of it, in the same statement that creates it. A password change
+    # closes the sessions of its account the same way. osint_source_states is what each user
+    # switched on or off of the built-in sources, which are shared.
+    """
+    CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        username_key TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        recovery_hash TEXT NOT NULL,
+        is_owner INTEGER NOT NULL CHECK (is_owner IN (0, 1)),
+        created_at TEXT NOT NULL,
+        password_changed_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX idx_users_one_owner ON users (is_owner) WHERE is_owner = 1;
+    CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        device TEXT NOT NULL,
+        remember INTEGER NOT NULL CHECK (remember IN (0, 1)),
+        created_at TEXT NOT NULL,
+        last_used_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_sessions_user ON sessions (user_id);
+    CREATE TABLE user_settings (
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (user_id, key)
+    );
+    CREATE TABLE osint_source_states (
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL REFERENCES osint_sources (id) ON DELETE CASCADE,
+        is_active INTEGER NOT NULL CHECK (is_active IN (0, 1)),
+        PRIMARY KEY (user_id, source_id)
+    );
+    ALTER TABLE conversations ADD COLUMN user_id TEXT REFERENCES users (id) ON DELETE CASCADE;
+    ALTER TABLE memories ADD COLUMN user_id TEXT REFERENCES users (id) ON DELETE CASCADE;
+    ALTER TABLE personalities ADD COLUMN user_id TEXT REFERENCES users (id) ON DELETE CASCADE;
+    ALTER TABLE osint_sources ADD COLUMN user_id TEXT REFERENCES users (id) ON DELETE CASCADE;
+    CREATE INDEX idx_conversations_user ON conversations (user_id, updated_at DESC);
+    CREATE INDEX idx_memories_user ON memories (user_id);
+    CREATE INDEX idx_personalities_user ON personalities (user_id);
+    CREATE INDEX idx_osint_sources_user ON osint_sources (user_id);
+    CREATE TRIGGER first_account_takes_existing_data AFTER INSERT ON users
+    WHEN NEW.is_owner = 1 BEGIN
+        UPDATE conversations SET user_id = NEW.id WHERE user_id IS NULL;
+        UPDATE memories SET user_id = NEW.id WHERE user_id IS NULL;
+        UPDATE personalities SET user_id = NEW.id WHERE user_id IS NULL AND builtin = 0;
+        UPDATE osint_sources SET user_id = NEW.id WHERE user_id IS NULL AND builtin = 0;
+        INSERT INTO osint_source_states (user_id, source_id, is_active)
+            SELECT NEW.id, id, 0 FROM osint_sources WHERE builtin = 1 AND is_active = 0;
+        UPDATE osint_sources SET is_active = 1 WHERE builtin = 1;
+        INSERT INTO user_settings (user_id, key, value)
+            SELECT NEW.id, key, value FROM app_settings
+            WHERE key IN ('memory_to_remote', 'rag_private_to_remote');
+        DELETE FROM app_settings WHERE key IN ('memory_to_remote', 'rag_private_to_remote');
+    END;
+    CREATE TRIGGER password_change_closes_sessions AFTER UPDATE OF password_hash ON users BEGIN
+        DELETE FROM sessions WHERE user_id = NEW.id;
+    END;
+    DELETE FROM app_settings WHERE key = 'session_secret';
+    DROP TABLE auth_user;
+    """,
 ]
-
-
-# Schema version that creates auth_user (MIGRATIONS[7]): an older database has no login user.
-AUTH_USER_SCHEMA_VERSION = 8
 
 
 def sqlite_path(database_url: str) -> str:
@@ -239,30 +302,21 @@ async def connect(path: str) -> aiosqlite.Connection:
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA foreign_keys = ON")
     await db.execute("PRAGMA journal_mode = WAL")
-    await migrate(db)
+    # What is deleted (a chat, a session, the password of v10) is overwritten, not just unlinked.
+    await db.execute("PRAGMA secure_delete = ON")
+    if await migrate(db):
+        # The old pages leave the write-ahead log too.
+        await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     return db
 
 
-async def schema_version(path: str) -> int:
-    """PRAGMA user_version of an existing database file, opened read-only.
-
-    Nothing is created or migrated. Raises sqlite3.Error if it can't be opened or isn't SQLite.
-    """
-    # Percent-encoded so "?" or "#" in the path can't add URI parameters.
-    db = await aiosqlite.connect(f"file:{quote(path)}?mode=ro", uri=True)
-    try:
-        async with db.execute("PRAGMA user_version") as cursor:
-            row = await cursor.fetchone()
-    finally:
-        await db.close()
-    return int(row[0]) if row else 0
-
-
-async def migrate(db: aiosqlite.Connection) -> None:
-    """Apply the migrations newer than the database's user_version, each in its own transaction."""
+async def migrate(db: aiosqlite.Connection) -> bool:
+    """Apply the migrations newer than the database's user_version, each in its own transaction.
+    Returns whether there was any."""
     async with db.execute("PRAGMA user_version") as cursor:
         row = await cursor.fetchone()
     current = int(row[0]) if row else 0
     for version, sql in enumerate(MIGRATIONS[current:], start=current + 1):
         logger.info("Applying database migration %d", version)
         await db.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {version};\nCOMMIT;")
+    return current < len(MIGRATIONS)

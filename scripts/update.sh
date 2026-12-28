@@ -103,8 +103,8 @@ git rev-parse --quiet --verify "refs/tags/$TAG^{commit}" >/dev/null \
   || die "la etiqueta $TAG no existe en origin (git tag -l): no se ha cambiado nada"
 
 say "1/4 Copia de seguridad de data/ en $DEST"
-# La copia lleva el hash de la contraseña y, si se generó, el secreto de sesión (ADR-026): solo
-# la lee el dueño (carpetas 700, ficheros 600). Solo durante la copia: con umask 077 el checkout
+# La copia lleva las conversaciones y los hashes de las contraseñas (ADR-032): solo la lee el
+# dueño (carpetas 700, ficheros 600). Solo durante la copia: con umask 077 el checkout
 # dejaría ficheros 600 que los usuarios no root de los contenedores no podrían leer.
 PREVIOUS_UMASK="$(umask)"
 umask 077

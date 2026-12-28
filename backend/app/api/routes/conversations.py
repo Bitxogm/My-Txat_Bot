@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.api.dependencies import (
+    CurrentSession,
     get_app_settings,
     get_app_settings_repository,
     get_attachment_repository,
@@ -423,6 +424,7 @@ async def delete_conversation(
     summarizer: Annotated[HistorySummarizer | None, Depends(get_summarizer)],
 ) -> None:
     """Delete it with its messages, ratings and files (also on disk)."""
+    await _require(repo, conversation_id)  # before touching the work of somebody else's
     if summarizer is not None:
         await summarizer.cancel(conversation_id)  # its text stops going to the model
     # The rows go with the conversation (ON DELETE CASCADE); the files on disk are removed here.
@@ -528,6 +530,7 @@ async def _summary_parts(
 async def send_message(
     conversation_id: ConversationId,
     body: SendMessage,
+    session: CurrentSession,
     repo: Repo,
     llm: Annotated[LLMProvider, Depends(get_llm_provider)],
     osint_sources: Annotated[OsintSourceRepository, Depends(get_osint_source_repository)],
@@ -595,7 +598,10 @@ async def send_message(
     if remote:
         level = "private" if await app_settings.rag_private_to_remote() else "public"
     if conversation.rag_enabled and rag is not None:
-        chunks = await retrieve(rag, body.content, settings, feedback, level=level)
+        # The writeups and the other personal sources are the owner's: anyone in the network can
+        # sign up, and would only have to ask for them (ADR-032).
+        searched = settings if session.is_owner else settings.with_shared_rag_sources()
+        chunks = await retrieve(rag, body.content, searched, feedback, level=level)
 
     # File contents go inside the user's message as delimited DATA, never in the system prompt.
     by_message = _by_message(await attachments.list_for_conversation(conversation_id))

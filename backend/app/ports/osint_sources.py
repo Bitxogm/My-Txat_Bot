@@ -8,6 +8,10 @@ from app.domain.osint import OsintCategory, OsintSource, OsintSourceFields
 class OsintSourceRepository(Protocol):
     """Built-in and custom OSINT sources; the active ones go into the Auditor's prompt."""
 
+    def for_user(self, user_id: str) -> "OsintSourceRepository":
+        """The same repository, bound to a user: it only reads and writes what is theirs."""
+        ...
+
     async def list_all(
         self, category: OsintCategory | None = None, active_only: bool = False
     ) -> list[OsintSource]:

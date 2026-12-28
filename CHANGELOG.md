@@ -7,6 +7,18 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+**Al actualizar, abre la app y regístrate enseguida**: la primera cuenta se queda con las conversaciones, la memoria y los ajustes que ya había. El usuario y la contraseña de antes dejan de existir.
+
+### Añadido
+- Cuentas de usuario (`docs/specs/user-accounts.md`, ADR-032): registro e inicio de sesión normales, "Recordarme", mostrar la contraseña, código de recuperación y, en "Cuenta", cambiar la contraseña, crear otro código y cerrar sesiones. Cada usuario ve solo sus conversaciones, memoria, correcciones, adjuntos, personalidades y fuentes OSINT. Migración v11, automática (#124).
+
+### Seguridad
+- La API rechaza las peticiones de otras páginas (`Host` y `Origin`), también las de otro puerto del mismo equipo. Con un dominio público propio, añádelo a `ALLOWED_HOSTS` (#124).
+- Espacio de adjuntos por usuario: `UPLOAD_USER_QUOTA_MB`, 2 GB por defecto (#124).
+
+### Eliminado
+- El login anterior: código `SETUP CODE` en el log, `AUTH_USERNAME`, `AUTH_PASSWORD_HASH`, `SESSION_SECRET` y `DEV_LOGIN` en `backend/.env`, y los comandos `reset-password`, `dev-login`, `hash-password` y `session-secret` de `app.cli` (#124).
+
 ### Documentación
 - Spec del asistente Kali v1, que solo sugiere comandos (`docs/specs/lab-assistant.md`), y ADR-031: el alcance lo comprueba el código. La búsqueda web (4.4) queda aparcada (#123).
 

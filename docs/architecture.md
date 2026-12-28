@@ -33,7 +33,7 @@ Arquitectura hexagonal ligera:
 ```
 backend/app/
   main.py            app FastAPI, middlewares, handlers, wiring (lifespan)
-  cli.py             reset-password, dev-login (hash-password y session-secret, obsoletos)
+  cli.py             batería de evaluación (eval) y RAG (rag-index, rag-update, rag-search)
   core/              config (pydantic-settings), logging, errores, request id
   api/routes/        health, auth, chat, models, conversations, attachments,
                      personalities, osint_sources
@@ -48,9 +48,12 @@ backend/app/
 
 ## Autenticación
 
-- `POST /api/auth/login` `{ username, password }` → 204 + cookie de sesión. 401 `INVALID_CREDENTIALS`, 429 `TOO_MANY_ATTEMPTS`, 503 `AUTH_NOT_CONFIGURED`.
-- `POST /api/auth/logout` (con sesión) → 204, borra la cookie e invalida todas las sesiones emitidas.
-- `GET /api/auth/me` → `{ username }` o 401 `UNAUTHORIZED`.
+Cuentas con registro abierto y sesiones en la base de datos. Rutas y reglas en [la spec](specs/user-accounts.md).
+
+- `core/auth.py` (`AuthService`): registro, inicio de sesión, recuperación, límites y sesiones, sobre los puertos `UserRepository` y `SessionRepository`.
+- `api/dependencies.py`: `CurrentSession` saca el usuario de la cookie, y de ahí salen los repositorios que reciben las rutas (`repositorio.for_user(id)`).
+- Un repositorio con datos personales se construye con un `Scope`: un usuario o `ALL_USERS`. Los de `app.state` son `ALL_USERS` y solo los usan las tareas de fondo. **Una ruta nueva nunca lee `app.state.<repositorio>`**: pide su dependencia. `tests/test_user_isolation.py` falla si aparece una ruta sin probar.
+- Las filas sin `user_id` son las de antes de las cuentas: no las ve nadie hasta que se crea la primera.
 - Detalles de seguridad en [security.md](security.md).
 
 ## Personalidades (ADR-013)
@@ -208,14 +211,14 @@ En el chat (ADR-025): bajo cada mensaje propio, "Recordar" (discreto hasta pasar
 **Frontend**
 - Un solo cliente API (`src/lib/api`: `request`, `getHealth`, `listModels`, `streamChat`) que lanza `ApiError` con `kind`, `status`, `code`, `message` y `requestId`. Mapea códigos HTTP a `kind`:
   - 400/422 → validación (mensaje en el formulario)
-  - 401 → sesión caducada (redirige a login)
+  - 401 → sesión caducada (vuelve a "Iniciar sesión")
   - 403 → sin permiso
   - 404 → no encontrado
   - 413 → fichero demasiado grande
   - 415 → tipo de fichero no admitido
   - 429 → demasiadas peticiones
   - 5xx / red → error genérico + toast (Sonner) con el `request_id`
-- 401 dispara el handler registrado con `setUnauthorizedHandler` (redirección a login).
+- 401 dispara el handler registrado con `setUnauthorizedHandler` (vuelve a "Iniciar sesión").
 - `streamChat` lee el SSE con `fetch` + `ReadableStream`; un evento `error` o un corte sin `done` también lanzan `ApiError`. Las cancelaciones (`AbortSignal`) se relanzan tal cual (`isAbortError`).
 - `notifyError(error)` (`src/lib/notify-error.ts`) muestra el toast; ignora cancelaciones.
 - Fallo antes de la respuesta (error HTTP antes del stream): el backend no guarda el turno (ADR-019) y el chat tampoco lo deja en pantalla; el texto vuelve al compositor tal cual y los adjuntos a pendientes.

@@ -5,7 +5,9 @@ from typing import cast
 
 import aiosqlite
 
+from app.adapters.sqlite.scope import in_own_conversation, owned
 from app.domain.attachment import Attachment, AttachmentKind
+from app.domain.user import Scope
 
 
 def _attachment(row: aiosqlite.Row) -> Attachment:
@@ -28,17 +30,28 @@ def _attachment(row: aiosqlite.Row) -> Attachment:
 class SqliteAttachmentRepository:
     """AttachmentRepository on the shared aiosqlite connection."""
 
-    def __init__(self, db: aiosqlite.Connection) -> None:
+    def __init__(self, db: aiosqlite.Connection, scope: Scope) -> None:
         self._db = db
+        self._scope = scope
 
-    async def add_if_room(self, attachment: Attachment, max_unsent: int) -> bool:
+    def for_user(self, user_id: str) -> "SqliteAttachmentRepository":
+        return SqliteAttachmentRepository(self._db, user_id)
+
+    async def add_if_room(
+        self, attachment: Attachment, max_unsent: int, max_user_bytes: int
+    ) -> bool:
         a = attachment
+        mine, owner = owned(self._scope)
         cursor = await self._db.execute(
-            "INSERT INTO attachments (id, conversation_id, message_id, filename, mime, kind,"
+            "INSERT INTO attachments (id, conversation_id, message_id, filename, mime, kind,"  # noqa: S608
             " size_bytes, sha256, storage_key, text, truncated, created_at)"
             " SELECT ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?"
             " WHERE (SELECT COUNT(*) FROM attachments"
-            " WHERE conversation_id = ? AND message_id IS NULL) < ?",
+            " WHERE conversation_id = ? AND message_id IS NULL) < ?"
+            " AND ? + (SELECT COALESCE(SUM(a.size_bytes), 0) FROM attachments a"
+            " JOIN conversations c ON c.id = a.conversation_id"
+            " WHERE c.user_id = (SELECT user_id FROM conversations WHERE id = ?)) <= ?"
+            f" AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND {mine})",
             (
                 a.id,
                 a.conversation_id,
@@ -53,31 +66,41 @@ class SqliteAttachmentRepository:
                 a.created_at.isoformat(timespec="microseconds"),
                 a.conversation_id,
                 max_unsent,
+                a.size_bytes,
+                a.conversation_id,
+                max_user_bytes,
+                a.conversation_id,
+                *owner,
             ),
         )
         await self._db.commit()
         return cursor.rowcount == 1
 
     async def count_unsent(self, conversation_id: str) -> int:
+        mine, owner = in_own_conversation(self._scope)
         async with self._db.execute(
-            "SELECT COUNT(*) FROM attachments WHERE conversation_id = ? AND message_id IS NULL",
-            (conversation_id,),
+            "SELECT COUNT(*) FROM attachments WHERE conversation_id = ?"  # noqa: S608
+            f" AND message_id IS NULL AND {mine}",
+            (conversation_id, *owner),
         ) as cursor:
             row = await cursor.fetchone()
         return int(row[0]) if row else 0
 
     async def get(self, conversation_id: str, attachment_id: str) -> Attachment | None:
+        mine, owner = in_own_conversation(self._scope)
         async with self._db.execute(
-            "SELECT * FROM attachments WHERE id = ? AND conversation_id = ?",
-            (attachment_id, conversation_id),
+            f"SELECT * FROM attachments WHERE id = ? AND conversation_id = ? AND {mine}",  # noqa: S608
+            (attachment_id, conversation_id, *owner),
         ) as cursor:
             row = await cursor.fetchone()
         return _attachment(row) if row else None
 
     async def list_for_conversation(self, conversation_id: str) -> list[Attachment]:
+        mine, owner = in_own_conversation(self._scope)
         async with self._db.execute(
-            "SELECT * FROM attachments WHERE conversation_id = ? ORDER BY created_at, id",
-            (conversation_id,),
+            f"SELECT * FROM attachments WHERE conversation_id = ? AND {mine}"  # noqa: S608
+            " ORDER BY created_at, id",
+            (conversation_id, *owner),
         ) as cursor:
             return [_attachment(row) for row in await cursor.fetchall()]
 
@@ -87,17 +110,21 @@ class SqliteAttachmentRepository:
         if not attachment_ids:
             return 0
         placeholders = ", ".join("?" for _ in attachment_ids)
+        mine, owner = in_own_conversation(self._scope)
         cursor = await self._db.execute(
             f"UPDATE attachments SET message_id = ?"  # noqa: S608 - placeholders only
-            f" WHERE conversation_id = ? AND message_id IS NULL AND id IN ({placeholders})",
-            (message_id, conversation_id, *attachment_ids),
+            f" WHERE conversation_id = ? AND message_id IS NULL AND id IN ({placeholders})"
+            f" AND {mine}",
+            (message_id, conversation_id, *attachment_ids, *owner),
         )
         await self._db.commit()
         return cursor.rowcount
 
     async def release(self, message_id: int) -> None:
+        mine, owner = in_own_conversation(self._scope)
         await self._db.execute(
-            "UPDATE attachments SET message_id = NULL WHERE message_id = ?", (message_id,)
+            f"UPDATE attachments SET message_id = NULL WHERE message_id = ? AND {mine}",  # noqa: S608
+            (message_id, *owner),
         )
         await self._db.commit()
 
@@ -112,10 +139,10 @@ class SqliteAttachmentRepository:
         return attachment
 
     async def storage_keys(self, conversation_id: str | None = None) -> list[str]:
-        if conversation_id is None:
-            query, params = "SELECT storage_key FROM attachments", ()
-        else:
-            query = "SELECT storage_key FROM attachments WHERE conversation_id = ?"
-            params = (conversation_id,)
+        mine, params = in_own_conversation(self._scope)
+        query = f"SELECT storage_key FROM attachments WHERE {mine}"  # noqa: S608 - fixed fragment
+        if conversation_id is not None:
+            query += " AND conversation_id = ?"
+            params += (conversation_id,)
         async with self._db.execute(query, params) as cursor:
             return [row[0] for row in await cursor.fetchall()]

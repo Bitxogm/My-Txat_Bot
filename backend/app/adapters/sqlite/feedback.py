@@ -13,6 +13,7 @@ from app.adapters.sqlite.conversations import (
     rag_chunks_from_json,
     rag_chunks_to_json,
 )
+from app.adapters.sqlite.scope import in_own_conversation, owned
 from app.domain.feedback import (
     CorrectionText,
     Feedback,
@@ -23,6 +24,7 @@ from app.domain.feedback import (
     TurnCopy,
 )
 from app.domain.rag import ReplyUse
+from app.domain.user import Scope
 
 
 def _now() -> str:
@@ -60,9 +62,10 @@ def _utc_start(day: date) -> str:
     return datetime.combine(day, time(), tzinfo=UTC).isoformat(timespec="microseconds")
 
 
-def _where(filters: FeedbackFilter) -> tuple[str, list[Any]]:
-    clauses: list[str] = []
-    params: list[Any] = []
+def _where(filters: FeedbackFilter, scope: Scope) -> tuple[str, list[Any]]:
+    mine, owner = in_own_conversation(scope)
+    clauses: list[str] = [mine]
+    params: list[Any] = [*owner]
     if filters.rating is not None:
         clauses.append("rating = ?")
         params.append(filters.rating)
@@ -84,14 +87,18 @@ def _where(filters: FeedbackFilter) -> tuple[str, list[Any]]:
     if filters.conversation_id is not None:
         clauses.append("conversation_id = ?")
         params.append(filters.conversation_id)
-    return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+    return " WHERE " + " AND ".join(clauses), params
 
 
 class SqliteFeedbackRepository:
     """FeedbackRepository on the shared aiosqlite connection."""
 
-    def __init__(self, db: aiosqlite.Connection) -> None:
+    def __init__(self, db: aiosqlite.Connection, scope: Scope) -> None:
         self._db = db
+        self._scope = scope
+
+    def for_user(self, user_id: str) -> "SqliteFeedbackRepository":
+        return SqliteFeedbackRepository(self._db, user_id)
 
     async def upsert(
         self,
@@ -103,12 +110,14 @@ class SqliteFeedbackRepository:
         turn: TurnCopy,
     ) -> Feedback:
         now = _now()
-        await self._db.execute(
-            "INSERT INTO message_feedback (id, message_id, conversation_id, rating, reasons,"
+        mine, owner = owned(self._scope)
+        cursor = await self._db.execute(
+            "INSERT INTO message_feedback (id, message_id, conversation_id, rating, reasons,"  # noqa: S608
             " correction, question, question_files, answer, model, model_approximate, provider,"
             " personality_id, personality_name, base_prompt_version, created_at, updated_at,"
             " memories, rag_chunks)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+            f" WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ? AND {mine})"
             " ON CONFLICT (message_id) DO UPDATE SET rating = excluded.rating,"
             " reasons = excluded.reasons, correction = excluded.correction,"
             " question = excluded.question, question_files = excluded.question_files,"
@@ -139,8 +148,13 @@ class SqliteFeedbackRepository:
                 now,
                 memories_to_json(turn.memories),
                 rag_chunks_to_json(turn.rag_chunks),
+                conversation_id,
+                *owner,
             ),
         )
+        if cursor.rowcount != 1:  # deleted meanwhile, or somebody else's
+            await self._db.commit()  # nothing was written: only ends the transaction
+            raise aiosqlite.IntegrityError("the conversation doesn't exist")
         await self._db.commit()
         saved = await self.get_by_message(message_id)
         if saved is None:  # pragma: no cover - just written
@@ -148,18 +162,21 @@ class SqliteFeedbackRepository:
         return saved
 
     async def get_by_message(self, message_id: int) -> Feedback | None:
+        mine, owner = in_own_conversation(self._scope)
         async with self._db.execute(
-            "SELECT * FROM message_feedback WHERE message_id = ?", (message_id,)
+            f"SELECT * FROM message_feedback WHERE message_id = ? AND {mine}",  # noqa: S608
+            (message_id, *owner),
         ) as cursor:
             row = await cursor.fetchone()
         return _feedback(row) if row else None
 
     async def replies_until(self, message_id: int) -> list[ReplyUse]:
+        mine, owner = in_own_conversation(self._scope)
         async with self._db.execute(
-            "SELECT model, rag_chunks FROM messages WHERE role = 'assistant' AND id <= ?"
+            "SELECT model, rag_chunks FROM messages WHERE role = 'assistant' AND id <= ?"  # noqa: S608
             " AND conversation_id = (SELECT conversation_id FROM messages WHERE id = ?)"
-            " ORDER BY id",
-            (message_id, message_id),
+            f" AND {mine} ORDER BY id",
+            (message_id, message_id, *owner),
         ) as cursor:
             return [
                 ReplyUse(row["model"], rag_chunks_from_json(row["rag_chunks"]))
@@ -167,14 +184,18 @@ class SqliteFeedbackRepository:
             ]
 
     async def for_conversation(self, conversation_id: str) -> dict[int, Feedback]:
+        mine, owner = in_own_conversation(self._scope)
         async with self._db.execute(
-            "SELECT * FROM message_feedback WHERE conversation_id = ?", (conversation_id,)
+            f"SELECT * FROM message_feedback WHERE conversation_id = ? AND {mine}",  # noqa: S608
+            (conversation_id, *owner),
         ) as cursor:
             return {row["message_id"]: _feedback(row) for row in await cursor.fetchall()}
 
     async def delete_by_message(self, message_id: int) -> bool:
+        mine, owner = in_own_conversation(self._scope)
         cursor = await self._db.execute(
-            "DELETE FROM message_feedback WHERE message_id = ?", (message_id,)
+            f"DELETE FROM message_feedback WHERE message_id = ? AND {mine}",  # noqa: S608
+            (message_id, *owner),
         )
         await self._db.commit()
         return cursor.rowcount > 0
@@ -182,7 +203,7 @@ class SqliteFeedbackRepository:
     async def search(
         self, filters: FeedbackFilter, limit: int, offset: int
     ) -> tuple[list[Feedback], int]:
-        where, params = _where(filters)
+        where, params = _where(filters, self._scope)
         async with self._db.execute(
             f"SELECT COUNT(*) FROM message_feedback{where}",  # noqa: S608 - fixed fragments, values bound
             params,
@@ -197,7 +218,7 @@ class SqliteFeedbackRepository:
             return [_feedback(r) for r in await cursor.fetchall()], total
 
     async def export(self, filters: FeedbackFilter) -> list[Feedback]:
-        where, params = _where(filters)
+        where, params = _where(filters, self._scope)
         async with self._db.execute(
             f"SELECT * FROM message_feedback{where}"  # noqa: S608 - fixed fragments, values bound
             " ORDER BY created_at, id",
@@ -206,13 +227,14 @@ class SqliteFeedbackRepository:
             return [_feedback(r) for r in await cursor.fetchall()]
 
     async def recent_corrections(self, limit: int, question_chars: int) -> RecentCorrections:
+        mine, owner = in_own_conversation(self._scope)
         # One row more than asked tells whether there are more, without a COUNT per message.
         async with self._db.execute(
-            "SELECT message_id, updated_at, substr(question, 1, ?) AS question, correction"
+            "SELECT message_id, updated_at, substr(question, 1, ?) AS question, correction"  # noqa: S608
             " FROM message_feedback"  # a 👎 with a correction, as the RAG indexes it
             " WHERE rating = -1 AND correction IS NOT NULL AND correction != ''"
-            " ORDER BY updated_at DESC, message_id DESC LIMIT ?",
-            (question_chars, limit + 1),
+            f" AND {mine} ORDER BY updated_at DESC, message_id DESC LIMIT ?",
+            (question_chars, *owner, limit + 1),
         ) as cursor:
             rows = await cursor.fetchall()
         items = tuple(
@@ -225,3 +247,12 @@ class SqliteFeedbackRepository:
             for r in rows[:limit]
         )
         return RecentCorrections(items, len(rows) > limit)
+
+    async def correction_ids(self) -> list[int]:
+        mine, owner = in_own_conversation(self._scope)
+        async with self._db.execute(
+            "SELECT message_id FROM message_feedback WHERE rating = -1"  # noqa: S608
+            f" AND correction IS NOT NULL AND correction != '' AND {mine} ORDER BY message_id",
+            owner,
+        ) as cursor:
+            return [row["message_id"] for row in await cursor.fetchall()]

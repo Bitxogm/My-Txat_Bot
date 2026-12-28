@@ -1,35 +1,39 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import {
   ApiError,
   getAuthStatus,
   getMe,
   isAbortError,
-  login as apiLogin,
-  logout as apiLogout,
+  recoverAccount,
+  setSessionUser,
   setUnauthorizedHandler,
-  setup as apiSetup,
+  setUserChangedHandler,
+  signIn as apiSignIn,
+  signOut as apiSignOut,
+  signUp as apiSignUp,
 } from '@/lib/api';
 import { notifyError } from '@/lib/notify-error';
 import { clearRuntimeCaches } from '@/pwa/caches';
-import { toast } from 'sonner';
 
 export type AuthState =
   | { status: 'checking' }
-  | { status: 'anonymous' }
-  /** No user yet: the first-run setup (ADR-026) instead of the login. */
-  | { status: 'setup' }
+  | { status: 'anonymous'; hasAccounts: boolean }
+  /** Signed in, with a new recovery code still to be saved. */
+  | { status: 'recovery-code'; username: string; code: string }
   | { status: 'authenticated'; username: string }
   /** The server can't be reached (no network, backend down): nothing stale is shown. */
   | { status: 'offline' };
 
 export interface UseAuth {
   state: AuthState;
-  login: (username: string, password: string) => Promise<void>;
-  /** Creates the first user with the one-time code and enters the app. */
-  setup: (code: string, username: string, password: string) => Promise<void>;
-  /** Leaves the setup for the login (the user already exists). */
-  showLogin: () => void;
-  logout: () => Promise<void>;
+  signIn: (username: string, password: string, remember: boolean) => Promise<void>;
+  signUp: (username: string, password: string, remember: boolean) => Promise<void>;
+  /** Sets a new password with the recovery code. */
+  recover: (username: string, code: string, password: string) => Promise<void>;
+  /** The new recovery code is saved: enter the app. */
+  codeSaved: () => void;
+  signOut: () => Promise<void>;
   /** Checks the session again (after being offline). */
   retry: () => void;
 }
@@ -39,11 +43,19 @@ function isUnreachable(error: unknown): boolean {
   return error instanceof ApiError && (error.kind === 'network' || error.kind === 'server');
 }
 
+/** Reads who is signed in now, and marks the requests that follow as theirs. */
+async function readUser(signal?: AbortSignal): Promise<string> {
+  setSessionUser(null);
+  const { id, username } = await getMe(signal);
+  setSessionUser(id);
+  return username;
+}
+
 export function useAuth(): UseAuth {
   const [state, setState] = useState<AuthState>({ status: 'checking' });
   const statusRef = useRef(state.status);
-  // While the user is logging out on purpose, a 401 is expected, not an "expired session".
-  const loggingOutRef = useRef(false);
+  // While the user is signing out on purpose, a 401 is expected, not an "expired session".
+  const signingOutRef = useRef(false);
 
   useEffect(() => {
     statusRef.current = state.status;
@@ -51,13 +63,16 @@ export function useAuth(): UseAuth {
 
   useEffect(
     () =>
-      // Any 401 from the API means the session is gone (expired, logged out elsewhere, restart).
+      // Any 401 from the API means the session is gone (expired or closed elsewhere).
       setUnauthorizedHandler(() => {
-        if (statusRef.current === 'authenticated' && !loggingOutRef.current) {
+        if (statusRef.current === 'authenticated' && !signingOutRef.current) {
           toast.info('Tu sesión ha caducado. Vuelve a iniciar sesión.');
         }
+        setSessionUser(null);
         void clearRuntimeCaches();
-        setState({ status: 'anonymous' });
+        setState((current) =>
+          current.status === 'anonymous' ? current : { status: 'anonymous', hasAccounts: true },
+        );
       }),
     [],
   );
@@ -68,16 +83,27 @@ export function useAuth(): UseAuth {
     setAttempt((n) => n + 1);
   }, []);
 
+  useEffect(
+    () =>
+      setUserChangedHandler(() => {
+        toast.info('Se ha entrado con otra cuenta en este navegador.');
+        setSessionUser(null);
+        void clearRuntimeCaches();
+        retry();
+      }),
+    [retry],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
-    // The status goes first: without a user there is no session to check.
+    // The status goes first: without accounts there is no session to check.
     getAuthStatus(controller.signal)
-      .then(async ({ needs_setup }) => {
-        if (needs_setup) {
-          setState({ status: 'setup' });
+      .then(async ({ has_accounts }) => {
+        if (!has_accounts) {
+          setState({ status: 'anonymous', hasAccounts: false });
           return;
         }
-        const { username } = await getMe(controller.signal);
+        const username = await readUser(controller.signal);
         setState({ status: 'authenticated', username });
       })
       .catch((error: unknown) => {
@@ -87,7 +113,7 @@ export function useAuth(): UseAuth {
           return;
         }
         notifyError(error);
-        setState({ status: 'anonymous' });
+        setState({ status: 'anonymous', hasAccounts: true });
       });
     return () => controller.abort();
   }, [attempt]);
@@ -100,24 +126,45 @@ export function useAuth(): UseAuth {
     return () => window.removeEventListener('online', retry);
   }, [state.status, retry]);
 
-  const login = useCallback(async (username: string, password: string) => {
-    await apiLogin({ username, password });
-    const me = await getMe();
-    setState({ status: 'authenticated', username: me.username });
+  const signIn = useCallback(async (username: string, password: string, remember: boolean) => {
+    await apiSignIn({ username, password, remember });
+    setState({ status: 'authenticated', username: await readUser() });
   }, []);
 
-  const setup = useCallback(async (code: string, username: string, password: string) => {
-    await apiSetup({ code, username, password });
-    const me = await getMe();
-    setState({ status: 'authenticated', username: me.username });
+  const signUp = useCallback(async (username: string, password: string, remember: boolean) => {
+    const account = await apiSignUp({ username, password, remember });
+    await readUser();
+    setState({
+      status: 'recovery-code',
+      username: account.username,
+      code: account.recovery_code,
+    });
   }, []);
 
-  const showLogin = useCallback(() => setState({ status: 'anonymous' }), []);
+  const recover = useCallback(async (username: string, code: string, password: string) => {
+    const account = await recoverAccount(username, code, password);
+    await readUser();
+    setState({
+      status: 'recovery-code',
+      username: account.username,
+      code: account.recovery_code,
+    });
+  }, []);
 
-  const logout = useCallback(async () => {
-    loggingOutRef.current = true;
+  const codeSaved = useCallback(
+    () =>
+      setState((current) =>
+        current.status === 'recovery-code'
+          ? { status: 'authenticated', username: current.username }
+          : current,
+      ),
+    [],
+  );
+
+  const signOut = useCallback(async () => {
+    signingOutRef.current = true;
     try {
-      await apiLogout();
+      await apiSignOut();
     } catch (error) {
       // 401: the session was already gone. Anything else: the server may still consider the
       // session valid (the httpOnly cookie can't be cleared from JS), so don't pretend it ended.
@@ -126,11 +173,12 @@ export function useAuth(): UseAuth {
         return;
       }
     } finally {
-      loggingOutRef.current = false;
+      signingOutRef.current = false;
     }
+    setSessionUser(null);
     await clearRuntimeCaches();
-    setState({ status: 'anonymous' });
+    setState({ status: 'anonymous', hasAccounts: true });
   }, []);
 
-  return { state, login, setup, showLogin, logout, retry };
+  return { state, signIn, signUp, recover, codeSaved, signOut, retry };
 }

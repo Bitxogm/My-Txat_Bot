@@ -9,6 +9,10 @@ from app.domain.memory import Memory, MemoryCategory
 class MemoryRepository(Protocol):
     """Memory entries about the user; the active, non-archived ones go into every prompt."""
 
+    def for_user(self, user_id: str) -> "MemoryRepository":
+        """The same repository, bound to a user: it only reads and writes what is theirs."""
+        ...
+
     async def list_all(self, now: datetime) -> list[Memory]:
         """Every entry (active, inactive and archived), after archiving the expired ones."""
         ...
@@ -35,6 +39,10 @@ class MemoryRepository(Protocol):
 
 class AppSettingsRepository(Protocol):
     """Settings the user changes from the app (not deployment configuration)."""
+
+    def for_user(self, user_id: str) -> "AppSettingsRepository":
+        """The same repository, bound to a user: it only reads and writes what is theirs."""
+        ...
 
     async def memory_to_remote(self) -> bool:
         """Whether the memory is also sent to cloud models (off by default)."""

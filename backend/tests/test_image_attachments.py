@@ -147,7 +147,7 @@ def _environment_keys() -> list[str]:
 
 
 async def test_the_parser_process_gets_no_secrets(monkeypatch) -> None:
-    monkeypatch.setenv("SESSION_SECRET", "x" * 40)
+    monkeypatch.setenv("PROVIDER_GROQ_API_KEY", "x" * 40)
 
     assert await run_isolated(_environment_keys, time_limit=30) == []
 

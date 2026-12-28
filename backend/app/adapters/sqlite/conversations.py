@@ -7,6 +7,7 @@ from typing import cast
 
 import aiosqlite
 
+from app.adapters.sqlite.scope import in_own_conversation, owned, owner_of
 from app.domain.chat import Role
 from app.domain.conversation import (
     Conversation,
@@ -19,6 +20,7 @@ from app.domain.conversation import (
 from app.domain.memory import MemoryCategory, MemorySnapshot
 from app.domain.personality import GenerationParams
 from app.domain.rag import RagChunk
+from app.domain.user import Scope
 
 
 def _now() -> str:
@@ -142,10 +144,14 @@ def _message(row: aiosqlite.Row) -> StoredMessage:
 
 
 class SqliteConversationRepository:
-    """ConversationRepository on a single aiosqlite connection (one user, low concurrency)."""
+    """ConversationRepository on a single aiosqlite connection (few users, low concurrency)."""
 
-    def __init__(self, db: aiosqlite.Connection) -> None:
+    def __init__(self, db: aiosqlite.Connection, scope: Scope) -> None:
         self._db = db
+        self._scope = scope
+
+    def for_user(self, user_id: str) -> "SqliteConversationRepository":
+        return SqliteConversationRepository(self._db, user_id)
 
     async def create(
         self, title: str, model: str, personality: PersonalitySnapshot | None = None
@@ -156,8 +162,8 @@ class SqliteConversationRepository:
         await self._db.execute(
             "INSERT INTO conversations (id, title, model, created_at, updated_at,"
             " personality_id, personality_name, personality_icon, system_prompt,"
-            " temperature, top_p, num_ctx)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " temperature, top_p, num_ctx, user_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 conversation_id,
                 title,
@@ -171,6 +177,7 @@ class SqliteConversationRepository:
                 snap.params.temperature,
                 snap.params.top_p,
                 snap.params.num_ctx,
+                owner_of(self._scope),
             ),
         )
         await self._db.commit()
@@ -182,10 +189,12 @@ class SqliteConversationRepository:
     async def list_all(self) -> list[Conversation]:
         # Drafts (no user message yet, ADR-022) are not listed: they only exist to hold files
         # attached before the first message, or a first message that failed.
+        mine, owner = owned(self._scope)
         async with self._db.execute(
-            "SELECT * FROM conversations c WHERE EXISTS ("
+            f"SELECT * FROM conversations c WHERE {mine} AND EXISTS ("  # noqa: S608 - fixed fragments
             " SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user')"
-            " ORDER BY updated_at DESC, id"
+            " ORDER BY updated_at DESC, id",
+            owner,
         ) as cursor:
             return [_conversation(row) for row in await cursor.fetchall()]
 
@@ -195,10 +204,11 @@ class SqliteConversationRepository:
         """Replace the personality snapshot only while there is no user message (atomically).
         Returns whether it changed."""
         snap = personality
+        mine, owner = owned(self._scope)
         cursor = await self._db.execute(
-            "UPDATE conversations SET personality_id = ?, personality_name = ?,"
+            "UPDATE conversations SET personality_id = ?, personality_name = ?,"  # noqa: S608
             " personality_icon = ?, system_prompt = ?, temperature = ?, top_p = ?, num_ctx = ?"
-            " WHERE id = ? AND NOT EXISTS ("
+            f" WHERE id = ? AND {mine} AND NOT EXISTS ("
             " SELECT 1 FROM messages m WHERE m.conversation_id = ? AND m.role = 'user')",
             (
                 snap.id,
@@ -209,6 +219,7 @@ class SqliteConversationRepository:
                 snap.params.top_p,
                 snap.params.num_ctx,
                 conversation_id,
+                *owner,
                 conversation_id,
             ),
         )
@@ -217,17 +228,20 @@ class SqliteConversationRepository:
 
     async def stale_drafts(self, created_before: datetime) -> list[str]:
         """Ids of conversations without any message created before the given time."""
+        mine, owner = owned(self._scope)
         async with self._db.execute(
-            "SELECT id FROM conversations c WHERE c.created_at < ? AND NOT EXISTS ("
-            " SELECT 1 FROM messages m WHERE m.conversation_id = c.id)",
+            f"SELECT id FROM conversations c WHERE {mine} AND c.created_at < ?"  # noqa: S608
+            " AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)",
             # Stored as UTC ISO text: compare in the same zone and format.
-            (created_before.astimezone(UTC).isoformat(timespec="microseconds"),),
+            (*owner, created_before.astimezone(UTC).isoformat(timespec="microseconds")),
         ) as cursor:
             return [row[0] for row in await cursor.fetchall()]
 
     async def get(self, conversation_id: str) -> Conversation | None:
+        mine, owner = owned(self._scope)
         async with self._db.execute(
-            "SELECT * FROM conversations WHERE id = ?", (conversation_id,)
+            f"SELECT * FROM conversations WHERE id = ? AND {mine}",  # noqa: S608 - fixed fragment
+            (conversation_id, *owner),
         ) as cursor:
             row = await cursor.fetchone()
         return _conversation(row) if row else None
@@ -241,39 +255,56 @@ class SqliteConversationRepository:
         rag_enabled: bool | None = None,
     ) -> Conversation | None:
         # updated_at tracks activity (new messages), so renaming doesn't reorder the list.
+        mine, owner = owned(self._scope)
         await self._db.execute(
-            "UPDATE conversations SET title = COALESCE(?, title), model = COALESCE(?, model),"
-            " rag_enabled = COALESCE(?, rag_enabled) WHERE id = ?",
-            (title, model, None if rag_enabled is None else int(rag_enabled), conversation_id),
+            "UPDATE conversations SET title = COALESCE(?, title),"  # noqa: S608 - fixed fragment
+            " model = COALESCE(?, model), rag_enabled = COALESCE(?, rag_enabled)"
+            f" WHERE id = ? AND {mine}",
+            (
+                title,
+                model,
+                None if rag_enabled is None else int(rag_enabled),
+                conversation_id,
+                *owner,
+            ),
         )
         await self._db.commit()
         return await self.get(conversation_id)
 
     async def delete(self, conversation_id: str) -> bool:
+        mine, owner = owned(self._scope)
         cursor = await self._db.execute(
-            "DELETE FROM conversations WHERE id = ?", (conversation_id,)
+            f"DELETE FROM conversations WHERE id = ? AND {mine}",  # noqa: S608 - fixed fragment
+            (conversation_id, *owner),
         )
         await self._db.commit()
         return cursor.rowcount > 0
 
     async def messages(self, conversation_id: str) -> list[StoredMessage]:
+        mine, owner = in_own_conversation(self._scope)
         async with self._db.execute(
-            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (conversation_id,)
+            f"SELECT * FROM messages WHERE conversation_id = ? AND {mine} ORDER BY id",  # noqa: S608
+            (conversation_id, *owner),
         ) as cursor:
             return [_message(row) for row in await cursor.fetchall()]
 
     async def get_message(self, message_id: int) -> StoredMessage | None:
-        async with self._db.execute("SELECT * FROM messages WHERE id = ?", (message_id,)) as cur:
+        mine, owner = in_own_conversation(self._scope)
+        async with self._db.execute(
+            f"SELECT * FROM messages WHERE id = ? AND {mine}",  # noqa: S608 - fixed fragment
+            (message_id, *owner),
+        ) as cur:
             row = await cur.fetchone()
         return _message(row) if row else None
 
     async def previous_user_message(
         self, conversation_id: str, before_id: int
     ) -> StoredMessage | None:
+        mine, owner = in_own_conversation(self._scope)
         async with self._db.execute(
-            "SELECT * FROM messages WHERE conversation_id = ? AND role = 'user' AND id < ?"
-            " ORDER BY id DESC LIMIT 1",
-            (conversation_id, before_id),
+            "SELECT * FROM messages WHERE conversation_id = ? AND role = 'user'"  # noqa: S608
+            f" AND id < ? AND {mine} ORDER BY id DESC LIMIT 1",
+            (conversation_id, before_id, *owner),
         ) as cursor:
             row = await cursor.fetchone()
         return _message(row) if row else None
@@ -288,10 +319,12 @@ class SqliteConversationRepository:
     ) -> StoredMessage:
         now = _now()
         gen = generation
+        mine, owner = owned(self._scope)
         cursor = await self._db.execute(
-            "INSERT INTO messages (conversation_id, role, content, status, created_at,"
+            "INSERT INTO messages (conversation_id, role, content, status, created_at,"  # noqa: S608
             " model, provider, base_prompt_version, memories, rag_chunks, context)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+            f" WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ? AND {mine})",
             (
                 conversation_id,
                 role,
@@ -304,8 +337,13 @@ class SqliteConversationRepository:
                 memories_to_json(gen.memories) if gen else None,
                 rag_chunks_to_json(gen.rag_chunks) if gen else None,
                 _history_to_json(gen.history) if gen else None,
+                conversation_id,
+                *owner,
             ),
         )
+        if cursor.rowcount != 1:  # deleted meanwhile, or somebody else's
+            await self._db.commit()  # nothing was written: only ends the transaction
+            raise aiosqlite.IntegrityError("the conversation doesn't exist")
         await self._db.execute(
             "UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conversation_id)
         )
@@ -321,8 +359,9 @@ class SqliteConversationRepository:
         )
 
     async def delete_message(self, conversation_id: str, message_id: int) -> None:
+        mine, owner = in_own_conversation(self._scope)
         await self._db.execute(
-            "DELETE FROM messages WHERE id = ? AND conversation_id = ?",
-            (message_id, conversation_id),
+            f"DELETE FROM messages WHERE id = ? AND conversation_id = ? AND {mine}",  # noqa: S608
+            (message_id, conversation_id, *owner),
         )
         await self._db.commit()

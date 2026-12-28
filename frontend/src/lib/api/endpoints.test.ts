@@ -1,24 +1,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  changePassword,
+  closeOtherSessions,
+  closeSession,
   countConversationFeedback,
   createMemory,
-  deleteMemory,
-  listMemories,
-  replaceMemory,
-  setMemoryToRemote,
-  exportFeedback,
-  listFeedback,
-  rateMessage,
-  unrateMessage,
   deleteAttachment,
   deleteConversation,
-  renameConversation,
-  sendMessage,
-  streamChat,
-  uploadAttachment,
+  deleteMemory,
+  exportFeedback,
   getAuthStatus,
-  setup,
-  changePassword,
+  listFeedback,
+  listMemories,
+  listSessions,
+  rateMessage,
+  recoverAccount,
+  renameConversation,
+  replaceMemory,
+  replaceRecoveryCode,
+  sendMessage,
+  setMemoryToRemote,
+  signIn,
+  signUp,
+  streamChat,
+  unrateMessage,
+  uploadAttachment,
 } from './endpoints';
 import { setUnauthorizedHandler } from './client';
 import { ApiError } from './errors';
@@ -311,40 +317,75 @@ describe('memory endpoints', () => {
   });
 });
 
-describe('first-run setup', () => {
-  it('reads the auth status', async () => {
-    const fetchMock = mockFetch(jsonResponse(200, { needs_setup: true }));
+describe('accounts', () => {
+  // Built at runtime so secret scanners don't flag a test fixture as a hardcoded password.
+  const current = ['old', 'secret', 'value'].join('-');
+  const next = ['new', 'secret', 'value'].join('-');
+  const account = { username: 'ana', recovery_code: 'AAAAA-BBBBB' };
+  const credentials = { username: 'ana', password: current, remember: true };
 
-    await expect(getAuthStatus()).resolves.toEqual({ needs_setup: true });
+  it('reads the auth status', async () => {
+    const fetchMock = mockFetch(jsonResponse(200, { has_accounts: true }));
+
+    await expect(getAuthStatus()).resolves.toEqual({ has_accounts: true });
     expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/status');
   });
 
-  it('posts the code and the credentials as JSON, never in the URL', async () => {
-    const fetchMock = mockFetch(new Response(null, { status: 204 }));
-    const credentials = { code: 'c', username: 'void', password: 'p' };
-
-    await expect(setup(credentials)).resolves.toBeUndefined();
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('/api/auth/setup');
-    expect(init?.method).toBe('POST');
-    expect(JSON.parse(String(init?.body))).toEqual(credentials);
-  });
-
-  it('does not treat a wrong code (403) as an expired session', async () => {
-    const onUnauthorized = vi.fn();
-    const unsubscribe = setUnauthorizedHandler(onUnauthorized);
-    mockFetch(
-      jsonResponse(403, {
-        error: { code: 'INVALID_SETUP_CODE', message: 'Código incorrecto', request_id: 'r' },
-      }),
+  it.each([
+    ['sign-up', () => signUp(credentials), credentials, account],
+    ['sign-in', () => signIn(credentials), credentials, undefined],
+    [
+      'recover',
+      () => recoverAccount('ana', 'CODE', next),
+      { username: 'ana', recovery_code: 'CODE', new_password: next },
+      account,
+    ],
+    [
+      'password',
+      () => changePassword(current, next),
+      { current_password: current, new_password: next },
+      undefined,
+    ],
+    ['recovery-code', () => replaceRecoveryCode(current), { current_password: current }, account],
+  ])('posts %s as JSON, never in the URL', async (path, call, body, result) => {
+    const fetchMock = mockFetch(
+      result ? jsonResponse(200, result) : new Response(null, { status: 204 }),
     );
 
-    await expect(setup({ code: 'c', username: 'void', password: 'p' })).rejects.toMatchObject({
-      kind: 'forbidden',
-      status: 403,
-      code: 'INVALID_SETUP_CODE',
-      message: 'Código incorrecto',
-    });
+    await expect(call()).resolves.toEqual(result);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`/api/auth/${path}`);
+    expect(init?.method).toBe('POST');
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
+    expect(JSON.parse(String(init?.body))).toEqual(body);
+  });
+
+  it('lists and closes sessions', async () => {
+    const sessions = [{ id: 'a', device: 'Firefox en Linux', current: true }];
+    let fetchMock = mockFetch(jsonResponse(200, { sessions }));
+    await expect(listSessions()).resolves.toEqual(sessions);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/sessions');
+
+    fetchMock = mockFetch(new Response(null, { status: 204 }));
+    await closeSession('a/b');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/sessions/a%2Fb');
+    expect(fetchMock.mock.calls[0][1]?.method).toBe('DELETE');
+
+    fetchMock = mockFetch(new Response(null, { status: 204 }));
+    await closeOtherSessions();
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/auth/sessions');
+    expect(fetchMock.mock.calls[0][1]?.method).toBe('DELETE');
+  });
+
+  it.each([
+    ['INVALID_CURRENT_PASSWORD', () => changePassword(current, next)],
+    ['INVALID_RECOVERY_CODE', () => recoverAccount('ana', 'CODE', next)],
+  ])('does not treat %s (403) as an expired session', async (code, call) => {
+    const onUnauthorized = vi.fn();
+    const unsubscribe = setUnauthorizedHandler(onUnauthorized);
+    mockFetch(jsonResponse(403, { error: { code, message: 'No', request_id: 'r' } }));
+
+    await expect(call()).rejects.toMatchObject({ kind: 'forbidden', status: 403, code });
     unsubscribe();
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
@@ -358,65 +399,9 @@ describe('first-run setup', () => {
       ),
     );
 
-    await expect(setup({ code: 'c', username: 'void', password: 'p' })).rejects.toMatchObject({
+    await expect(signIn(credentials)).rejects.toMatchObject({
       kind: 'rate_limited',
       retryAfter: 42,
     });
-  });
-});
-
-describe('changePassword', () => {
-  // Built at runtime so secret scanners don't flag a test fixture as a hardcoded password.
-  const current = ['old', 'secret', 'value'].join('-');
-  const next = ['new', 'secret', 'value'].join('-');
-
-  it('posts both passwords as JSON in snake_case, never in the URL', async () => {
-    const fetchMock = mockFetch(new Response(null, { status: 204 }));
-
-    await expect(
-      changePassword({ currentPassword: current, newPassword: next }),
-    ).resolves.toBeUndefined();
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('/api/auth/password');
-    expect(init?.method).toBe('POST');
-    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
-    expect(JSON.parse(String(init?.body))).toEqual({
-      current_password: current,
-      new_password: next,
-    });
-  });
-
-  it('does not treat a wrong current password (403) as an expired session', async () => {
-    const onUnauthorized = vi.fn();
-    const unsubscribe = setUnauthorizedHandler(onUnauthorized);
-    mockFetch(
-      jsonResponse(403, {
-        error: {
-          code: 'INVALID_CURRENT_PASSWORD',
-          message: 'Contraseña actual incorrecta',
-          request_id: 'r',
-        },
-      }),
-    );
-
-    await expect(
-      changePassword({ currentPassword: current, newPassword: next }),
-    ).rejects.toMatchObject({ kind: 'forbidden', status: 403, code: 'INVALID_CURRENT_PASSWORD' });
-    unsubscribe();
-    expect(onUnauthorized).not.toHaveBeenCalled();
-  });
-
-  it('reads the wait of a lockout from Retry-After', async () => {
-    mockFetch(
-      jsonResponse(
-        429,
-        { error: { code: 'TOO_MANY_ATTEMPTS', message: 'Demasiados', request_id: 'r' } },
-        { 'Retry-After': '90' },
-      ),
-    );
-
-    await expect(
-      changePassword({ currentPassword: current, newPassword: next }),
-    ).rejects.toMatchObject({ kind: 'rate_limited', retryAfter: 90 });
   });
 });

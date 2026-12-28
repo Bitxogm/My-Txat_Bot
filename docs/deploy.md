@@ -6,7 +6,7 @@ se acumulan las valoraciones, la memoria y el dataset.
 **Equipo**: el Aorus (placa X570) es la única máquina. Tiene una RTX 3060 de 12 GB y 64 GB de RAM, y
 arranca dos sistemas:
 - **Kali**, en su propio SSD: pruebas y uso. Aquí corre Txat según esta guía y aquí vive `data/`.
-- **Ubuntu**: desarrollo y diseño, con datos de prueba (`app.cli dev-login`).
+- **Ubuntu**: desarrollo y diseño, con datos de prueba.
 
 La misma 3060 sirve al sistema que esté arrancado; nunca corren los dos a la vez. Cada sistema tiene
 su propio Docker, así que los modelos de Ollama se descargan en cada uno por separado.
@@ -72,8 +72,7 @@ guía ni los scripts (`scripts/update.sh`, `scripts/backup.sh`) dependen de esa 
 
 ## 3. Configuración
 
-El usuario y la contraseña no van en ningún fichero: se crean desde la app en el primer arranque
-(sección 4) y el secreto de sesión se genera solo (ADR-026). La clave de Groq sí puede ser la de
+El usuario y la contraseña no van en ningún fichero: se crean desde la app (sección 4, ADR-032). La clave de Groq sí puede ser la de
 Ubuntu.
 
 1. Variables de Compose:
@@ -113,9 +112,7 @@ Ubuntu.
    PROVIDER_GROQ_CONTEXT_TOKENS=6000
    # PROVIDER_GROQ_MODELS=…                    # lista blanca opcional (ejemplo en backend/.env.example)
    ```
-   `AUTH_USERNAME`, `AUTH_PASSWORD_HASH` y `SESSION_SECRET` se dejan vacíos.
-   `APP_ENV=production` desactiva `/api/docs` y la tarjeta de acceso rápido de desarrollo (en Docker,
-   el Compose lo fuerza de todas formas). `CORS_ORIGINS` no hace falta tocarlo: el navegador habla
+   `APP_ENV=production` desactiva `/api/docs` (en Docker, el Compose lo fuerza de todas formas). `CORS_ORIGINS` no hace falta tocarlo: el navegador habla
    con el nginx del frontend, que pasa `/api` al backend en el mismo origen.
 
    La memoria (ADR-025) no se configura en `.env`: se gestiona en la app, página "Memoria". El
@@ -130,7 +127,7 @@ que recrearlo:
 docker compose --profile ollama up -d backend
 ```
 (con `.env`, p. ej. al cambiar `BIND_ADDR`, `docker compose --profile ollama up -d` sin nombrar el
-servicio). Si lo que cambia es `SESSION_SECRET`, se cierran todas las sesiones.
+servicio).
 
 ## 4. Publicar en la LAN
 
@@ -152,22 +149,13 @@ servicio). Si lo que cambia es `SESSION_SECRET`, se cierran todas las sesiones.
    docker compose --profile ollama ps
    ```
    En el primer arranque, el backend crea la base de datos y aplica todas las migraciones
-   (`Applying database migration 1` … `8` en `docker compose logs backend`). Entre ellas, la que crea
+   (`Applying database migration 1` … `11` en `docker compose logs backend`). Entre ellas, la que crea
    la memoria con una entrada de Entorno por defecto ("Uso Kali Linux / Ubuntu con zsh…"), que se
    puede editar desde la página "Memoria".
-5. Crear el usuario **en cuanto arranque**. Mientras no exista, cualquiera de la LAN podría
-   gastar el código de un solo uso (5 intentos fallidos lo anulan, ver "Problemas habituales").
-   Para evitarlo del todo, este primer arranque se puede hacer con `BIND_ADDR=127.0.0.1` y pasar a
-   la IP de LAN después.
-   1. Copiar el código del log del backend:
-      ```bash
-      docker compose logs backend | grep "SETUP CODE" | tail -n 1
-      ```
-   2. Abrir la app (`http://<IP de LAN>:5173`, o `http://127.0.0.1:5173` en la propia Kali). Sale
-      "Crear usuario y contraseña": pegar el código y elegir usuario y contraseña (mínimo 12
-      caracteres). Al crearlo, entra directamente.
-   3. A partir de aquí, la app pide el login normal. La contraseña se cambia en la página "Cuenta"
-      (grupo "Configuración" de la barra lateral).
+5. Abrir la app (`http://<IP de LAN>:5173`, o `http://127.0.0.1:5173` en la propia Kali) y registrarse
+   **en cuanto arranque**: la primera cuenta es la del dueño de la instalación. Guardar el código de
+   recuperación que sale al final: es la única forma de entrar si se olvida la contraseña. Los demás
+   de casa se registran igual, cuando quieran, y cada uno ve solo lo suyo.
 6. Desde otro equipo de casa (portátil, móvil en la misma Wi-Fi), abrir `http://<IP de LAN>:5173`.
    Desde un terminal de otro equipo:
    ```bash
@@ -453,26 +441,10 @@ la vez, así que la copia se hace desde la Kali leyendo el disco de Ubuntu.
    era anterior a la memoria, la Kali le aplica aquí las migraciones que falten (crea la entrada de
    Entorno por defecto); las respuestas anteriores quedan con la memoria "desconocida" en el
    dataset, como en Ubuntu.
-7. **Justo después del paso 6**: la base de Ubuntu trae su usuario de desarrollo (el de
-   `dev-login`, cuya contraseña está en claro en el `frontend/.env.local` de Ubuntu) y sustituye al
-   que se creó en la sección 4. Hasta cambiarla, la Kali acepta en la LAN esa contraseña. Poner una
-   nueva solo de la Kali (sin `-T`, para que no se vea al escribirla):
-   ```bash
-   docker compose exec backend python -m app.cli reset-password --username <usuario>
-   ```
-   Esto quita además la marca de `dev-login` y cierra todas las sesiones. Si en cambio la app muestra
-   "Crear usuario y contraseña" (la base de Ubuntu no tenía usuario), `reset-password` responde "No
-   hay usuario": repetir el paso 5 de la sección 4 con el código nuevo del log.
-
-   Secreto de sesión: si Ubuntu no tenía `SESSION_SECRET` en su `.env`, la base trae también su
-   secreto generado. Para no compartirlo, antes del paso 6 (con el backend parado) poner un
-   `SESSION_SECRET` propio en el `backend/.env` de la Kali (32 caracteres o más, p. ej. `openssl rand
-   -base64 48`), que tiene prioridad sobre el guardado. Si se pone con el backend ya levantado, hay
-   que recrearlo para que lo lea (`docker compose --profile ollama up -d backend`, cierra todas las
-   sesiones). No quitarlo después: sin él, el backend vuelve a usar el de Ubuntu que sigue en la
-   base.
-8. Los permisos de `data/` vienen de Ubuntu con el `rsync -a`, y guarda el hash de la contraseña y
-   quizá el secreto: dejarla solo para el usuario de la Kali (el contenedor corre con su mismo UID):
+7. Las cuentas vienen con la base: se entra con el usuario y la contraseña que se usaban en Ubuntu, y
+   las creadas en la Kali desaparecen con su base. Si la de Ubuntu era de v0.6.1 o anterior, la app
+   pide crear la primera cuenta, que se queda con todo: registrarse nada más arrancar.
+8. Los permisos de `data/` vienen de Ubuntu con el `rsync -a`: dejarla solo para el usuario de la Kali (el contenedor corre con su mismo UID):
    ```bash
    chmod 700 data
    ```
@@ -539,8 +511,7 @@ ubicación: funciona esté donde esté el clon y desde cualquier carpeta (cron i
    (sale `CMD (…backup.sh…)` si la lanzó; entonces el error está en `backup.log`).
 7. Llevar `~/txat-backups` a otro disco de vez en cuando (un disco USB, o el disco de Ubuntu montado
    como en la sección 6, esta vez con escritura): una copia en el mismo disco no sirve si el disco
-   falla. Las copias llevan el hash de la contraseña y quizá el
-   secreto de sesión: en un disco FAT/exFAT pierden los permisos 600, así que mejor ext4 o un disco
+   falla. Las copias llevan las conversaciones y los hashes de las contraseñas: en un disco FAT/exFAT pierden los permisos 600, así que mejor ext4 o un disco
    cifrado.
 
 **Restaurar una copia** (p. ej. la del 2026-12-01):
@@ -590,10 +561,11 @@ Las crea Claude al cerrar cada release, cuando Void la pide (`CLAUDE.md`, "Versi
    ```bash
    git diff <etiqueta anterior> -- .env.example backend/.env.example
    ```
-5. Instalaciones de antes de v0.2.0 (credenciales en `backend/.env`): al actualizar, el backend
-   importa `AUTH_USERNAME` y `AUTH_PASSWORD_HASH` a la base de datos y el log avisa de que ya se pueden
-   quitar. Se entra con la contraseña de siempre. No quitarlas hasta estar seguro de no volver a
-   v0.1.0, que solo las lee del `.env` (y no conoce una contraseña cambiada desde la app).
+5. **Al pasar a v0.7.0** (cuentas de usuario): el usuario y la contraseña de antes dejan de existir. Abrir la
+   app **nada más actualizar** y registrarse: la primera cuenta se queda con las conversaciones, la
+   memoria, las correcciones y los ajustes que había. Las líneas `AUTH_USERNAME`,
+   `AUTH_PASSWORD_HASH`, `SESSION_SECRET` y `DEV_LOGIN` de `backend/.env` ya no hacen nada y se pueden
+   borrar. Volver a v0.6.1 exige restaurar la copia que hace el script.
 6. De vez en cuando, actualizar la imagen de Ollama:
    ```bash
    docker compose --profile ollama pull ollama && docker compose --profile ollama up -d ollama
@@ -603,12 +575,10 @@ Las crea Claude al cerrar cada release, cuando Void la pide (`CLAUDE.md`, "Versi
 
 Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
 
-- [ ] Al recargar, la app pide login (no el asistente), y entra con el usuario y la contraseña
-  creados en la sección 4 (no aparece la tarjeta de acceso rápido).
-- [ ] "Cuenta": cambiar la contraseña con la actual mal (error genérico) y luego bien; otro navegador
-  con sesión abierta vuelve al login.
-- [ ] Rescate: `docker compose exec backend python -m app.cli reset-password` cambia la contraseña sin
-  reiniciar y cierra la sesión del navegador.
+- [ ] Al abrir la app en otro navegador sale "Iniciar sesión", y se entra con la cuenta de la sección 4.
+- [ ] "Cuenta": cambiar la contraseña con la actual mal (error junto al campo) y luego bien; otro
+  navegador con sesión abierta vuelve a "Iniciar sesión".
+- [ ] Una segunda cuenta no ve las conversaciones, la memoria ni las correcciones de la primera.
 - [ ] Chat con `qwen3.5:9b`: la primera respuesta tarda un poco (carga en GPU) y la segunda no.
 - [ ] Chat con un modelo `groq/...`: responde y avisa de que el contenido sale de la red.
 - [ ] Subir una imagen a un modelo con visión (o comprobar que con uno sin visión se bloquea el envío).
@@ -644,18 +614,15 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
   (o cambiar `OLLAMA_PORT` en `.env`); para la app, cambiar `FRONTEND_PORT`.
 - **No carga desde otro equipo, pero sí en la Kali.** `BIND_ADDR` sigue en `127.0.0.1`, la IP de LAN
   cambió (fijarla en el router) o hay un cortafuegos en la Kali (`sudo ufw status` si se usa ufw).
-- **El login funciona pero vuelve a pedirlo enseguida.** `COOKIE_SECURE=true` con HTTP: el navegador
+- **Entra pero vuelve a "Iniciar sesión" enseguida.** `COOKIE_SECURE=true` con HTTP: el navegador
   descarta la cookie. Dejarlo en `false` mientras no haya HTTPS.
-- **Olvidé la contraseña.** Desde la Kali, sin `-T` (con `-T` la contraseña se vería al escribirla):
-  `docker compose exec backend python -m app.cli reset-password`. Cierra todas las sesiones.
-- **"Código incorrecto" con el código bueno, o no recuerdo el código.** Tras 5 fallos el código deja
-  de valer. Reiniciar el backend saca uno nuevo: `docker compose restart backend` y
-  `docker compose logs backend | grep "SETUP CODE" | tail -n 1` (el log conserva los códigos de
-  arranques anteriores: vale el último). Si no sale ningún código y la app pide login, ya
-  hay usuario: usar `reset-password`.
-- **La API responde 503 `AUTH_NOT_CONFIGURED` y no sale el asistente.** El log del backend dice por
-  qué: un `AUTH_PASSWORD_HASH` roto o sin `AUTH_USERNAME` en `backend/.env` (dejar los dos vacíos para
-  usar el asistente) o un `SESSION_SECRET` de menos de 32 caracteres.
+- **"Esta dirección no está permitida".** La app se abre con un dominio público propio: añadirlo a
+  `ALLOWED_HOSTS` en `backend/.env` y recrear el backend. La IP y los nombres de casa valen siempre.
+- **Olvidé la contraseña.** "He olvidado la contraseña" en la pantalla de inicio, con el código de
+  recuperación. Si hay otra sesión abierta, sirve para usar la app, pero crear un código nuevo pide la
+  contraseña. Sin contraseña ni código, la cuenta no se puede recuperar.
+- **"Demasiados intentos fallidos".** Esperar los minutos que dice el aviso. Con el código de recuperación
+  se puede entrar sin esperar.
 - **Cambié `backend/.env` y el backend sigue igual.** `docker compose restart backend` no relee el
   `env_file`: recrear con `docker compose --profile ollama up -d backend` (sección 3).
 - **`ollama pull` falla con `412` / "requires a newer version of Ollama".** La imagen de Ollama es

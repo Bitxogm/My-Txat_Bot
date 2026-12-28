@@ -356,7 +356,7 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
         ) : page === 'osint' ? (
           <OsintSourcesPage />
         ) : page === 'account' ? (
-          <AccountPage username={username} />
+          <AccountPage username={username} onSignOut={onLogout} />
         ) : page === 'corrections' ? (
           <CorrectionsPage
             models={models.map((m) => m.name)}

@@ -24,6 +24,7 @@ from app.adapters.sqlite.database import connect, sqlite_path
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
 from app.core.config import RagSourceConfig, Settings
 from app.core.errors import ModelNotFoundError, ModelUnavailableError
+from app.domain.user import ALL_USERS
 from app.ports.vector_index import IndexModelMismatchError
 from app.rag.corrections import CORRECTIONS, sync_corrections
 from app.rag.indexing import IndexReport, index_source, rebuild_local_lexical
@@ -278,7 +279,7 @@ async def _index_sources(
             else:
                 db = await connect(str(database))
                 try:
-                    feedback = SqliteFeedbackRepository(db)
+                    feedback = SqliteFeedbackRepository(db, ALL_USERS)
                     if not await _report(
                         CORRECTIONS, sync_corrections(feedback, local_only, index, full=full), say
                     ):

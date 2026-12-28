@@ -10,7 +10,7 @@ as ``rag-index``, so ``eval --rag on`` runs with the backend stopped.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Iterable, Sequence
+from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,10 +49,18 @@ class BatteryIndex:
         return await self._index.sources()
 
     async def search(
-        self, sources: Sequence[str], embed_model: str, vector: Sequence[float], *, limit: int
+        self,
+        sources: Sequence[str],
+        embed_model: str,
+        vector: Sequence[float],
+        limit: int,
+        *,
+        only_paths: Mapping[str, Collection[str]] | None = None,
     ) -> list[SearchHit]:
         """The nearest fragments the battery may use."""
-        hits = await self._index.search(sources, embed_model, vector, limit=limit)
+        hits = await self._index.search(
+            sources, embed_model, vector, limit=limit, only_paths=only_paths
+        )
         return [h for h in hits if _usable(h.source, h.visibility)]
 
     async def fragments(

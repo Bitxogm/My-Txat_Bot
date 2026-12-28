@@ -1,295 +1,140 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, changePassword, setUnauthorizedHandler, type ApiErrorKind } from '@/lib/api';
-import { notifyError } from '@/lib/notify-error';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ApiError,
+  changePassword,
+  closeOtherSessions,
+  closeSession,
+  listSessions,
+  replaceRecoveryCode,
+  type UserSession,
+} from '@/lib/api';
 import { AccountPage } from './account-page';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   changePassword: vi.fn(),
+  closeOtherSessions: vi.fn(),
+  closeSession: vi.fn(),
+  listSessions: vi.fn(),
+  replaceRecoveryCode: vi.fn(),
 }));
-vi.mock('@/lib/notify-error', () => ({ notifyError: vi.fn() }));
-vi.mock('sonner', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('sonner')>()),
-  toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() },
-}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 // Built at runtime so secret scanners don't flag a test fixture as a hardcoded password.
-const CURRENT = ['current', 'secret', 'value'].join('-');
-const NEW = ['brand', 'new', 'secret', 'value'].join('-');
-
-afterEach(() => {
-  vi.clearAllMocks();
-  vi.restoreAllMocks();
+const CURRENT = ['la', 'de', 'antes'].join(' ');
+const NEXT = ['una', 'frase', 'de', 'prueba'].join(' ');
+const WRONG = new ApiError({
+  kind: 'forbidden',
+  status: 403,
+  code: 'INVALID_CURRENT_PASSWORD',
+  message: 'Contraseña actual incorrecta',
+  requestId: 'r',
 });
 
-function apiError(kind: ApiErrorKind, status: number | null, code: string, message: string) {
-  return new ApiError({ kind, status, code, message, requestId: 'r' });
-}
+const session = (id: string, device: string, current = false): UserSession => ({
+  id,
+  device,
+  current,
+  created_at: '2026-12-01T10:00:00Z',
+  last_used_at: '2026-12-02T10:00:00Z',
+});
+const HERE = session('a', 'Firefox en Linux', true);
+const PHONE = session('b', 'Chrome en Android');
 
-function renderPage() {
-  render(<AccountPage username="void" />);
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(listSessions).mockResolvedValue([HERE, PHONE]);
+});
+
+function open(onSignOut = vi.fn()) {
+  render(<AccountPage username="ana" onSignOut={onSignOut} />);
   return userEvent.setup();
 }
 
-interface Values {
-  current?: string;
-  password?: string;
-  confirm?: string;
-}
+const section = (name: string) => within(screen.getByRole('region', { name }));
 
-function fields() {
-  return {
-    current: screen.getByLabelText('Contraseña actual'),
-    password: screen.getByLabelText('Contraseña nueva'),
-    confirm: screen.getByLabelText('Repite la contraseña nueva'),
-  };
-}
+it('signs out', async () => {
+  const onSignOut = vi.fn();
+  const user = open(onSignOut);
+  await user.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
+  expect(onSignOut).toHaveBeenCalledOnce();
+});
 
-async function fill(user: ReturnType<typeof userEvent.setup>, values: Values = {}) {
-  const { current = CURRENT, password = NEW } = values;
-  const confirm = values.confirm ?? password;
-  const f = fields();
-  if (current) await user.type(f.current, current);
-  if (password) await user.type(f.password, password);
-  if (confirm) await user.type(f.confirm, confirm);
-  await user.click(screen.getByRole('button', { name: 'Cambiar contraseña' }));
-}
-
-function expectCleared() {
-  const f = fields();
-  expect(f.current).toHaveValue('');
-  expect(f.password).toHaveValue('');
-  expect(f.confirm).toHaveValue('');
-}
-
-describe('AccountPage', () => {
-  it('has the autocomplete hints and the read-only username', () => {
-    renderPage();
-
-    const username = screen.getByLabelText('Usuario');
-    expect(username).toHaveAttribute('autocomplete', 'username');
-    expect(username).toHaveAttribute('readonly');
-    expect(username).toHaveValue('void');
-    const f = fields();
-    expect(f.current).toHaveAttribute('autocomplete', 'current-password');
-    expect(f.password).toHaveAttribute('autocomplete', 'new-password');
-    expect(f.confirm).toHaveAttribute('autocomplete', 'new-password');
-  });
-
-  it('asks for the current password', async () => {
-    const user = renderPage();
-
-    await fill(user, { current: '' });
-
-    const { current } = fields();
-    expect(current).toHaveAttribute('aria-invalid', 'true');
-    expect(current).toHaveAccessibleDescription('Escribe tu contraseña actual.');
-    expect(current).toHaveFocus();
-    expect(changePassword).not.toHaveBeenCalled();
-  });
-
-  it('rejects a short new password, focusing it, without sending anything', async () => {
-    const user = renderPage();
-
-    await fill(user, { password: 'short', confirm: 'short' });
-
-    const { password } = fields();
-    expect(password).toHaveAttribute('aria-invalid', 'true');
-    expect(password).toHaveAccessibleDescription(/al menos 12 caracteres/);
-    expect(password).toHaveFocus();
-    expect(changePassword).not.toHaveBeenCalled();
-  });
-
-  it('rejects a new password over 1024 characters', async () => {
-    const user = renderPage();
-    const long = 'a'.repeat(1025);
-    const f = fields();
-
-    await user.type(f.current, CURRENT);
-    await user.click(f.password);
-    await user.paste(long);
-    await user.click(f.confirm);
-    await user.paste(long);
+describe('password', () => {
+  async function change(user: ReturnType<typeof userEvent.setup>, confirm = NEXT) {
+    await user.type(screen.getByLabelText('Contraseña actual'), CURRENT);
+    await user.type(screen.getByLabelText('Contraseña nueva'), NEXT);
+    await user.type(screen.getByLabelText('Repite la contraseña nueva'), confirm);
     await user.click(screen.getByRole('button', { name: 'Cambiar contraseña' }));
+  }
 
-    expect(f.password).toHaveAccessibleDescription(/más de 1024 caracteres/);
+  it('changes it and reads the sessions again', async () => {
+    const user = open();
+    await screen.findByText('Chrome en Android');
+    vi.mocked(listSessions).mockResolvedValue([HERE]);
+    await change(user);
+
+    expect(changePassword).toHaveBeenCalledWith(CURRENT, NEXT);
+    await waitFor(() => expect(screen.queryByText('Chrome en Android')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Contraseña actual')).toHaveValue('');
+    expect(toast.success).toHaveBeenCalled();
+  });
+
+  it('marks a wrong current password', async () => {
+    const user = open();
+    vi.mocked(changePassword).mockRejectedValue(WRONG);
+    await change(user);
+
+    expect(await screen.findByText('Contraseña actual incorrecta')).toBeInTheDocument();
+    expect(screen.getByLabelText('Contraseña actual')).toHaveFocus();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('checks the repeated one before sending', async () => {
+    const user = open();
+    await change(user, 'otra');
+    expect(screen.getByText('Las contraseñas no coinciden.')).toBeInTheDocument();
     expect(changePassword).not.toHaveBeenCalled();
   });
+});
 
-  it('rejects new passwords that do not match', async () => {
-    const user = renderPage();
+it('creates a new recovery code with the password and shows it once', async () => {
+  const user = open();
+  const recovery = section('Código de recuperación');
+  vi.mocked(replaceRecoveryCode).mockResolvedValue({ username: 'ana', recovery_code: 'NUEVO' });
 
-    await fill(user, { confirm: `${NEW}x` });
+  await user.type(recovery.getByLabelText('Confirma tu contraseña'), CURRENT);
+  await user.click(recovery.getByRole('button', { name: 'Crear un código nuevo' }));
+  expect(await recovery.findByText('NUEVO')).toBeInTheDocument();
+  expect(replaceRecoveryCode).toHaveBeenCalledWith(CURRENT);
 
-    const { confirm } = fields();
-    expect(confirm).toHaveAccessibleDescription('Las contraseñas no coinciden.');
-    expect(confirm).toHaveFocus();
-    expect(changePassword).not.toHaveBeenCalled();
+  await user.click(recovery.getByRole('checkbox', { name: /Lo he guardado/ }));
+  await user.click(recovery.getByRole('button', { name: 'Continuar' }));
+  expect(recovery.queryByText('NUEVO')).not.toBeInTheDocument();
+});
+
+describe('sessions', () => {
+  it('closes one, and not the current one', async () => {
+    const user = open();
+    const list = await screen.findByRole('list', { name: 'Sesiones abiertas' });
+    expect(within(list).getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByText('Esta sesión')).toBeInTheDocument();
+
+    vi.mocked(listSessions).mockResolvedValue([HERE]);
+    await user.click(screen.getByRole('button', { name: 'Cerrar la sesión de Chrome en Android' }));
+
+    expect(closeSession).toHaveBeenCalledWith('b');
+    await waitFor(() => expect(screen.queryByText('Chrome en Android')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Cerrar todas las demás' })).toBeNull();
   });
 
-  it('changes the password, says so and clears the fields', async () => {
-    vi.mocked(changePassword).mockResolvedValue(undefined);
-    const user = renderPage();
-
-    await fill(user);
-
-    expect(changePassword).toHaveBeenCalledWith({ currentPassword: CURRENT, newPassword: NEW });
-    expect(toast.success).toHaveBeenCalledWith(
-      'Contraseña cambiada. Las demás sesiones se han cerrado.',
-    );
-    expectCleared();
-  });
-
-  it('shows a wrong current password on its field, not as an expired session', async () => {
-    const onUnauthorized = vi.fn();
-    const unsubscribe = setUnauthorizedHandler(onUnauthorized);
-    vi.mocked(changePassword).mockRejectedValue(
-      apiError('forbidden', 403, 'INVALID_CURRENT_PASSWORD', 'Lo que diga el servidor'),
-    );
-    const user = renderPage();
-
-    await fill(user);
-
-    const { current } = fields();
-    expect(current).toHaveAttribute('aria-invalid', 'true');
-    expect(current).toHaveAccessibleDescription('Contraseña actual incorrecta.');
-    expect(current).toHaveFocus();
-    expect(screen.queryByText(/Lo que diga el servidor/)).not.toBeInTheDocument();
-    expectCleared();
-    expect(onUnauthorized).not.toHaveBeenCalled();
-    expect(notifyError).not.toHaveBeenCalled();
-    expect(toast.error).not.toHaveBeenCalled();
-    expect(toast.success).not.toHaveBeenCalled();
-    unsubscribe();
-  });
-
-  it('asks to retry when the password changed in another session meanwhile', async () => {
-    vi.mocked(changePassword).mockRejectedValue(
-      apiError('server', 409, 'PASSWORD_CHANGED_CONCURRENTLY', 'Lo que diga el servidor'),
-    );
-    const user = renderPage();
-
-    await fill(user);
-
-    expect(
-      await screen.findByText(
-        'La contraseña acaba de cambiar en otra sesión. Vuelve a intentarlo.',
-      ),
-    ).toBeInTheDocument();
-    expect(fields().current).not.toHaveAttribute('aria-invalid', 'true');
-    expectCleared();
-    expect(notifyError).not.toHaveBeenCalled();
-    expect(toast.success).not.toHaveBeenCalled();
-  });
-
-  it('sends a 403 for another reason to the generic error handler', async () => {
-    vi.mocked(changePassword).mockRejectedValue(apiError('forbidden', 403, 'FORBIDDEN', 'Otro'));
-    const user = renderPage();
-
-    await fill(user);
-
-    expect(notifyError).toHaveBeenCalled();
-    expect(fields().current).not.toHaveAttribute('aria-invalid', 'true');
-  });
-
-  it('says how long to wait when rate limited', async () => {
-    vi.mocked(changePassword).mockRejectedValue(
-      new ApiError({
-        kind: 'rate_limited',
-        status: 429,
-        code: 'TOO_MANY_ATTEMPTS',
-        message: 'Demasiados intentos',
-        requestId: 'r',
-        retryAfter: 45,
-      }),
-    );
-    const user = renderPage();
-
-    await fill(user);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Demasiados intentos fallidos. Espera 45 s y vuelve a intentarlo.',
-    );
-    expectCleared();
-    expect(notifyError).not.toHaveBeenCalled();
-  });
-
-  it('shows a validation error from the server in the form', async () => {
-    vi.mocked(changePassword).mockRejectedValue(
-      apiError('validation', 422, 'VALIDATION_ERROR', 'Datos no válidos'),
-    );
-    const user = renderPage();
-
-    await fill(user);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Datos no válidos');
-    expectCleared();
-    expect(notifyError).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['network', null, 'NETWORK_ERROR'],
-    ['server', 500, 'INTERNAL_ERROR'],
-  ] as const)('sends %s failures to the toast', async (kind, status, code) => {
-    const failure = apiError(kind, status, code, 'Falló');
-    vi.mocked(changePassword).mockRejectedValue(failure);
-    const user = renderPage();
-
-    await fill(user);
-
-    expect(notifyError).toHaveBeenCalledWith(failure);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expectCleared();
-  });
-
-  it('leaves an expired session (401) to the login redirect, without blaming the current password', async () => {
-    const failure = apiError('unauthorized', 401, 'UNAUTHORIZED', 'Sesión caducada');
-    vi.mocked(changePassword).mockRejectedValue(failure);
-    const user = renderPage();
-
-    await fill(user);
-
-    expect(notifyError).toHaveBeenCalledWith(failure);
-    expect(fields().current).not.toHaveAttribute('aria-invalid', 'true');
-    expect(screen.queryByText('Contraseña actual incorrecta.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(toast.success).not.toHaveBeenCalled();
-    expectCleared();
-  });
-
-  it('sends only once while a request is in flight', async () => {
-    let resolve: () => void = () => undefined;
-    vi.mocked(changePassword).mockImplementation(
-      () =>
-        new Promise<void>((r) => {
-          resolve = r;
-        }),
-    );
-    const user = renderPage();
-
-    await fill(user);
-    const button = screen.getByRole('button', { name: 'Cambiando…' });
-    expect(button).toBeDisabled();
-    await user.click(button);
-    resolve();
-
-    expect(changePassword).toHaveBeenCalledOnce();
-  });
-
-  it('keeps the passwords out of storage and the URL', async () => {
-    const setItem = vi.spyOn(Storage.prototype, 'setItem');
-    const initialUrl = window.location.href;
-    vi.mocked(changePassword).mockResolvedValue(undefined);
-    const user = renderPage();
-
-    await fill(user);
-
-    expect(setItem).not.toHaveBeenCalled();
-    expect(window.location.href).toBe(initialUrl);
-    expect(window.location.href).not.toContain(CURRENT);
-    expect(window.location.href).not.toContain(NEW);
+  it('closes the others', async () => {
+    const user = open();
+    await user.click(await screen.findByRole('button', { name: 'Cerrar todas las demás' }));
+    expect(closeOtherSessions).toHaveBeenCalledOnce();
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(2));
   });
 });

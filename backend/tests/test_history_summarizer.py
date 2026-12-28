@@ -413,14 +413,14 @@ async def test_a_reply_that_ends_while_deleting_does_not_send_it(
 ) -> None:
     chat = await long_chat(client, summarizer, turns=2)
     model.gate = asyncio.Event()
-    delete = app.state.conversations.delete
+    delete = SqliteConversationRepository.delete
 
-    async def slow(conversation_id: str) -> bool:
+    async def slow(repo: SqliteConversationRepository, conversation_id: str) -> bool:
         summarizer.schedule(module.SummaryJob(chat, "m", GenerationParams(), 8192, 1000))
         await asyncio.wait_for(model.started.wait(), 5)
-        return bool(await delete(conversation_id))
+        return await delete(repo, conversation_id)
 
-    monkeypatch.setattr(app.state.conversations, "delete", slow)
+    monkeypatch.setattr(SqliteConversationRepository, "delete", slow)
     assert (await client.delete(f"/api/conversations/{chat}")).status_code == 204
 
     assert model.closed == len(model.summaries) == 1

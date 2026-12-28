@@ -104,6 +104,32 @@ class PayloadTooLargeError(AppError):
     message = "El fichero supera el tamaño máximo permitido"
 
 
+class UploadQuotaExceededError(AppError):
+    status_code = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+    code = "UPLOAD_QUOTA_EXCEEDED"
+    message = (
+        "Has llenado tu espacio de adjuntos. Borra conversaciones con ficheros para liberar sitio."
+    )
+
+
+class HostNotAllowedError(AppError):
+    status_code = HTTPStatus.FORBIDDEN
+    code = "HOST_NOT_ALLOWED"
+    message = "Esta dirección no está permitida. Entra por la IP o añade el nombre a ALLOWED_HOSTS."
+
+
+class OriginNotAllowedError(AppError):
+    status_code = HTTPStatus.FORBIDDEN
+    code = "ORIGIN_NOT_ALLOWED"
+    message = "La petición viene de otra página"
+
+
+class SessionUserChangedError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "SESSION_USER_CHANGED"
+    message = "Se ha entrado con otra cuenta en este navegador"
+
+
 class LengthRequiredError(AppError):
     status_code = HTTPStatus.LENGTH_REQUIRED
     code = "LENGTH_REQUIRED"
@@ -146,21 +172,33 @@ class TooManyLoginAttemptsError(AppError):
     message = "Demasiados intentos fallidos. Espera unos minutos."
 
 
-class AuthNotConfiguredError(AppError):
-    status_code = HTTPStatus.SERVICE_UNAVAILABLE
-    code = "AUTH_NOT_CONFIGURED"
-    message = "El login no está configurado en el servidor"
-
-
-class InvalidSetupCodeError(AppError):
+class InvalidRecoveryCodeError(AppError):
     # 403, not 401: the client treats any 401 as "session expired" and sends the user to login.
     status_code = HTTPStatus.FORBIDDEN
-    code = "INVALID_SETUP_CODE"
-    message = "Código incorrecto"
+    code = "INVALID_RECOVERY_CODE"
+    message = "Usuario o código de recuperación incorrectos"
+
+
+class UsernameTakenError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "USERNAME_TAKEN"
+    message = "Ese usuario ya existe. Elige otro o inicia sesión."
+
+
+class TooManySignUpsError(AppError):
+    status_code = HTTPStatus.TOO_MANY_REQUESTS
+    code = "TOO_MANY_SIGN_UPS"
+    message = "Se han creado demasiadas cuentas seguidas. Espera un poco."
+
+
+class SessionNotFoundError(AppError):
+    status_code = HTTPStatus.NOT_FOUND
+    code = "SESSION_NOT_FOUND"
+    message = "Esa sesión ya no está abierta"
 
 
 class InvalidCurrentPasswordError(AppError):
-    # 403, not 401, like INVALID_SETUP_CODE: a 401 would make the client drop the session that is
+    # 403, not 401, like INVALID_RECOVERY_CODE: a 401 would make the client drop the session that is
     # changing the password and send the user to login.
     status_code = HTTPStatus.FORBIDDEN
     code = "INVALID_CURRENT_PASSWORD"
@@ -171,12 +209,6 @@ class PasswordChangedConcurrentlyError(AppError):
     status_code = HTTPStatus.CONFLICT
     code = "PASSWORD_CHANGED_CONCURRENTLY"
     message = "La contraseña acaba de cambiar en otra sesión. Vuelve a intentarlo."
-
-
-class SetupAlreadyDoneError(AppError):
-    status_code = HTTPStatus.CONFLICT
-    code = "SETUP_ALREADY_DONE"
-    message = "El usuario ya existe. Inicia sesión."
 
 
 class ModelUnavailableError(AppError):
@@ -297,12 +329,17 @@ def internal_error_response() -> JSONResponse:
     return error_response(500, AppError.code, AppError.message)
 
 
-async def _handle_app_error(_: Request, exc: AppError) -> JSONResponse:
-    if exc.status_code >= 500:
-        logger.error("%s: %s", exc.code, exc.message)
+def app_error_response(exc: AppError) -> JSONResponse:
+    """The response of an AppError."""
     response = error_response(exc.status_code, exc.code, exc.message, exc.details)
     response.headers.update(exc.headers)
     return response
+
+
+async def _handle_app_error(_: Request, exc: AppError) -> JSONResponse:
+    if exc.status_code >= 500:
+        logger.error("%s: %s", exc.code, exc.message)
+    return app_error_response(exc)
 
 
 async def _handle_http_exception(_: Request, exc: StarletteHTTPException) -> JSONResponse:

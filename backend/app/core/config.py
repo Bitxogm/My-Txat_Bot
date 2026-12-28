@@ -20,8 +20,6 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-MIN_SESSION_SECRET_LENGTH = 32
-
 # Provider names go into environment variable names (PROVIDER_<NAME>_...): letters and digits.
 PROVIDER_NAME = re.compile(r"^[a-z0-9]{1,20}$")
 RESERVED_PROVIDER_NAMES = frozenset({"ollama"})
@@ -275,20 +273,19 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/txatbot.db"
 
-    # Imported once into the database when it has no user yet; ignored after that (ADR-026).
-    auth_username: str = ""
-    auth_password_hash: SecretStr = SecretStr("")
-    # Written by `app.cli dev-login`: the imported user is marked as created by it.
-    dev_login: bool = False
-    # Empty = generated once and kept in the database (ADR-026).
-    session_secret: SecretStr = SecretStr("")
+    # Without "Recordarme" the cookie goes when the browser is closed, and the session after this.
     session_ttl_hours: int = Field(default=72, gt=0)
+    # With it, both last this long.
+    session_remember_days: int = Field(default=30, gt=0)
     # Only set to true when the app is served over HTTPS; browsers drop Secure cookies on HTTP.
     cookie_secure: bool = False
+    # Failed attempts per account; the whole server allows ten times as many.
     login_max_failures: int = Field(default=5, gt=0)
     login_window_seconds: int = Field(default=300, gt=0)
 
     cors_origins: str = "http://localhost:5173"
+    # Extra names the app is opened with. IP addresses and names of a home network always work.
+    allowed_hosts: str = ""
 
     # RAG (ADR-027, docs/specs/rag.md). Sources are folders of markdown inside rag_sources_dir.
     rag_sources: str = ""
@@ -316,6 +313,8 @@ class Settings(BaseSettings):
     rag_corrections_lexical_max: int = Field(default=500, ge=0, le=2000)
 
     upload_max_mb: int = Field(default=20, gt=0)
+    # Total of each user: anyone in the network can sign up, and the disk is common.
+    upload_user_quota_mb: int = Field(default=2048, gt=0)
     # Where uploaded files are stored (a Docker volume in production: ./data -> /app/data).
     upload_dir: str = "./data/uploads"
 
@@ -323,6 +322,16 @@ class Settings(BaseSettings):
     def upload_max_bytes(self) -> int:
         """UPLOAD_MAX_MB in bytes."""
         return self.upload_max_mb * 1024 * 1024
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        """ALLOWED_HOSTS as a list in lowercase, without blanks."""
+        return [host.strip().lower() for host in self.allowed_hosts.split(",") if host.strip()]
+
+    @property
+    def upload_user_quota_bytes(self) -> int:
+        """UPLOAD_USER_QUOTA_MB in bytes."""
+        return self.upload_user_quota_mb * 1024 * 1024
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -505,10 +514,17 @@ class Settings(BaseSettings):
         return list(self._rag_sources)
 
     def with_rag_sources(self, names: Collection[str]) -> "Settings":
-        """A copy that only knows the RAG folder sources in ``names`` (the battery's runs)."""
+        """A copy that only knows the RAG folder sources in ``names``."""
         copy = self.model_copy()
         copy._rag_sources = [s for s in self._rag_sources if s.name in names]
         return copy
+
+    def with_shared_rag_sources(self) -> "Settings":
+        """A copy without the personal sources (writeups...): what anybody but the owner of the
+        installation searches, since anyone in the network can sign up (ADR-032)."""
+        return self.with_rag_sources(
+            {s.name for s in self._rag_sources if s.visibility == "public"}
+        )
 
     @property
     def rag_source_names(self) -> frozenset[str]:

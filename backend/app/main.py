@@ -11,7 +11,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.adapters.files.local_storage import LocalFileStorage, sweep_orphans
 from app.adapters.llm_factory import build_llm_provider
 from app.adapters.sqlite.attachments import SqliteAttachmentRepository
-from app.adapters.sqlite.auth import SqliteAuthRepository
 from app.adapters.sqlite.conversations import SqliteConversationRepository
 from app.adapters.sqlite.database import connect, sqlite_path
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
@@ -19,6 +18,7 @@ from app.adapters.sqlite.memories import SqliteAppSettingsRepository, SqliteMemo
 from app.adapters.sqlite.osint_sources import SqliteOsintSourceRepository
 from app.adapters.sqlite.personalities import SqlitePersonalityRepository
 from app.adapters.sqlite.summaries import SqliteSummaryRepository
+from app.adapters.sqlite.users import SqliteSessionRepository, SqliteUserRepository
 from app.api.dependencies import require_session
 from app.api.routes import (
     attachments,
@@ -32,13 +32,14 @@ from app.api.routes import (
     osint_sources,
     personalities,
 )
-from app.core.auth import create_auth_service
+from app.core.auth import AuthService
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
-from app.core.middleware import RequestContextMiddleware
+from app.core.middleware import RequestContextMiddleware, SameOriginMiddleware
 from app.domain.builtin_osint_sources import BUILTIN_OSINT_SOURCES
 from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
+from app.domain.user import ALL_USERS
 from app.history.summaries import HistorySummaries
 from app.history.summarizer import HistorySummarizer
 from app.maintenance import sweep_stale_drafts
@@ -59,11 +60,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         llm, clients = build_llm_provider(settings)
         app.state.llm_provider = llm
         db = await connect(sqlite_path(settings.database_url))
-        app.state.conversations = SqliteConversationRepository(db)
-        app.state.feedback = SqliteFeedbackRepository(db)
-        app.state.memories = SqliteMemoryRepository(db)
-        app.state.app_settings = SqliteAppSettingsRepository(db)
-        attachment_repo = SqliteAttachmentRepository(db)
+        # The routes only get these bound to the user of the session (api/dependencies.py).
+        app.state.conversations = SqliteConversationRepository(db, ALL_USERS)
+        app.state.feedback = SqliteFeedbackRepository(db, ALL_USERS)
+        app.state.memories = SqliteMemoryRepository(db, ALL_USERS)
+        app.state.app_settings = SqliteAppSettingsRepository(db, ALL_USERS)
+        attachment_repo = SqliteAttachmentRepository(db, ALL_USERS)
         app.state.attachments = attachment_repo
         file_storage = LocalFileStorage(Path(settings.upload_dir))
         app.state.file_storage = file_storage
@@ -81,14 +83,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 logger.info("Removed %d orphan upload file(s)", orphans)
         except OSError as exc:
             logger.warning("Could not sweep the upload folder: %s", type(exc).__name__)
-        personality_repo = SqlitePersonalityRepository(db)
+        personality_repo = SqlitePersonalityRepository(db, ALL_USERS)
         await personality_repo.seed_builtins(BUILTIN_PERSONALITIES)
         app.state.personalities = personality_repo
-        osint_repo = SqliteOsintSourceRepository(db)
+        osint_repo = SqliteOsintSourceRepository(db, ALL_USERS)
         await osint_repo.seed_builtins(BUILTIN_OSINT_SOURCES)
         app.state.osint_sources = osint_repo
-        # Before serving: import AUTH_* from .env and resolve the session secret (ADR-026).
-        app.state.auth_service = await create_auth_service(settings, SqliteAuthRepository(db))
+        app.state.auth_service = AuthService(
+            settings, SqliteUserRepository(db), SqliteSessionRepository(db)
+        )
+        if not await app.state.auth_service.has_accounts():
+            logger.warning(
+                "There are no accounts yet: the first one to sign up is the owner of this"
+                " installation and gets the data it already has"
+            )
         app.state.rag = await start_rag(settings, app.state.feedback)
         summaries = HistorySummaries(
             SqliteSummaryRepository(db), app.state.conversations, attachment_repo
@@ -138,6 +146,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
         expose_headers=["X-Request-ID"],
+    )
+    app.add_middleware(
+        SameOriginMiddleware,
+        allowed_hosts=settings.allowed_host_list,
+        allowed_origins=settings.cors_origin_list,
     )
     # Added last so it is the outermost user middleware: CORS preflights and errors get an ID too.
     app.add_middleware(RequestContextMiddleware)

@@ -22,6 +22,7 @@ from app.adapters.sqlite.conversations import SqliteConversationRepository
 from app.adapters.sqlite.database import connect
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
 from app.adapters.sqlite.summaries import SqliteSummaryRepository
+from app.adapters.sqlite.users import SqliteUserRepository
 from app.api.generation import context_for
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -184,9 +185,13 @@ async def run_conversation(
     budget, params = context_for(model, fields.params, settings)
     db = await connect(":memory:")
     try:
-        repo = SqliteConversationRepository(db)
-        attachments = SqliteAttachmentRepository(db)
-        feedback = SqliteFeedbackRepository(db)
+        # Only in memory, and nobody signs in with it: the hashes aren't used.
+        user = await SqliteUserRepository(db).create("eval", "-", "-")
+        if user is None:  # pragma: no cover - the database is empty
+            raise RuntimeError("could not create the user of the battery")
+        repo = SqliteConversationRepository(db, user.id)
+        attachments = SqliteAttachmentRepository(db, user.id)
+        feedback = SqliteFeedbackRepository(db, user.id)
         summaries = HistorySummaries(SqliteSummaryRepository(db), repo, attachments)
         summarizer = HistorySummarizer(settings, llm, repo, attachments, feedback, summaries)
         chat = await repo.create(conversation.question.id, model)

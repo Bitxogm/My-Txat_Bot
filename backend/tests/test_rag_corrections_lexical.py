@@ -20,7 +20,7 @@ from app.ports.embeddings import EmbeddingDocument
 from app.rag import retrieval
 from app.rag.corrections import match_corrections, sync_corrections
 from app.rag.retrieval import DROP_EMPTY, retrieve, trace_retrieval
-from tests.conftest import make_settings
+from tests.conftest import TEST_USER_ID, make_settings
 from tests.test_rag_chat import vector
 from tests.test_rag_hybrid import build, frag, settings_for
 from tests.test_rag_indexing import FakeEmbedder
@@ -39,7 +39,7 @@ class LowEmbedder(FakeEmbedder):
 
 class SpyFeedback(SqliteFeedbackRepository):
     def __init__(self, db: aiosqlite.Connection, fail: bool = False) -> None:
-        super().__init__(db)
+        super().__init__(db, TEST_USER_ID)
         self.calls: list[int] = []
         self.fail = fail
 
@@ -63,7 +63,7 @@ async def rate(
     rating: int = -1,
 ) -> int:
     """A rated reply in the database; returns its message id."""
-    conversations = SqliteConversationRepository(db)
+    conversations = SqliteConversationRepository(db, TEST_USER_ID)
     conversation = await conversations.create("t", "m")
     await conversations.add_message(conversation.id, "user", question, "done")
     reply = await conversations.add_message(conversation.id, "assistant", "mal", "done")
@@ -128,7 +128,7 @@ def candidate(trace: retrieval.RetrievalTrace, message_id: int) -> retrieval.Can
 async def test_recent_corrections_reads_only_thumbs_down_with_a_correction(
     db: aiosqlite.Connection,
 ) -> None:
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     old = await rate(db, feedback, "vieja", question="x" * 1500)
     await rate(db, feedback, None)
     await rate(db, feedback, "")
@@ -190,7 +190,7 @@ async def test_a_correction_with_the_exact_anchor_comes_through_the_lexical_half
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db: aiosqlite.Connection
 ) -> None:
     rag = await setup(tmp_path)
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     rated = await rate(db, feedback, f"Es nmap -sV {MARKER}")
     await sync_corrections(feedback, LowEmbedder("fake-embed"), rag.index, full=True)
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
@@ -232,7 +232,7 @@ async def test_what_is_asked_to_a_local_model_never_goes_to_a_remote_embedder(
 
     embedder.embed_query = record  # type: ignore[method-assign]
     settings = settings_for(tmp_path, monkeypatch)
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     assert await retrieve(rag, QUESTION, settings, feedback, level="local")
     assert len(asked) == 1
 
@@ -268,7 +268,7 @@ async def test_a_deleted_correction_is_gone_and_never_reaches_the_lexical_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db: aiosqlite.Connection
 ) -> None:
     rag = await setup(tmp_path)
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     rated = await rate(db, feedback, f"Es nmap -sV {MARKER}")
     await sync_corrections(feedback, LowEmbedder("fake-embed"), rag.index, full=True)
     settings = settings_for(tmp_path, monkeypatch, rag_top_k=2)
@@ -292,7 +292,7 @@ async def test_an_anchor_only_in_an_unsynced_edit_does_not_decide_the_anchor_fil
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db: aiosqlite.Connection
 ) -> None:
     rag = await setup(tmp_path)
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     rated = await rate(db, feedback, "Es nmap con versiones")
     await sync_corrections(feedback, LowEmbedder("fake-embed"), rag.index, full=True)
     stored = await feedback.get_by_message(rated)
@@ -312,7 +312,7 @@ async def test_a_changed_correction_is_not_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db: aiosqlite.Connection
 ) -> None:
     rag = await setup(tmp_path)
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     rated = await rate(db, feedback, "Es nmap -sV")
     await sync_corrections(feedback, LowEmbedder("fake-embed"), rag.index, full=True)
     stored = await feedback.get_by_message(rated)
@@ -393,7 +393,7 @@ async def test_regex_characters_in_the_message_do_not_break_the_search(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db: aiosqlite.Connection
 ) -> None:
     rag = await setup(tmp_path)
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     rated = await rate(db, feedback, "Es nmap -sV")
     other = await rate(db, feedback, "Usa gobuster")
     await sync_corrections(feedback, LowEmbedder("fake-embed"), rag.index, full=True)

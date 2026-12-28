@@ -24,7 +24,7 @@ from app.domain.literals import LiteralFact, Literals
 from app.domain.rag import RagChunk
 from app.history.summaries import HistorySummaries
 from app.rag.visibility import EffectiveVisibility
-from tests.conftest import make_settings
+from tests.conftest import TEST_USER_ID, add_test_user, make_settings
 
 LITERALS = Literals((LiteralFact("ip", "10.10.11.42", "user", latest=True),), omitted=2)
 PROMPT = "p1"
@@ -41,7 +41,7 @@ def history(
     repo: SqliteConversationRepository,
     summaries: SqliteSummaryRepository,
 ) -> HistorySummaries:
-    return HistorySummaries(summaries, repo, SqliteAttachmentRepository(db))
+    return HistorySummaries(summaries, repo, SqliteAttachmentRepository(db, TEST_USER_ID))
 
 
 def effective(**settings: object) -> EffectiveVisibility:
@@ -228,7 +228,7 @@ async def test_the_fingerprint_sees_what_the_trigger_does_not(
     repo: SqliteConversationRepository,
 ) -> None:
     conversation_id, ids = await conversation(repo)
-    attachments = SqliteAttachmentRepository(db)
+    attachments = SqliteAttachmentRepository(db, TEST_USER_ID)
     file = Attachment(
         id="a" * 32,
         conversation_id=conversation_id,
@@ -243,7 +243,7 @@ async def test_the_fingerprint_sees_what_the_trigger_does_not(
         truncated=False,
         created_at=datetime.now(UTC),
     )
-    assert await attachments.add_if_room(file, 5)
+    assert await attachments.add_if_room(file, 5, 10**9)
     for i in (0, 2, 4):
         assert await history.save(await summary(history, repo, conversation_id, ids[i], ids[i + 1]))
 
@@ -465,8 +465,11 @@ async def test_upgrading_a_database_keeps_its_messages(tmp_path: Path) -> None:
     await old.close()
 
     db = await connect(path)
+    await add_test_user(db)
 
-    assert [m.content for m in await SqliteConversationRepository(db).messages("c")] == ["hola"]
+    assert [
+        m.content for m in await SqliteConversationRepository(db, TEST_USER_ID).messages("c")
+    ] == ["hola"]
     async with db.execute("PRAGMA foreign_key_check") as cursor:
         assert await cursor.fetchall() == []
     await db.close()

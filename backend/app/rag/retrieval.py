@@ -306,7 +306,16 @@ async def trace_retrieval(
     except RemoteEmbedderError:
         logger.warning("RAG: no search for a local model, RAG_EMBED_MODEL isn't local")
         return trace
-    semantic = await rag.index.search(sources, rag.embedder.model, vector, limit=limit)
+    # The index holds the corrections of every user. Searching only these ones, those of the others
+    # don't even take a place in the results.
+    own = (
+        {CORRECTIONS_SOURCE: [str(i) for i in await feedback.correction_ids()]}
+        if (with_corrections and feedback is not None)
+        else None
+    )
+    semantic = await rag.index.search(
+        sources, rag.embedder.model, vector, limit=limit, only_paths=own
+    )
 
     lexical_query = parse_query(parts.request)
     trace.anchors = lexical_query.anchors

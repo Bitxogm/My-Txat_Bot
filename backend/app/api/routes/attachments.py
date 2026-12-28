@@ -28,6 +28,7 @@ from app.core.errors import (
     LengthRequiredError,
     PayloadTooLargeError,
     UnreadableFileError,
+    UploadQuotaExceededError,
 )
 from app.domain.attachment import (
     ATTACHMENT_STORED_MAX_CHARS,
@@ -209,13 +210,17 @@ async def upload_attachment(
     )
     try:
         # Atomic check of the pending limit: parallel uploads can't all slip past the count above.
-        added = await repo.add_if_room(attachment, MAX_ATTACHMENTS_PER_MESSAGE)
+        added = await repo.add_if_room(
+            attachment, MAX_ATTACHMENTS_PER_MESSAGE, settings.upload_user_quota_bytes
+        )
     except BaseException:
         await storage.delete(key)  # no orphan files on disk
         raise
     if not added:
         await storage.delete(key)
-        raise _too_many()
+        if await repo.count_unsent(conversation_id) >= MAX_ATTACHMENTS_PER_MESSAGE:
+            raise _too_many()
+        raise UploadQuotaExceededError
     logger.info("Attachment stored: kind=%s size=%d", inspected.kind, len(inspected.stored))
     return AttachmentOut.of(attachment)
 

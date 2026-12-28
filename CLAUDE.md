@@ -27,11 +27,9 @@ docker compose config                   # validar el compose
 
 # backend (desde backend/)
 uv sync --extra dev                     # entorno en backend/.venv desde uv.lock
-uv run uvicorn app.main:app --reload    # desarrollo local (reiniciar cierra las sesiones)
+uv run uvicorn app.main:app --reload    # desarrollo local
 uv run ruff check . && uv run ruff format --check .
 uv run pytest
-uv run python -m app.cli reset-password [--username X]  # rescate de la contraseña (en Docker: docker compose exec backend ..., sin -T)
-uv run python -m app.cli dev-login      # solo local: usuario aleatorio en la BD + tarjeta de acceso rápido
 uv run python -m app.cli eval --models qwen3.5:9b [--think on|off] [--personality Pentester] [--memory fixed|off] [--rag on|off] [--private on] [--relevance-file F]  # batería evals/questions.yaml (+ memoria fija evals/memory.yaml; con RAG, métricas con evals/rag-relevance.yaml) -> evals/reports/ (no va en CI)
 uv run python -m app.cli eval --recheck ../evals/reports/<informe>.md [--only 1 2 ...]  # re-corrige sin llamar al modelo (--only: solo resume, no reescribe)
 uv run python -m app.cli eval --long --models qwen3.5:9b --personality Pentester --summary on|off  # resumen del historial: evals/long-conversations.yaml (solo locales)
@@ -115,7 +113,7 @@ Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; 
 ## Despliegue y hardware
 - Un solo equipo, el **Aorus (X570)**: una RTX 3060 de 12 GB y 64 GB de RAM, con arranque dual. La misma 3060 sirve al sistema arrancado; nunca corren los dos a la vez.
   - **Kali** (SSD propio): pruebas y uso. Instancia de uso con todo en Docker (frontend, backend y Ollama con el perfil `ollama`); aquí se acumulan los datos de aprendizaje. Guía: `docs/deploy.md`.
-  - **Ubuntu**: desarrollo y diseño, con datos de prueba (`dev-login`) y Ollama en el host en `127.0.0.1`.
+  - **Ubuntu**: desarrollo y diseño, con datos de prueba y Ollama en el host en `127.0.0.1`.
 - Techo práctico de la GPU: modelos 7-14B cuantizados (Q4/Q5) enteros en la VRAM, un modelo cargado a la vez, contexto moderado. Los MoE grandes (`qwen3.6:35b-a3b`) van a medias con CPU: los 64 GB de RAM les dan sitio, pero son más lentos.
 - Todos los modelos locales en **un solo motor, Ollama**, porque comparten la única GPU. Ollama decide qué modelo ocupa la VRAM y cambia entre ellos solo; dos motores (Ollama + LM Studio) no se ven entre sí y el segundo falla por falta de memoria (ADR-020). Un GGUF descargado con LM Studio se importa con un `Modelfile` (`FROM <modelo>.gguf` + `FROM <mmproj>.gguf` para la visión) y `ollama create`.
 - La torre **Acer está parada** (sin GPU discreta) y ya no es el host de despliegue. La GTX 1070 de la X570 murió: las medidas de tiempos con ella en `docs/evals.md` y `docs/research/` son de esa GPU.
@@ -128,7 +126,9 @@ Claude hace ramas, commits, push y PRs sin pedir permiso. Void revisa y mergea; 
 - Con un modelo `groq/...` el contenido (mensajes, ficheros, imágenes) sale a un tercero: nada de datos reales ni de clientes; para eso, modelos locales.
 - RAG (ADR-029): qué puede ver cada modelo lo decide solo `allowed(visibilidad, nivel)`, y lo guardado pasa antes por `EffectiveVisibility`. Nada de comparar con `"private"` a mano: lo `local` (writeups) no sale nunca a la nube, tampoco por el historial, las correcciones o una vía nueva.
 - PWA (ADR-017): el service worker nunca maneja `/api` (sin `runtimeCaching`, `/api` fuera del `navigateFallback`). Solo funciona con HTTPS (p. ej. `tailscale serve` si se adopta Tailscale; nunca `funnel`). La API responde `Cache-Control: no-store` por defecto.
-- Login de un usuario (ADR-026): credenciales en la BD (tabla `auth_user`), alta por el asistente con el código `SETUP CODE` del log, hash argon2id, cookie `httpOnly` + `SameSite=Strict`, nada en `localStorage`. La huella del hash se recalcula en cada petición: no cachear credenciales en memoria. Los errores de auth que el usuario debe ver en un formulario son 403/409, nunca 401 (el cliente trata 401 como sesión caducada).
+- Cuentas (ADR-032): registro abierto, hash argon2id, sesiones en la tabla `sessions` (solo el SHA-256 del token), cookie `httpOnly` + `SameSite=Strict`, nada en `localStorage`. Los errores de auth que el usuario debe ver en un formulario son 403/409, nunca 401 (el cliente trata 401 como sesión caducada).
+- La API comprueba `Host` y `Origin` (`SameOriginMiddleware`): nginx debe pasar `$http_host`, con el puerto.
+- Datos por usuario (ADR-032): una ruta recibe sus repositorios por las dependencias de `api/dependencies.py`, nunca de `app.state` (son `ALL_USERS`, para las tareas de fondo). Una tabla personal nueva lleva `user_id`, su repositorio un `Scope`, y su ruta va en `CASES` de `tests/test_user_isolation.py`. Las fuentes `local`/`private` del RAG, solo para la primera cuenta.
 - Asistente Kali: sugiere comandos, **nunca ejecuta sin confirmación explícita**. Uso solo en entornos propios o autorizados.
 - Ficheros subidos: límite de tamaño, tipo por contenido (no por el MIME del cliente), nombre generado en el servidor. PDF e imágenes se parsean solo en el proceso aislado (`adapters/files/isolated.py`); las imágenes se recodifican sin metadatos. Su contenido va al modelo como datos en el mensaje del usuario, nunca en el system prompt.
 - Contenedores `read_only`, sin capacidades y con `mem_limit` (`docker-compose.yml`): si algo necesita escribir fuera de `/app/data` y `/tmp`, se añade un tmpfs concreto, nunca se quita `read_only`.

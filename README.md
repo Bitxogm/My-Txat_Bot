@@ -7,7 +7,7 @@ Chatbot personal para tu red. Usa modelos abiertos servidos por Ollama en local 
 ## Qué hace
 
 - Chat en el navegador con streaming de respuestas y conversaciones guardadas en SQLite.
-- Login de un solo usuario (cookie httpOnly).
+- Cuentas de usuario: cada persona ve solo sus conversaciones, memoria, correcciones y adjuntos.
 - Selector de modelo:
   - Locales: los de Ollama.
   - Otros proveedores compatibles con OpenAI (opcional, varios a la vez): Groq en su plan gratuito, OpenRouter, o un servidor local con su propia GPU (LM Studio, llama.cpp)… Los modelos locales que comparten GPU van todos en Ollama (ADR-020). Lo que se envía a un modelo de la nube sale de tu red.
@@ -62,7 +62,7 @@ Después:
 docker compose up -d
 ```
 
-La primera vez, la app pide crear el usuario y la contraseña con un código de un solo uso que el backend escribe en su log: `docker compose logs backend | grep "SETUP CODE" | tail -n 1` (tras un reinicio vale el último). Si se olvida la contraseña: `docker compose exec backend python -m app.cli reset-password`.
+Abre la app y regístrate: usuario, contraseña y listo. Guarda el código de recuperación que sale al final, porque es la única forma de entrar si olvidas la contraseña. La primera cuenta es la del dueño de la instalación.
 
 Todo corre en la misma máquina. Si Ollama ya está instalado en el host, el backend en Docker lo alcanza por `host.docker.internal` (`OLLAMA_BASE_URL=http://host.docker.internal:11434`). Para levantarlo con el Compose:
 

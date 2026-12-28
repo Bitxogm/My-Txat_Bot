@@ -16,6 +16,10 @@ from app.domain.rag import ReplyUse
 class FeedbackRepository(Protocol):
     """Ratings with their copy of the rated turn; one per reply."""
 
+    def for_user(self, user_id: str) -> "FeedbackRepository":
+        """The same repository, bound to a user: it only reads and writes what is theirs."""
+        ...
+
     async def upsert(
         self,
         message_id: int,
@@ -57,4 +61,8 @@ class FeedbackRepository(Protocol):
         """The newest 👎 with a non-empty correction (by ``updated_at``), up to `limit`, with only
         their message id, ``updated_at``, the first `question_chars` characters of the question
         and the correction; and whether there are more than `limit`."""
+        ...
+
+    async def correction_ids(self) -> list[int]:
+        """Message ids of every 👎 with a non-empty correction."""
         ...
