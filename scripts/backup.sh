@@ -33,7 +33,7 @@ command -v python3 >/dev/null || die "falta python3 para copiar la base de datos
 DB="$REPO/data/txatbot.db"
 [[ -f "$DB" ]] || die "no existe $DB: ¿es la carpeta del repo de la instancia de uso?"
 
-# The copies hold the password hash and maybe the session secret (ADR-026): owner only. This
+# The copies hold the conversations and the password hashes (ADR-032): owner only. This
 # script never writes inside the repo, so a strict umask cannot break the containers here.
 umask 077
 mkdir -p "$BACKUP_ROOT"

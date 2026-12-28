@@ -201,6 +201,7 @@ Registro corto de decisiones de arquitectura. Formato: contexto, decisión, cons
 - **Consecuencias**: el bloque cuenta en el ajuste al contexto (ADR-018) y le quita hasta ~1.000 tokens al historial. Es una barrera de prompt, como la de la personalidad: un texto puede intentar instrucciones, aunque no pueda cerrar el bloque. La huella cambia, así que las mediciones anteriores de `docs/evals.md` no son directamente comparables. Cada respuesta guarda las memorias que se le enviaron de verdad (migración v7), y su valoración y el export las copian; las respuestas guardadas antes de v7 quedan con la memoria desconocida.
 
 ## ADR-026: Credenciales en la base de datos y asistente de primer arranque
+Estado: sustituido por ADR-032.
 - **Contexto**: el login de un solo usuario (`docs/security.md`) leía el usuario, el hash argon2id y el secreto de sesión de `backend/.env`. Para instalar había que generarlos con la CLI y pegarlos con comillas simples, y cambiar la contraseña exigía editar el fichero y reiniciar. Spec: `docs/specs/first-run-auth.md`.
 - **Decisión**:
   - Migración v8: tabla de un solo usuario (usuario, hash argon2id, fecha del último cambio). El backend lee las credenciales de la base de datos en cada login y petición autenticada, así que un cambio hecho desde la CLI surte efecto sin reiniciar.
@@ -332,3 +333,26 @@ Estado: propuesta (spec `docs/specs/lab-assistant.md`, pendiente de aprobar).
   - Las respuestas de un lab llegan bloque a bloque: el código tarda algo más en verse.
   - Se comprueba el texto del comando, no su efecto: redirecciones, DNS o scripts ya descargados quedan fuera.
   - Si los avisos salen demasiado, se dejarán de leer. Por eso la medición fija un mínimo de comandos `dentro`.
+
+## ADR-032: Cuentas de usuario con los datos separados por repositorio
+Estado: aceptado (spec `docs/specs/user-accounts.md`). Sustituye a ADR-026.
+- **Contexto**: el login de ADR-026 tenía un solo usuario, y su alta y su rescate pasaban por la terminal (código en el log, `app.cli`, variables del `.env`). Cada cambio de equipo o de base de datos acababa en un login que no funcionaba. Además, cualquiera que entrase lo veía todo.
+- **Decisión**:
+  - **Registro abierto siempre**, desde el navegador. La app solo se publica en la LAN de casa. Límite de 10 registros por hora.
+  - **Los datos se separan en el repositorio, no en cada ruta.** Un repositorio con datos personales se construye con un ámbito obligatorio: un usuario o `ALL_USERS`, que solo usan las tareas de fondo y no puede crear nada. Las rutas reciben siempre el del usuario de la sesión. Lo ajeno da 404, igual que lo que no existe. Un test recorre todas las rutas de la API con dos usuarios y falla si aparece una ruta que no prueba.
+  - **La primera cuenta es la del dueño de la instalación** y recibe los datos que ya había. Lo hace un *trigger* en la misma sentencia que la crea, así que no puede quedarse a medias ni repetirse.
+  - **Las fuentes personales del RAG (writeups) solo se buscan para esa cuenta**, y las correcciones de cada uno solo para él: en la búsqueda, no filtrando después.
+  - **Sesiones en la base de datos**: la cookie lleva 256 bits aleatorios y la tabla solo su SHA-256. Se pueden ver y cerrar, sobreviven a un reinicio y no hay secreto que configurar. Cambiar la contraseña las cierra por *trigger*.
+  - **Código de recuperación** en lugar de correo o comandos: 125 bits, argon2id, un solo uso.
+  - **Límite de intentos por cuenta**, y otro para todo el servidor. No por IP: detrás de nginx y en una LAN no es fiable. La recuperación cuenta aparte, así que quien bloquee el inicio de sesión de alguien no le impide recuperar la cuenta.
+- **Alternativas descartadas**:
+  - registro solo con invitación o aprobación del dueño: otra vez pasos previos para entrar;
+  - una base de datos por usuario: separa más, pero duplica migraciones, copias, índice y tareas de fondo;
+  - tokens firmados (JWT o el itsdangerous anterior): no se pueden cerrar uno a uno y necesitan un secreto;
+  - mantener `reset-password` en la CLI: quien tiene acceso al servidor ya puede leer la base, pero era un segundo camino que mantener y el origen de los fallos.
+- **Consecuencias**:
+  - **Tras actualizar hay que registrarse enseguida**: los datos existentes son de quien cree la primera cuenta.
+  - Sin contraseña ni código no hay rescate: la cuenta se pierde.
+  - Cualquiera de la LAN puede crear una cuenta y usar la GPU y los proveedores de la nube configurados, con su límite de uso.
+  - Quien administra el servidor puede leer la base de datos: la separación es entre usuarios, no frente al dueño del equipo.
+  - Volver a v0.6.1 exige restaurar la copia previa: la v11 borra la tabla del login antiguo.

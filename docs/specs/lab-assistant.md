@@ -174,7 +174,10 @@ tarjetas antiguas pasan a «fuera»; si era el último, se retienen.
   `rag-sync-writeups.sh` y `rag-update`, como los demás. Guardarlo directamente en `data/rag/sources/writeups` no
   sirve, porque la siguiente copia borra lo que no está en la carpeta original.
 
-## Datos (SQL propuesto, migración v11)
+## Datos (SQL propuesto, migración v12)
+
+> La v11 es la de las cuentas de usuario (ADR-032). Cada lab es de un usuario: `labs` lleva
+> `user_id` y su repositorio se construye con un ámbito, como los demás.
 
 ```sql
 CREATE TABLE labs (
@@ -284,7 +287,7 @@ Una PR por punto, cada una con sus tests. `seguridad-web` revisa de la 1 a la 3 
 primera revisión (2026-12-27).
 
 1. Dominio: alcance, tabla de herramientas y niveles mínimos.
-2. Migración v11, labs, API y solo local en todas las vías.
+2. Migración v12, labs, API y solo local en todas las vías.
 3. Bloques `<laboratorio>` y `<salida>`, retención en el SSE y tarjetas.
 4. Interfaz.
 5. Borrador de writeup.
