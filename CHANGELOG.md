@@ -7,6 +7,8 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+## [v0.7.0] - 2026-12-28
+
 **Al actualizar, abre la app y regístrate enseguida**: la primera cuenta se queda con las conversaciones, la memoria y los ajustes que ya había. El usuario y la contraseña de antes dejan de existir.
 
 ### Añadido
