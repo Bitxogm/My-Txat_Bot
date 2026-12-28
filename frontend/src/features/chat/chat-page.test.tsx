@@ -502,7 +502,7 @@ describe('ChatPage settings navigation', () => {
 
     expect(await screen.findByRole('heading', { name: 'Cuenta' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Cambiar contraseña' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Usuario')).toHaveValue('void');
+    expect(screen.getByText('void', { selector: 'strong' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cuenta' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('textbox', { name: 'Mensaje' })).not.toBeInTheDocument();
   });

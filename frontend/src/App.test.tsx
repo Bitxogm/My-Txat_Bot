@@ -10,8 +10,8 @@ import {
   listConversations,
   listModels,
   listPersonalities,
-  login,
-  logout,
+  signIn,
+  signOut,
   setUnauthorizedHandler,
   type ApiErrorKind,
 } from '@/lib/api';
@@ -30,8 +30,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   getAuthStatus: vi.fn(),
   getMe: vi.fn(),
-  login: vi.fn(),
-  logout: vi.fn(),
+  signIn: vi.fn(),
+  signOut: vi.fn(),
   listModels: vi.fn(),
   listConversations: vi.fn(),
   listPersonalities: vi.fn(),
@@ -49,7 +49,7 @@ function apiError(kind: ApiErrorKind, status: number | null, code: string, messa
 const unauthorized = () => apiError('unauthorized', 401, 'UNAUTHORIZED', 'Sesión no válida');
 
 beforeEach(() => {
-  vi.mocked(getAuthStatus).mockResolvedValue({ needs_setup: false });
+  vi.mocked(getAuthStatus).mockResolvedValue({ has_accounts: true });
   vi.mocked(listModels).mockResolvedValue({ models: [], default_model: null });
   vi.mocked(listConversations).mockResolvedValue({ conversations: [] });
   vi.mocked(listPersonalities).mockResolvedValue({ personalities: [] });
@@ -59,7 +59,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function fillLogin(password = 'secret-pass') {
+async function fillSignIn(password = 'secret-pass') {
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText('Usuario'), 'void');
   await user.type(screen.getByLabelText('Contraseña'), password);
@@ -67,8 +67,8 @@ async function fillLogin(password = 'secret-pass') {
   return user;
 }
 
-describe('App auth flow', () => {
-  it('shows the login form when there is no session, without an error toast', async () => {
+describe('App without a session and with one', () => {
+  it('shows the sign-in form when there is no session, without an error toast', async () => {
     vi.mocked(getMe).mockRejectedValueOnce(unauthorized());
 
     render(<App />);
@@ -86,17 +86,21 @@ describe('App auth flow', () => {
     expect(screen.getByRole('button', { name: 'Cerrar sesión (void)' })).toBeInTheDocument();
   });
 
-  it('logs in and opens the chat', async () => {
+  it('signs in and opens the chat', async () => {
     vi.mocked(getMe)
       .mockRejectedValueOnce(unauthorized())
       .mockResolvedValueOnce({ username: 'void' });
-    vi.mocked(login).mockResolvedValueOnce(undefined);
+    vi.mocked(signIn).mockResolvedValueOnce(undefined);
     render(<App />);
 
-    await fillLogin();
+    await fillSignIn();
 
     expect(await screen.findByRole('textbox', { name: 'Mensaje' })).toBeInTheDocument();
-    expect(login).toHaveBeenCalledWith({ username: 'void', password: 'secret-pass' });
+    expect(signIn).toHaveBeenCalledWith({
+      username: 'void',
+      password: 'secret-pass',
+      remember: false,
+    });
   });
 
   it.each([
@@ -108,16 +112,12 @@ describe('App auth flow', () => {
       'lockout',
       apiError('rate_limited', 429, 'TOO_MANY_ATTEMPTS', 'Demasiados intentos fallidos.'),
     ],
-    [
-      'not configured',
-      apiError('server', 503, 'AUTH_NOT_CONFIGURED', 'El login no está configurado'),
-    ],
   ])('shows %s inline and clears the password', async (_name, failure) => {
     vi.mocked(getMe).mockRejectedValueOnce(unauthorized());
-    vi.mocked(login).mockRejectedValueOnce(failure);
+    vi.mocked(signIn).mockRejectedValueOnce(failure);
     render(<App />);
 
-    await fillLogin();
+    await fillSignIn();
 
     expect(await screen.findByRole('alert')).toHaveTextContent(failure.message);
     expect(screen.getByLabelText('Contraseña')).toHaveValue('');
@@ -127,25 +127,25 @@ describe('App auth flow', () => {
   it('sends network failures to the toast', async () => {
     vi.mocked(getMe).mockRejectedValueOnce(unauthorized());
     const failure = apiError('network', null, 'NETWORK_ERROR', 'Sin conexión');
-    vi.mocked(login).mockRejectedValueOnce(failure);
+    vi.mocked(signIn).mockRejectedValueOnce(failure);
     render(<App />);
 
-    await fillLogin();
+    await fillSignIn();
 
     await waitFor(() => expect(notifyError).toHaveBeenCalledWith(failure));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('logs out', async () => {
+  it('signs out', async () => {
     vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
-    vi.mocked(logout).mockResolvedValueOnce(undefined);
+    vi.mocked(signOut).mockResolvedValueOnce(undefined);
     const user = userEvent.setup();
     render(<App />);
 
     await user.click(await screen.findByRole('button', { name: 'Cerrar sesión (void)' }));
 
     expect(await screen.findByRole('button', { name: 'Entrar' })).toBeInTheDocument();
-    expect(logout).toHaveBeenCalledOnce();
+    expect(signOut).toHaveBeenCalledOnce();
     expect(clearRuntimeCaches).toHaveBeenCalledOnce();
   });
 
@@ -194,10 +194,10 @@ describe('App auth flow', () => {
     expect(await screen.findByRole('textbox', { name: 'Mensaje' })).toBeInTheDocument();
   });
 
-  it('stays logged in and warns when logout fails on the server', async () => {
+  it('stays signed in and warns when the sign-out fails on the server', async () => {
     vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
     const failure = apiError('network', null, 'NETWORK_ERROR', 'Sin conexión');
-    vi.mocked(logout).mockRejectedValueOnce(failure);
+    vi.mocked(signOut).mockRejectedValueOnce(failure);
     const user = userEvent.setup();
     render(<App />);
 
@@ -208,9 +208,9 @@ describe('App auth flow', () => {
     expect(screen.queryByRole('button', { name: 'Entrar' })).not.toBeInTheDocument();
   });
 
-  it('logs out without an "expired" toast when the session was already gone', async () => {
+  it('signs out without an "expired" toast when the session was already gone', async () => {
     vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
-    vi.mocked(logout).mockImplementationOnce(() => {
+    vi.mocked(signOut).mockImplementationOnce(() => {
       vi.mocked(setUnauthorizedHandler).mock.calls[0][0]?.(unauthorized());
       return Promise.reject(unauthorized());
     });
@@ -223,7 +223,7 @@ describe('App auth flow', () => {
     expect(toast.info).not.toHaveBeenCalled();
   });
 
-  it('returns to the login form when the session expires', async () => {
+  it('returns to the sign-in form when the session expires', async () => {
     vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
     render(<App />);
     await screen.findByRole('textbox', { name: 'Mensaje' });

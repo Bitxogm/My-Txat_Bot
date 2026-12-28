@@ -100,28 +100,34 @@ export interface ChatResult {
   context?: HistoryUse | null;
 }
 
-/** Body of POST /api/auth/login. */
-export interface LoginRequest {
+/** A username and its password, to sign up or sign in. */
+export interface Credentials {
   username: string;
   password: string;
+  /** Keeps the session after closing the browser. */
+  remember: boolean;
 }
 
-/** GET /api/auth/status (public): whether the first-run setup is needed, nothing else. */
+/** GET /api/auth/status (public): whether anybody has signed up yet. */
 export interface AuthStatusResponse {
-  needs_setup: boolean;
+  has_accounts: boolean;
 }
 
-/** Body of POST /api/auth/setup: the one-time code from the backend logs and the first user. */
-export interface SetupRequest {
-  code: string;
+/** An account and its recovery code. The server only sends the code this once. */
+export interface RecoveryCodeResponse {
   username: string;
-  password: string;
+  recovery_code: string;
 }
 
-/** Body of POST /api/auth/password: the current password and the new one (12-1024 characters). */
-export interface ChangePasswordRequest {
-  current_password: string;
-  new_password: string;
+/** An open session of the user (a browser or an installed app). */
+export interface UserSession {
+  id: string;
+  /** Browser and system, e.g. "Firefox en Linux". */
+  device: string;
+  created_at: string;
+  last_used_at: string;
+  /** The one of this browser. */
+  current: boolean;
 }
 
 /** GET /api/auth/me. */

@@ -4,26 +4,24 @@ import { readSse } from './sse';
 import type {
   Attachment,
   AttachmentList,
+  AuthStatusResponse,
   ChatRequest,
   ChatResult,
   Conversation,
   ConversationDetail,
   ConversationList,
+  Credentials,
   Feedback,
   FeedbackFilters,
   FeedbackPage,
-  MessageFeedback,
   HealthResponse,
   HistorySummary,
   HistoryUse,
+  MeResponse,
   Memory,
   MemoryInput,
   MemoryList,
-  LoginRequest,
-  MeResponse,
-  AuthStatusResponse,
-  ChangePasswordRequest,
-  SetupRequest,
+  MessageFeedback,
   ModelsResponse,
   OsintCategory,
   OsintSource,
@@ -33,6 +31,8 @@ import type {
   PersonalityInput,
   PersonalityList,
   RagSource,
+  RecoveryCodeResponse,
+  UserSession,
 } from './types';
 
 /** Whether the backend and Ollama are up (no session needed). */
@@ -40,51 +40,80 @@ export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return request<HealthResponse>('/health', { signal });
 }
 
-/** Log in; the server sets the httpOnly session cookie. */
-export async function login(credentials: LoginRequest): Promise<void> {
-  await send('/auth/login', { method: 'POST', body: credentials });
-}
-
-/** Whether the first-run setup is needed (no session needed; says nothing about the user). */
+/** Whether there is any account (public). */
 export function getAuthStatus(signal?: AbortSignal): Promise<AuthStatusResponse> {
   return request<AuthStatusResponse>('/auth/status', { signal });
 }
 
 /**
- * Create the first user with the one-time code from the backend logs; on success the server
- * sets the httpOnly session cookie. Errors: 403 INVALID_SETUP_CODE (wrong or burnt code, never
- * a 401, so it doesn't count as an expired session), 409 SETUP_ALREADY_DONE, 422 and 429.
+ * Create an account and enter: the server sets the httpOnly session cookie. Errors: 409
+ * USERNAME_TAKEN, 422 VALIDATION_ERROR and 429 TOO_MANY_SIGN_UPS.
  */
-export async function setup(body: SetupRequest): Promise<void> {
-  await send('/auth/setup', { method: 'POST', body });
+export function signUp(credentials: Credentials): Promise<RecoveryCodeResponse> {
+  return request<RecoveryCodeResponse>('/auth/sign-up', { method: 'POST', body: credentials });
+}
+
+/** Enter; the server sets the httpOnly session cookie. Errors: 401 INVALID_CREDENTIALS and 429. */
+export async function signIn(credentials: Credentials): Promise<void> {
+  await send('/auth/sign-in', { method: 'POST', body: credentials });
 }
 
 /**
- * Change the password of the logged-in user. On success (204) the server sends a new session
- * cookie, so this session stays open, and closes every other one. Errors: 403
- * INVALID_CURRENT_PASSWORD (a wrong current password, never a 401, so it doesn't count as an
- * expired session), 422 VALIDATION_ERROR and 429 TOO_MANY_ATTEMPTS (wait in `retryAfter`).
+ * Set a new password with the recovery code and enter. The code works once: the answer has the
+ * next one. Errors: 403 INVALID_RECOVERY_CODE, 422 and 429 TOO_MANY_ATTEMPTS.
  */
-export async function changePassword({
-  currentPassword,
-  newPassword,
-}: {
-  currentPassword: string;
-  newPassword: string;
-}): Promise<void> {
-  const body: ChangePasswordRequest = {
-    current_password: currentPassword,
-    new_password: newPassword,
-  };
-  await send('/auth/password', { method: 'POST', body });
+export function recoverAccount(
+  username: string,
+  recoveryCode: string,
+  newPassword: string,
+): Promise<RecoveryCodeResponse> {
+  return request<RecoveryCodeResponse>('/auth/recover', {
+    method: 'POST',
+    body: { username, recovery_code: recoveryCode, new_password: newPassword },
+  });
 }
 
-/** Log out; the server clears the session cookie. */
-export async function logout(): Promise<void> {
-  await send('/auth/logout', { method: 'POST' });
+/**
+ * Change the password. The server renews the cookie, so this session stays open, and closes every
+ * other one. Errors: 403 INVALID_CURRENT_PASSWORD (never a 401, so it doesn't count as an expired
+ * session), 409, 422 and 429 TOO_MANY_ATTEMPTS (wait in `retryAfter`).
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await send('/auth/password', {
+    method: 'POST',
+    body: { current_password: currentPassword, new_password: newPassword },
+  });
 }
 
-/** The logged-in user, or a 401 ApiError without a session. */
+/** Replace the recovery code, confirming the password. Same errors as `changePassword`. */
+export function replaceRecoveryCode(currentPassword: string): Promise<RecoveryCodeResponse> {
+  return request<RecoveryCodeResponse>('/auth/recovery-code', {
+    method: 'POST',
+    body: { current_password: currentPassword },
+  });
+}
+
+/** The open sessions of the user, most recently used first. */
+export async function listSessions(signal?: AbortSignal): Promise<UserSession[]> {
+  return (await request<{ sessions: UserSession[] }>('/auth/sessions', { signal })).sessions;
+}
+
+/** Close one session of the user. 404 SESSION_NOT_FOUND if it was already closed. */
+export async function closeSession(id: string): Promise<void> {
+  await send(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** Close every session of the user but this one. */
+export async function closeOtherSessions(): Promise<void> {
+  await send('/auth/sessions', { method: 'DELETE' });
+}
+
+/** Close this session; the server clears its cookie. */
+export async function signOut(): Promise<void> {
+  await send('/auth/sign-out', { method: 'POST' });
+}
+
+/** The signed-in user, or a 401 ApiError without a session. */
 export function getMe(signal?: AbortSignal): Promise<MeResponse> {
   return request<MeResponse>('/auth/me', { signal });
 }

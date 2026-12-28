@@ -70,7 +70,7 @@ export async function toApiError(response: Response): Promise<ApiError> {
   }
   const error = isErrorBody(body) ? body.error : null;
   const rateLimit = error ? rateLimitFields(error) : { provider: null, retryAfter: null };
-  // The login and setup lockouts only send the wait in the Retry-After header.
+  // The sign-in and recovery lockouts only send the wait in the Retry-After header.
   if (rateLimit.retryAfter === null) rateLimit.retryAfter = retryAfterHeader(response.headers);
   return new ApiError({
     kind,
