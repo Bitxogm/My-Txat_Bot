@@ -18,11 +18,14 @@
 - Caducidad: `SESSION_TTL_HOURS` (72 h), y la cookie se va al cerrar el navegador; con "Recordarme", `SESSION_REMEMBER_DAYS` (30 días).
 - Revocación: "Cerrar sesión" cierra la actual; en "Cuenta" se cierran las demás. Cambiar la contraseña o recuperar la cuenta las cierra todas menos la que lo hace, con un *trigger*. Una sesión solo se crea si la contraseña verificada sigue siendo la actual.
 - Código de recuperación: 125 bits, un solo uso. Al usarlo sale otro; en "Cuenta" se crea uno nuevo con la contraseña. Sin contraseña ni código no hay rescate.
-- Límite de intentos: `LOGIN_MAX_FAILURES` fallos por cuenta en `LOGIN_WINDOW_SECONDS` y diez veces más para todo el servidor → 429 con `Retry-After`. La recuperación cuenta aparte. Cada intento se reserva antes de verificar, así que las peticiones en paralelo no se lo saltan, y argon2 se calcula de uno en uno (acota memoria y CPU). 10 registros por hora en todo el servidor.
+- Límite de intentos: `LOGIN_MAX_FAILURES` fallos por cuenta en `LOGIN_WINDOW_SECONDS` y diez veces más para todo el servidor → 429 con `Retry-After`. Inicio de sesión, recuperación y confirmaciones desde una sesión abierta llevan cuentas separadas. Cada intento se reserva antes de verificar, así que las peticiones en paralelo no se lo saltan, y argon2 se calcula de uno en uno (acota memoria y CPU). 10 registros por hora en todo el servidor, y 60 intentos con un nombre ocupado.
 - Un usuario que no existe y una contraseña mal dan el mismo error y calculan un hash igual. El registro sí dice si un nombre está ocupado: es inevitable y está limitado.
 - Usuarios comparados sin mayúsculas ni variantes Unicode (NFKC), para que nadie se registre como otro cambiando la forma de una letra.
 - Rutas públicas: `/api/health`, `/api/auth/status` (solo `has_accounts`), `/api/auth/sign-up`, `/api/auth/sign-in` y `/api/auth/recover`. El resto exige sesión.
-- CSRF: los cuerpos son JSON y la cookie es `SameSite=Strict`. Una app en otro puerto del mismo host es same-site (ver "Cookies por host"); cambiar la contraseña o el código pide la actual.
+- CSRF: cookie `SameSite=Strict` y, en todo lo que cambia datos, `Origin` igual al `Host` (o en `CORS_ORIGINS`), con su puerto: una app en otro puerto del mismo equipo es same-site y su petición llevaría la cookie. Si no coincide, 403 `ORIGIN_NOT_ALLOWED`. nginx pasa `$http_host`: con `$host` se perdería el puerto.
+- DNS rebinding: una web pública puede hacer que su dominio apunte a la IP de la LAN y registrarse desde el navegador de alguien de casa. La API solo responde si el `Host` es una IP, un nombre sin dominio público (`localhost`, `kali`, `kali.local`…), uno de Tailscale o uno de `ALLOWED_HOSTS`. Si no, 403 `HOST_NOT_ALLOWED`.
+- Varias pestañas: la cookie es común, así que cada petición dice de qué usuario es la página (`X-Txat-User`). Si en otra pestaña entró otra cuenta, 409 `SESSION_USER_CHANGED` y la página pasa a la nueva, sin guardar nada en la cuenta equivocada.
+- Espacio: `UPLOAD_USER_QUOTA_MB` de adjuntos por usuario (2 GB), comprobado al insertar. Como mucho 20 sesiones abiertas por usuario.
 - `localStorage` solo guarda preferencias de interfaz (`txat-theme`, `txat-sidebar`): nunca tokens, sesión ni datos de las conversaciones.
 - Frontend: el estado de sesión sale siempre de `/api/auth/me`; cualquier 401 vuelve a "Iniciar sesión". Si cerrar sesión falla por red o 5xx, la app sigue dentro y avisa (la cookie es httpOnly y no se puede borrar desde JS). Contraseñas y códigos se borran del formulario tras cada intento.
 - Contraseñas, códigos, tokens y hashes nunca se escriben en el log (aiosqlite queda en WARNING aunque `LOG_LEVEL=DEBUG`, porque escribiría los parámetros SQL).
@@ -31,7 +34,8 @@
 ### Riesgos aceptados
 - **Registro abierto**: cualquiera que llegue a `BIND_ADDR` puede crear una cuenta y usar la GPU y los proveedores de la nube configurados. No ve los datos de nadie.
 - **Primera cuenta**: tras actualizar desde v0.6.1 o anterior, quien se registre primero se queda con los datos. Registrarse nada más actualizar, o hacer ese arranque con `BIND_ADDR=127.0.0.1`.
-- **Bloqueo por cuenta**: quien conozca un nombre de usuario puede mantener bloqueado su inicio de sesión mientras siga fallando, y con muchos fallos el de todos. Las sesiones abiertas no se ven afectadas.
+- **Bloqueo por cuenta**: quien conozca un nombre de usuario puede mantener bloqueado su inicio de sesión mientras siga fallando, y con muchos fallos el de todos; lo mismo con la recuperación, si la ataca aparte. Las sesiones abiertas no se ven afectadas y pueden cambiar la contraseña.
+- **Respuesta en curso**: cerrar una sesión no corta la respuesta que ya se estuviera generando en ella; termina y se guarda en su cuenta.
 - **Dueño del equipo**: quien administra el servidor puede leer la base de datos. La separación es entre usuarios de la app.
 - **HTTP en la LAN**: por la LAN de casa la contraseña y la cookie viajan en claro (cualquiera en la misma red podría verlas). Si eso preocupa, servir HTTPS (p. ej. `tailscale serve`, que además cifra con WireGuard), poner `COOKIE_SECURE=true` y añadir HSTS en nginx.
 - **Cookies por host, no por puerto**: otra app del mismo host bajo `/api` recibiría la cookie. Usar un nombre de host propio (MagicDNS) lo evita.

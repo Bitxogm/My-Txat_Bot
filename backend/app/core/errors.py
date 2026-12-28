@@ -104,6 +104,32 @@ class PayloadTooLargeError(AppError):
     message = "El fichero supera el tamaño máximo permitido"
 
 
+class UploadQuotaExceededError(AppError):
+    status_code = HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+    code = "UPLOAD_QUOTA_EXCEEDED"
+    message = (
+        "Has llenado tu espacio de adjuntos. Borra conversaciones con ficheros para liberar sitio."
+    )
+
+
+class HostNotAllowedError(AppError):
+    status_code = HTTPStatus.FORBIDDEN
+    code = "HOST_NOT_ALLOWED"
+    message = "Esta dirección no está permitida. Entra por la IP o añade el nombre a ALLOWED_HOSTS."
+
+
+class OriginNotAllowedError(AppError):
+    status_code = HTTPStatus.FORBIDDEN
+    code = "ORIGIN_NOT_ALLOWED"
+    message = "La petición viene de otra página"
+
+
+class SessionUserChangedError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "SESSION_USER_CHANGED"
+    message = "Se ha entrado con otra cuenta en este navegador"
+
+
 class LengthRequiredError(AppError):
     status_code = HTTPStatus.LENGTH_REQUIRED
     code = "LENGTH_REQUIRED"
@@ -303,12 +329,17 @@ def internal_error_response() -> JSONResponse:
     return error_response(500, AppError.code, AppError.message)
 
 
-async def _handle_app_error(_: Request, exc: AppError) -> JSONResponse:
-    if exc.status_code >= 500:
-        logger.error("%s: %s", exc.code, exc.message)
+def app_error_response(exc: AppError) -> JSONResponse:
+    """The response of an AppError."""
     response = error_response(exc.status_code, exc.code, exc.message, exc.details)
     response.headers.update(exc.headers)
     return response
+
+
+async def _handle_app_error(_: Request, exc: AppError) -> JSONResponse:
+    if exc.status_code >= 500:
+        logger.error("%s: %s", exc.code, exc.message)
+    return app_error_response(exc)
 
 
 async def _handle_http_exception(_: Request, exc: StarletteHTTPException) -> JSONResponse:

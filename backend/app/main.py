@@ -36,7 +36,7 @@ from app.core.auth import AuthService
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
-from app.core.middleware import RequestContextMiddleware
+from app.core.middleware import RequestContextMiddleware, SameOriginMiddleware
 from app.domain.builtin_osint_sources import BUILTIN_OSINT_SOURCES
 from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
 from app.domain.user import ALL_USERS
@@ -146,6 +146,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
         expose_headers=["X-Request-ID"],
+    )
+    app.add_middleware(
+        SameOriginMiddleware,
+        allowed_hosts=settings.allowed_host_list,
+        allowed_origins=settings.cors_origin_list,
     )
     # Added last so it is the outermost user middleware: CORS preflights and errors get an ID too.
     app.add_middleware(RequestContextMiddleware)

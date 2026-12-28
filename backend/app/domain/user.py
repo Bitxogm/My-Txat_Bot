@@ -14,6 +14,8 @@ PASSWORD_MAX_LENGTH = 1024
 
 # Letters and digits of any language plus . _ - : no spaces, control or invisible characters.
 _USERNAME = re.compile(r"[\w.\-]+")
+# Letters for Unicode, but drawn as nothing: the Hangul fillers.
+_INVISIBLE = re.compile("[\u115f\u1160\u3164\uffa0]")
 
 # Crockford's base32: no I, L, O or U, so a code copied by hand has no look-alikes.
 _CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -100,7 +102,7 @@ def normalize_username(value: str) -> str:
         raise ValueError(
             f"debe tener entre {USERNAME_MIN_LENGTH} y {USERNAME_MAX_LENGTH} caracteres"
         )
-    if not _USERNAME.fullmatch(username):
+    if not _USERNAME.fullmatch(username) or _INVISIBLE.search(username):
         raise ValueError("solo puede tener letras, números, puntos, guiones y guiones bajos")
     return username
 

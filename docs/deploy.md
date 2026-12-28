@@ -616,6 +616,8 @@ Desde otro equipo de casa, en `http://<IP de LAN>:5173`:
   cambió (fijarla en el router) o hay un cortafuegos en la Kali (`sudo ufw status` si se usa ufw).
 - **Entra pero vuelve a "Iniciar sesión" enseguida.** `COOKIE_SECURE=true` con HTTP: el navegador
   descarta la cookie. Dejarlo en `false` mientras no haya HTTPS.
+- **"Esta dirección no está permitida".** La app se abre con un dominio público propio: añadirlo a
+  `ALLOWED_HOSTS` en `backend/.env` y recrear el backend. La IP y los nombres de casa valen siempre.
 - **Olvidé la contraseña.** "He olvidado la contraseña" en la pantalla de inicio, con el código de
   recuperación. Si hay otra sesión abierta, sirve para usar la app, pero crear un código nuevo pide la
   contraseña. Sin contraseña ni código, la cuenta no se puede recuperar.

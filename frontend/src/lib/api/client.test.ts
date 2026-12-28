@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { request, setUnauthorizedHandler } from './client';
+import { request, setSessionUser, setUnauthorizedHandler } from './client';
 import { ApiError } from './errors';
 import { jsonResponse, mockFetch } from './test-utils';
 
@@ -139,5 +139,27 @@ describe('rate-limit fields', () => {
 
     expect(error.provider).toBeNull();
     expect(error.retryAfter).toBeNull();
+  });
+});
+
+describe('the user of the page', () => {
+  it('goes with every request, and a late 401 of an earlier session is ignored', async () => {
+    const handler = vi.fn();
+    const unsubscribe = setUnauthorizedHandler(handler);
+    let answer: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn<typeof fetch>(() => new Promise((resolve) => (answer = resolve)));
+    vi.stubGlobal('fetch', fetchMock);
+
+    setSessionUser('u1');
+    const old = request('/x');
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('X-Txat-User')).toBe('u1');
+    setSessionUser('u2');
+    answer(new Response('{}', { status: 401 }));
+
+    await expect(old).rejects.toMatchObject({ kind: 'unauthorized' });
+    expect(handler).not.toHaveBeenCalled();
+    setSessionUser(null);
+    unsubscribe();
+    vi.unstubAllGlobals();
   });
 });

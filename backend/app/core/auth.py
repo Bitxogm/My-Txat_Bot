@@ -20,6 +20,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 from app.core.config import Settings
 from app.core.errors import (
+    AppError,
     InvalidCredentialsError,
     InvalidCurrentPasswordError,
     InvalidRecoveryCodeError,
@@ -47,8 +48,10 @@ SESSION_COOKIE_PATH = "/api"
 # Failures of the whole server, as a multiple of those of one account: trying many names doesn't
 # get around the limit of each one, nor fill the memory with them.
 GLOBAL_FACTOR = 10
-# Accounts created (or tried) per hour in the whole server.
+# Accounts created per hour in the whole server, and tries with a name that was taken: those only
+# tell which names exist, and must not use up the sign-ups of the others.
 SIGN_UPS_PER_HOUR = 10
+TAKEN_NAMES_PER_HOUR = 60
 _HOUR = 3600
 
 
@@ -150,10 +153,20 @@ class AuthService:
         self._hasher = hasher or PasswordHasher()
         self._clock = clock
         per_account = settings.login_max_failures
-        self._attempts = AttemptLimiter(
-            per_account, per_account * GLOBAL_FACTOR, settings.login_window_seconds, monotonic
-        )
+
+        def limiter() -> AttemptLimiter:
+            total = per_account * GLOBAL_FACTOR
+            return AttemptLimiter(per_account, total, settings.login_window_seconds, monotonic)
+
+        # One count each: what somebody without a session does at the sign-in uses up neither the
+        # recovery nor the changes of who is already inside.
+        self._sign_ins = limiter()
+        self._recoveries = limiter()
+        self._confirmations = limiter()
         self._sign_ups = AttemptLimiter(SIGN_UPS_PER_HOUR, SIGN_UPS_PER_HOUR, _HOUR, monotonic)
+        self._taken_names = AttemptLimiter(
+            TAKEN_NAMES_PER_HOUR, TAKEN_NAMES_PER_HOUR, _HOUR, monotonic
+        )
         # One argon2 computation at a time: each one takes ~64 MiB and a CPU core.
         self._hash_slot = asyncio.Semaphore(1)
         # Checked when the account doesn't exist, so the answer takes as long as if it did.
@@ -173,8 +186,9 @@ class AuthService:
         async with self._hash_slot:
             return await asyncio.to_thread(check) and stored is not None
 
-    def _reserve(self, key: str) -> None:
-        wait = self._attempts.acquire(key)
+    @staticmethod
+    def _reserve(limiter: AttemptLimiter, key: str) -> None:
+        wait = limiter.acquire(key)
         if wait is not None:
             raise TooManyLoginAttemptsError(headers={"Retry-After": str(wait)})
 
@@ -194,6 +208,12 @@ class AuthService:
         ):
             return None
         return SignedIn(token, int(lifetime.total_seconds()) if remember else None, recovery_code)
+
+    def _taken(self, username: str) -> AppError:
+        wait = self._taken_names.acquire("")
+        if wait is None:
+            return UsernameTakenError()
+        return TooManySignUpsError(headers={"Retry-After": str(wait)})
 
     async def has_accounts(self) -> bool:
         """Whether somebody has signed up already."""
@@ -217,17 +237,17 @@ class AuthService:
             TooManySignUpsError: Too many accounts in the last hour.
             UsernameTakenError: There is an account with that name.
         """
+        if await self._users.by_username(username) is not None:
+            raise self._taken(username)
         wait = self._sign_ups.acquire("")
         if wait is not None:
             raise TooManySignUpsError(headers={"Retry-After": str(wait)})
-        if await self._users.by_username(username) is not None:
-            raise UsernameTakenError
         code = new_recovery_code()
         user = await self._users.create(
             username, await self._hash(password), await self._hash(normalize_recovery_code(code))
         )
         if user is None:  # somebody took it while the hashes were computed
-            raise UsernameTakenError
+            raise self._taken(username)
         logger.info("Account created")
         signed_in = await self._open(user, device, remember, code)
         if signed_in is None:  # pragma: no cover - nobody else knows the new password yet
@@ -243,15 +263,15 @@ class AuthService:
             TooManyLoginAttemptsError: Too many failures of this account, or of the server.
             InvalidCredentialsError: Wrong name or password, without saying which.
         """
-        key = f"password:{username_key(username)}"
-        self._reserve(key)
+        key = username_key(username)
+        self._reserve(self._sign_ins, key)
         user = await self._users.by_username(username)
         password_ok = await self._verify(user.password_hash if user else None, password)
         signed_in = await self._open(user, device, remember) if user and password_ok else None
         if signed_in is None:
             logger.warning("Failed login attempt")
             raise InvalidCredentialsError
-        self._attempts.succeed(key)
+        self._sign_ins.succeed(key)
         logger.info("Successful login")
         return signed_in
 
@@ -265,9 +285,8 @@ class AuthService:
             TooManyLoginAttemptsError: Too many failures of this account, or of the server.
             InvalidRecoveryCodeError: Wrong name or code, without saying which.
         """
-        # Its own count: somebody trying passwords can't keep the user from recovering it.
-        key = f"recovery:{username_key(username)}"
-        self._reserve(key)
+        key = username_key(username)
+        self._reserve(self._recoveries, key)
         user = await self._users.by_username(username)
         code_ok = await self._verify(
             user.recovery_hash if user else None, normalize_recovery_code(code)
@@ -286,22 +305,21 @@ class AuthService:
         signed_in = await self._open(updated, device, False, new_code) if updated else None
         if signed_in is None:  # the same code was used twice at once
             raise InvalidRecoveryCodeError
-        self._attempts.succeed(key)
-        self._attempts.succeed(f"password:{username_key(username)}")
+        self._recoveries.succeed(key)
+        self._sign_ins.succeed(key)
         logger.warning("Password recovered: every other session is closed")
         return signed_in
 
-    async def _checked(self, session: Session, password: str) -> tuple[User, str]:
-        """The user of a session once the password is confirmed, and the key of the attempt."""
-        key = f"password:{username_key(session.username)}"
-        self._reserve(key)
+    async def _checked(self, session: Session, password: str) -> User:
+        """The user of a session, once the password is confirmed."""
+        self._reserve(self._confirmations, session.user_id)
         user = await self._users.get(session.user_id)
         if user is None:
             raise UnauthorizedError
         if not await self._verify(user.password_hash, password):
             logger.warning("Wrong current password")
             raise InvalidCurrentPasswordError
-        return user, key
+        return user
 
     async def change_password(
         self,
@@ -318,7 +336,7 @@ class AuthService:
             InvalidCurrentPasswordError: The current password is wrong.
             PasswordChangedConcurrentlyError: It changed in another session meanwhile.
         """
-        user, key = await self._checked(session, current_password)
+        user = await self._checked(session, current_password)
         new_hash = await self._hash(new_password)
         if not await self._users.set_password(user.id, new_hash, expected_hash=user.password_hash):
             raise PasswordChangedConcurrentlyError
@@ -326,7 +344,7 @@ class AuthService:
         signed_in = await self._open(updated, device, session.remember) if updated else None
         if signed_in is None:
             raise PasswordChangedConcurrentlyError
-        self._attempts.succeed(key)
+        self._confirmations.succeed(session.user_id)
         logger.warning("Password changed: every other session is closed")
         return signed_in
 
@@ -341,14 +359,14 @@ class AuthService:
             InvalidCurrentPasswordError: The password is wrong.
             PasswordChangedConcurrentlyError: It changed in another session meanwhile.
         """
-        user, key = await self._checked(session, current_password)
+        user = await self._checked(session, current_password)
         code = new_recovery_code()
         recovery_hash = await self._hash(normalize_recovery_code(code))
         if not await self._users.set_recovery(
             user.id, recovery_hash, expected_password=user.password_hash
         ):
             raise PasswordChangedConcurrentlyError
-        self._attempts.succeed(key)
+        self._confirmations.succeed(session.user_id)
         logger.info("Recovery code replaced")
         return code
 
@@ -358,6 +376,12 @@ class AuthService:
         if session is None:
             raise UnauthorizedError
         return session
+
+    async def replace(self, token: str | None) -> None:
+        """Close the session a browser had, once it has opened another one."""
+        session = await self._sessions.find(_hash_token(token), self._clock()) if token else None
+        if session is not None:
+            await self._sessions.close(session.user_id, session.id)
 
     async def list_sessions(self, session: Session) -> list[SessionInfo]:
         """The open sessions of the user."""

@@ -78,7 +78,7 @@ describe('App without a session and with one', () => {
   });
 
   it('goes straight to the chat with a valid session', async () => {
-    vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
+    vi.mocked(getMe).mockResolvedValueOnce({ id: 'u1', username: 'void' });
 
     render(<App />);
 
@@ -89,7 +89,7 @@ describe('App without a session and with one', () => {
   it('signs in and opens the chat', async () => {
     vi.mocked(getMe)
       .mockRejectedValueOnce(unauthorized())
-      .mockResolvedValueOnce({ username: 'void' });
+      .mockResolvedValueOnce({ id: 'u1', username: 'void' });
     vi.mocked(signIn).mockResolvedValueOnce(undefined);
     render(<App />);
 
@@ -137,7 +137,7 @@ describe('App without a session and with one', () => {
   });
 
   it('signs out', async () => {
-    vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
+    vi.mocked(getMe).mockResolvedValueOnce({ id: 'u1', username: 'void' });
     vi.mocked(signOut).mockResolvedValueOnce(undefined);
     const user = userEvent.setup();
     render(<App />);
@@ -152,7 +152,7 @@ describe('App without a session and with one', () => {
   it('shows the offline screen instead of stale data and retries', async () => {
     vi.mocked(getMe)
       .mockRejectedValueOnce(apiError('network', null, 'NETWORK_ERROR', 'Sin conexión'))
-      .mockResolvedValueOnce({ username: 'void' });
+      .mockResolvedValueOnce({ id: 'u1', username: 'void' });
     const user = userEvent.setup();
     render(<App />);
 
@@ -167,7 +167,7 @@ describe('App without a session and with one', () => {
   it('retries by itself when the network comes back, and treats 502 as offline', async () => {
     vi.mocked(getMe)
       .mockRejectedValueOnce(apiError('server', 502, 'HTTP_502', 'Error del servidor'))
-      .mockResolvedValueOnce({ username: 'void' });
+      .mockResolvedValueOnce({ id: 'u1', username: 'void' });
     render(<App />);
     await screen.findByText('Sin conexión con el servidor');
 
@@ -181,7 +181,7 @@ describe('App without a session and with one', () => {
   it('is already listening for the network when the offline screen shows up', async () => {
     vi.mocked(getMe)
       .mockRejectedValueOnce(apiError('server', 502, 'HTTP_502', 'Error del servidor'))
-      .mockResolvedValueOnce({ username: 'void' });
+      .mockResolvedValueOnce({ id: 'u1', username: 'void' });
     // The network comes back in the same instant the screen is painted.
     const observer = new MutationObserver(() => {
       if (!screen.queryByText('Sin conexión con el servidor')) return;
@@ -195,7 +195,7 @@ describe('App without a session and with one', () => {
   });
 
   it('stays signed in and warns when the sign-out fails on the server', async () => {
-    vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
+    vi.mocked(getMe).mockResolvedValueOnce({ id: 'u1', username: 'void' });
     const failure = apiError('network', null, 'NETWORK_ERROR', 'Sin conexión');
     vi.mocked(signOut).mockRejectedValueOnce(failure);
     const user = userEvent.setup();
@@ -209,7 +209,7 @@ describe('App without a session and with one', () => {
   });
 
   it('signs out without an "expired" toast when the session was already gone', async () => {
-    vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
+    vi.mocked(getMe).mockResolvedValueOnce({ id: 'u1', username: 'void' });
     vi.mocked(signOut).mockImplementationOnce(() => {
       vi.mocked(setUnauthorizedHandler).mock.calls[0][0]?.(unauthorized());
       return Promise.reject(unauthorized());
@@ -224,7 +224,7 @@ describe('App without a session and with one', () => {
   });
 
   it('returns to the sign-in form when the session expires', async () => {
-    vi.mocked(getMe).mockResolvedValueOnce({ username: 'void' });
+    vi.mocked(getMe).mockResolvedValueOnce({ id: 'u1', username: 'void' });
     render(<App />);
     await screen.findByRole('textbox', { name: 'Mensaje' });
 

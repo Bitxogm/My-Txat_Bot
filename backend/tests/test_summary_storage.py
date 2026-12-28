@@ -243,7 +243,7 @@ async def test_the_fingerprint_sees_what_the_trigger_does_not(
         truncated=False,
         created_at=datetime.now(UTC),
     )
-    assert await attachments.add_if_room(file, 5)
+    assert await attachments.add_if_room(file, 5, 10**9)
     for i in (0, 2, 4):
         assert await history.save(await summary(history, repo, conversation_id, ids[i], ids[i + 1]))
 

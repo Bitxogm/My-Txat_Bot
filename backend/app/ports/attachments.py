@@ -12,9 +12,12 @@ class AttachmentRepository(Protocol):
         """The same repository, bound to a user: it only reads and writes what is theirs."""
         ...
 
-    async def add_if_room(self, attachment: Attachment, max_unsent: int) -> bool:
+    async def add_if_room(
+        self, attachment: Attachment, max_unsent: int, max_user_bytes: int
+    ) -> bool:
         """Insert it only while the conversation has fewer than `max_unsent` unsent ones
-        (atomically). Returns whether it was inserted."""
+        and its user no more than `max_user_bytes` in total (atomically).
+        Returns whether it was inserted."""
         ...
 
     async def count_unsent(self, conversation_id: str) -> int:

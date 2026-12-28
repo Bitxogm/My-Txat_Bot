@@ -6,7 +6,9 @@ import {
   getMe,
   isAbortError,
   recoverAccount,
+  setSessionUser,
   setUnauthorizedHandler,
+  setUserChangedHandler,
   signIn as apiSignIn,
   signOut as apiSignOut,
   signUp as apiSignUp,
@@ -41,6 +43,14 @@ function isUnreachable(error: unknown): boolean {
   return error instanceof ApiError && (error.kind === 'network' || error.kind === 'server');
 }
 
+/** Reads who is signed in now, and marks the requests that follow as theirs. */
+async function readUser(signal?: AbortSignal): Promise<string> {
+  setSessionUser(null);
+  const { id, username } = await getMe(signal);
+  setSessionUser(id);
+  return username;
+}
+
 export function useAuth(): UseAuth {
   const [state, setState] = useState<AuthState>({ status: 'checking' });
   const statusRef = useRef(state.status);
@@ -58,6 +68,7 @@ export function useAuth(): UseAuth {
         if (statusRef.current === 'authenticated' && !signingOutRef.current) {
           toast.info('Tu sesión ha caducado. Vuelve a iniciar sesión.');
         }
+        setSessionUser(null);
         void clearRuntimeCaches();
         setState((current) =>
           current.status === 'anonymous' ? current : { status: 'anonymous', hasAccounts: true },
@@ -72,6 +83,17 @@ export function useAuth(): UseAuth {
     setAttempt((n) => n + 1);
   }, []);
 
+  useEffect(
+    () =>
+      setUserChangedHandler(() => {
+        toast.info('Se ha entrado con otra cuenta en este navegador.');
+        setSessionUser(null);
+        void clearRuntimeCaches();
+        retry();
+      }),
+    [retry],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
     // The status goes first: without accounts there is no session to check.
@@ -81,7 +103,7 @@ export function useAuth(): UseAuth {
           setState({ status: 'anonymous', hasAccounts: false });
           return;
         }
-        const { username } = await getMe(controller.signal);
+        const username = await readUser(controller.signal);
         setState({ status: 'authenticated', username });
       })
       .catch((error: unknown) => {
@@ -106,12 +128,12 @@ export function useAuth(): UseAuth {
 
   const signIn = useCallback(async (username: string, password: string, remember: boolean) => {
     await apiSignIn({ username, password, remember });
-    const me = await getMe();
-    setState({ status: 'authenticated', username: me.username });
+    setState({ status: 'authenticated', username: await readUser() });
   }, []);
 
   const signUp = useCallback(async (username: string, password: string, remember: boolean) => {
     const account = await apiSignUp({ username, password, remember });
+    await readUser();
     setState({
       status: 'recovery-code',
       username: account.username,
@@ -121,6 +143,7 @@ export function useAuth(): UseAuth {
 
   const recover = useCallback(async (username: string, code: string, password: string) => {
     const account = await recoverAccount(username, code, password);
+    await readUser();
     setState({
       status: 'recovery-code',
       username: account.username,
@@ -152,6 +175,7 @@ export function useAuth(): UseAuth {
     } finally {
       signingOutRef.current = false;
     }
+    setSessionUser(null);
     await clearRuntimeCaches();
     setState({ status: 'anonymous', hasAccounts: true });
   }, []);

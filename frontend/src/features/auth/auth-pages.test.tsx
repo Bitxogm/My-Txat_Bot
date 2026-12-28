@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
 import {
@@ -7,6 +8,7 @@ import {
   getAuthStatus,
   getMe,
   recoverAccount,
+  send,
   signIn,
   signUp,
   type ApiErrorKind,
@@ -49,10 +51,34 @@ async function open(link?: string) {
   return user;
 }
 
+it('checks again who is in when another account signs in in another tab', async () => {
+  vi.mocked(getMe).mockResolvedValue({ id: 'u1', username: 'ana' });
+  render(<App />);
+  await screen.findByText('Chat de ana');
+
+  vi.mocked(getMe).mockResolvedValue({ id: 'u2', username: 'eva' });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json(
+        { error: { code: 'SESSION_USER_CHANGED', message: 'Otra', request_id: 'r' } },
+        { status: 409 },
+      ),
+    ),
+  );
+  await act(async () => {
+    await expect(send('/conversations')).rejects.toMatchObject({ code: 'SESSION_USER_CHANGED' });
+  });
+  vi.unstubAllGlobals();
+
+  expect(await screen.findByText('Chat de eva')).toBeInTheDocument();
+  expect(screen.queryByText('Chat de ana')).not.toBeInTheDocument();
+});
+
 describe('sign in', () => {
   it('sends "Recordarme" and enters', async () => {
     const user = await open();
-    vi.mocked(getMe).mockResolvedValue({ username: 'Ana' });
+    vi.mocked(getMe).mockResolvedValue({ id: 'u1', username: 'Ana' });
 
     await user.type(field('Usuario'), 'ana');
     await user.type(field('Contraseña'), PASSWORD);
@@ -132,6 +158,7 @@ describe('sign up', () => {
 
   it('enters after the recovery code is saved', async () => {
     const user = await open('Regístrate');
+    vi.mocked(getMe).mockResolvedValue({ id: 'u1', username: 'ana' });
     vi.mocked(signUp).mockResolvedValue({ username: 'ana', recovery_code: CODE });
     await fill(user);
 
@@ -182,6 +209,7 @@ describe('recover', () => {
 
   it('sets the password and shows the next code', async () => {
     const user = await open('He olvidado la contraseña');
+    vi.mocked(getMe).mockResolvedValue({ id: 'u1', username: 'ana' });
     vi.mocked(recoverAccount).mockResolvedValue({ username: 'ana', recovery_code: 'NUEVO' });
     await fill(user);
 

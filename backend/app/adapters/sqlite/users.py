@@ -106,6 +106,10 @@ class SqliteUserRepository:
         return cursor.rowcount == 1
 
 
+# Open sessions of a user: a new one closes the least recently used.
+MAX_SESSIONS = 20
+
+
 class SqliteSessionRepository:
     """The open sessions."""
 
@@ -137,6 +141,11 @@ class SqliteSessionRepository:
                 user.id,
                 user.password_hash,
             ),
+        )
+        await self._db.execute(
+            "DELETE FROM sessions WHERE user_id = ? AND id NOT IN (SELECT id FROM sessions"
+            " WHERE user_id = ? ORDER BY last_used_at DESC, rowid DESC LIMIT ?)",
+            (user.id, user.id, MAX_SESSIONS),
         )
         await self._db.commit()
         return cursor.rowcount == 1

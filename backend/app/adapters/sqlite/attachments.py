@@ -37,7 +37,9 @@ class SqliteAttachmentRepository:
     def for_user(self, user_id: str) -> "SqliteAttachmentRepository":
         return SqliteAttachmentRepository(self._db, user_id)
 
-    async def add_if_room(self, attachment: Attachment, max_unsent: int) -> bool:
+    async def add_if_room(
+        self, attachment: Attachment, max_unsent: int, max_user_bytes: int
+    ) -> bool:
         a = attachment
         mine, owner = owned(self._scope)
         cursor = await self._db.execute(
@@ -46,6 +48,9 @@ class SqliteAttachmentRepository:
             " SELECT ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?"
             " WHERE (SELECT COUNT(*) FROM attachments"
             " WHERE conversation_id = ? AND message_id IS NULL) < ?"
+            " AND ? + (SELECT COALESCE(SUM(a.size_bytes), 0) FROM attachments a"
+            " JOIN conversations c ON c.id = a.conversation_id"
+            " WHERE c.user_id = (SELECT user_id FROM conversations WHERE id = ?)) <= ?"
             f" AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND {mine})",
             (
                 a.id,
@@ -61,6 +66,9 @@ class SqliteAttachmentRepository:
                 a.created_at.isoformat(timespec="microseconds"),
                 a.conversation_id,
                 max_unsent,
+                a.size_bytes,
+                a.conversation_id,
+                max_user_bytes,
                 a.conversation_id,
                 *owner,
             ),

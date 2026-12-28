@@ -132,6 +132,7 @@ export interface UserSession {
 
 /** GET /api/auth/me. */
 export interface MeResponse {
+  id: string;
   username: string;
 }
 

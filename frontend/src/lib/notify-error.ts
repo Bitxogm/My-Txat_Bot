@@ -8,7 +8,11 @@ import { ApiError, isAbortError } from '@/lib/api';
  */
 export function notifyError(error: unknown): void {
   if (isAbortError(error)) return;
-  if (error instanceof ApiError && error.kind === 'unauthorized') return;
+  if (
+    error instanceof ApiError &&
+    (error.kind === 'unauthorized' || error.code === 'SESSION_USER_CHANGED')
+  )
+    return;
 
   if (!(error instanceof ApiError)) {
     toast.error('Ha ocurrido un error inesperado.');

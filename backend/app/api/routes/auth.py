@@ -7,7 +7,7 @@ client takes those as a session that has ended.
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Path, Response
+from fastapi import APIRouter, Cookie, Depends, Header, Path, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.api.dependencies import CurrentSession, get_app_settings, get_auth_service
@@ -38,6 +38,10 @@ def _device(user_agent: Annotated[str, Header()] = "") -> str:
 
 
 Device = Annotated[str, Depends(_device)]
+
+
+# The session the browser already had, if any: opening another one closes it.
+OldToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
 
 
 class _Body(BaseModel):
@@ -77,6 +81,7 @@ class StatusResponse(BaseModel):
 
 
 class MeResponse(BaseModel):
+    id: str
     username: str
 
 
@@ -119,30 +124,47 @@ async def status(auth: Auth) -> StatusResponse:
 
 @router.post("/sign-up", status_code=201)
 async def sign_up(
-    body: SignUpRequest, response: Response, auth: Auth, settings: AppSettings, device: Device
+    body: SignUpRequest,
+    response: Response,
+    auth: Auth,
+    settings: AppSettings,
+    device: Device,
+    old: OldToken = None,
 ) -> RecoveryCodeResponse:
     """Public: create an account and sign in. 409 USERNAME_TAKEN, 429 TOO_MANY_SIGN_UPS."""
     signed_in = await auth.sign_up(
         body.username, body.password, device=device, remember=body.remember
     )
     _set_cookie(response, signed_in, settings)
+    await auth.replace(old)
     return RecoveryCodeResponse(username=body.username, recovery_code=signed_in.recovery_code or "")
 
 
 @router.post("/sign-in", status_code=204)
 async def sign_in(
-    body: SignInRequest, response: Response, auth: Auth, settings: AppSettings, device: Device
+    body: SignInRequest,
+    response: Response,
+    auth: Auth,
+    settings: AppSettings,
+    device: Device,
+    old: OldToken = None,
 ) -> None:
     """Public: check the password and open a session."""
     signed_in = await auth.sign_in(
         body.username, body.password, device=device, remember=body.remember
     )
     _set_cookie(response, signed_in, settings)
+    await auth.replace(old)
 
 
 @router.post("/recover")
 async def recover(
-    body: RecoverRequest, response: Response, auth: Auth, settings: AppSettings, device: Device
+    body: RecoverRequest,
+    response: Response,
+    auth: Auth,
+    settings: AppSettings,
+    device: Device,
+    old: OldToken = None,
 ) -> RecoveryCodeResponse:
     """Public: set a new password with the recovery code and sign in. The code works once: the
     answer has the next one. 403 INVALID_RECOVERY_CODE."""
@@ -150,6 +172,7 @@ async def recover(
         body.username, body.recovery_code, body.new_password, device=device
     )
     _set_cookie(response, signed_in, settings)
+    await auth.replace(old)
     session = await auth.authenticate(signed_in.token)
     return RecoveryCodeResponse(
         username=session.username, recovery_code=signed_in.recovery_code or ""
@@ -159,7 +182,7 @@ async def recover(
 @router.get("/me")
 async def me(session: CurrentSession) -> MeResponse:
     """The signed-in user (the frontend's session check)."""
-    return MeResponse(username=session.username)
+    return MeResponse(id=session.user_id, username=session.username)
 
 
 @router.post("/sign-out", status_code=204)

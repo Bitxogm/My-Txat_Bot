@@ -153,6 +153,7 @@ class SqliteFeedbackRepository:
             ),
         )
         if cursor.rowcount != 1:  # deleted meanwhile, or somebody else's
+            await self._db.commit()  # nothing was written: only ends the transaction
             raise aiosqlite.IntegrityError("the conversation doesn't exist")
         await self._db.commit()
         saved = await self.get_by_message(message_id)

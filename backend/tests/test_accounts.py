@@ -9,8 +9,16 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from app.adapters.sqlite.users import SqliteSessionRepository, SqliteUserRepository
-from app.core.auth import SESSION_COOKIE, SIGN_UPS_PER_HOUR, AttemptLimiter, AuthService
+from app.adapters.sqlite.conversations import SqliteConversationRepository
+from app.adapters.sqlite.users import MAX_SESSIONS, SqliteSessionRepository, SqliteUserRepository
+from app.core.auth import (
+    SESSION_COOKIE,
+    SIGN_UPS_PER_HOUR,
+    TAKEN_NAMES_PER_HOUR,
+    AttemptLimiter,
+    AuthService,
+)
+from app.core.middleware import is_home_host
 from app.domain.user import (
     device_label,
     new_recovery_code,
@@ -70,7 +78,7 @@ async def test_sign_up_signs_in_and_gives_a_recovery_code(anon_client: httpx.Asy
     assert response.status_code == 201
     assert response.json()["username"] == "ana"
     assert len(normalize_recovery_code(response.json()["recovery_code"])) == 25
-    assert (await anon_client.get("/api/auth/me")).json() == {"username": "ana"}
+    assert (await anon_client.get("/api/auth/me")).json()["username"] == "ana"
 
 
 async def test_status_says_whether_there_are_accounts(
@@ -105,13 +113,14 @@ async def test_two_simultaneous_sign_ups_with_a_name_create_one(
 
 
 @pytest.mark.parametrize(
-    "name", ["ab", "x" * 33, "con espacio", " ana", "ana\n", "a\u202ena", "a/b", "<b>x"]
+    "name",
+    ["ab", "x" * 33, "con espacio", " ana", "ana\n", "a\u202ena", "a/b", "<b>x", "void\u3164"],
 )
 async def test_invalid_usernames(anon_client: httpx.AsyncClient, name: str) -> None:
     response = await sign_up(anon_client, name)
 
     assert response.status_code == 422
-    assert name not in response.text
+    assert name not in response.json()["error"]["message"]
 
 
 @pytest.mark.parametrize("password", ["x" * 11, "x" * 1025])
@@ -188,7 +197,7 @@ async def test_secure_flag_when_configured(
 
 async def test_the_username_ignores_the_case(anon_client: httpx.AsyncClient) -> None:
     assert (await sign_in(anon_client, TEST_USERNAME.upper(), TEST_PASSWORD)).status_code == 204
-    assert (await anon_client.get("/api/auth/me")).json() == {"username": TEST_USERNAME}
+    assert (await anon_client.get("/api/auth/me")).json()["username"] == TEST_USERNAME
 
 
 async def test_wrong_name_and_wrong_password_give_the_same_error(
@@ -503,7 +512,7 @@ async def test_sessions_are_listed_and_closed(
     )
     await log_in(other)
     listed = (await other.get("/api/auth/sessions")).json()["sessions"]
-    assert len(listed) == 3
+    assert len(listed) == 2  # signing in again closed the first one of that browser
     assert [s["current"] for s in listed].count(True) == 1
     firefox = next(s for s in listed if s["device"] == "Firefox en Linux")
 
@@ -550,3 +559,125 @@ def test_recovery_codes() -> None:
 )
 def test_device_labels(agent: str, label: str) -> None:
     assert device_label(agent) == label
+
+
+# --- security review -------------------------------------------------------------------------
+
+
+async def test_failures_without_a_session_do_not_reach_who_is_inside_nor_the_recovery(
+    anon_client: httpx.AsyncClient, other: httpx.AsyncClient
+) -> None:
+    code = (await sign_up(other)).json()["recovery_code"]
+    for i in range(50):  # the whole server
+        await sign_in(anon_client, "ana" if i < 5 else f"name{i}", "equivocada")
+    assert (await sign_in(anon_client)).status_code == 429
+
+    assert (await change(other, PASSWORD, NEW_PASSWORD)).status_code == 204
+    assert (await recover(anon_client, code)).status_code == 200
+
+
+async def test_taken_names_have_their_own_limit(anon_client: httpx.AsyncClient) -> None:
+    for _ in range(TAKEN_NAMES_PER_HOUR):
+        assert (await sign_up(anon_client, TEST_USERNAME)).status_code == 409
+    assert (await sign_up(anon_client, TEST_USERNAME)).status_code == 429
+    assert (await sign_up(anon_client)).status_code == 201
+
+
+async def test_the_least_used_sessions_are_closed(db: aiosqlite.Connection) -> None:
+    now = [datetime(2026, 12, 1, tzinfo=UTC)]
+    service = AuthService(
+        make_settings(),
+        SqliteUserRepository(db),
+        SqliteSessionRepository(db),
+        CHEAP_HASHER,
+        clock=lambda: now[0],
+    )
+    tokens = []
+    for _ in range(MAX_SESSIONS + 1):
+        now[0] += timedelta(minutes=1)
+        opened = await service.sign_in(TEST_USERNAME, TEST_PASSWORD, device="", remember=False)
+        tokens.append(opened.token)
+    with pytest.raises(Exception, match="caducada"):
+        await service.authenticate(tokens[0])
+    session = await service.authenticate(tokens[1])
+    assert len(await service.list_sessions(session)) == MAX_SESSIONS
+
+
+async def test_a_page_of_another_user_is_told_so(client: httpx.AsyncClient) -> None:
+    me = (await client.get("/api/auth/me")).json()["id"]
+    body = {"model": "m"}
+    path = "/api/conversations"
+    mine = await client.post(path, json=body, headers={"X-Txat-User": me})
+    assert mine.status_code == 201
+    stale = await client.post(path, json=body, headers={"X-Txat-User": "otro"})
+    assert stale.status_code == 409 and code_of(stale) == "SESSION_USER_CHANGED"
+    assert len((await client.get(path)).json()["conversations"]) <= 1
+
+
+@pytest.mark.parametrize(
+    ("host", "ok"),
+    [
+        ("192.168.1.10:5173", True),
+        ("[::1]:8000", True),
+        ("localhost:5173", True),
+        ("kali", True),
+        ("kali.local:5173", True),
+        ("txat.example.org", True),  # ALLOWED_HOSTS
+        ("evil.example", False),
+        ("192.168.1.10.evil.example:5173", False),
+        ("x.txat.example.org", False),
+        ("evil.example.", False),
+        ("[", False),
+        ("", False),
+    ],
+)
+def test_home_hosts(host: str, ok: bool) -> None:
+    assert is_home_host(host, ["txat.example.org"]) is ok
+
+
+async def test_a_page_with_its_own_domain_cannot_use_the_api(
+    anon_client: httpx.AsyncClient,
+) -> None:
+    response = await anon_client.get("/api/auth/status", headers={"Host": "evil.example:5173"})
+    assert response.status_code == 403 and code_of(response) == "HOST_NOT_ALLOWED"
+
+
+@pytest.mark.parametrize(
+    ("headers", "status"),
+    [
+        ({"Origin": "http://testserver"}, 204),
+        ({"Origin": "http://localhost:5173"}, 204),  # CORS_ORIGINS
+        ({}, 204),
+        ({"Origin": "http://testserver:8080"}, 403),
+        ({"Origin": "http://evil.example"}, 403),
+        ({"Origin": "null"}, 403),
+        ({"Sec-Fetch-Site": "same-site"}, 403),
+    ],
+)
+async def test_only_its_own_page_can_change_things(
+    client: httpx.AsyncClient, headers: dict[str, str], status: int
+) -> None:
+    assert (await client.post("/api/auth/sign-out", headers=headers)).status_code == status
+
+
+async def test_the_files_of_a_user_have_a_quota(
+    app: FastAPI, client: httpx.AsyncClient, other: httpx.AsyncClient
+) -> None:
+    app.state.settings = app.state.settings.model_copy(update={"upload_user_quota_mb": 1})
+    await sign_up(other)
+
+    async def upload(who: httpx.AsyncClient) -> httpx.Response:
+        chat = (await who.post("/api/conversations", json={"model": "m"})).json()["id"]
+        files = {"file": ("a.txt", b"a" * 600_000, "text/plain")}
+        return await who.post(f"/api/conversations/{chat}/attachments", files=files)
+
+    assert (await upload(client)).status_code == 201
+    full = await upload(client)
+    assert full.status_code == 413 and code_of(full) == "UPLOAD_QUOTA_EXCEEDED"
+    assert (await upload(other)).status_code == 201
+
+
+async def test_a_rejected_write_leaves_no_transaction_open(db: aiosqlite.Connection) -> None:
+    with pytest.raises(aiosqlite.IntegrityError):
+        await SqliteConversationRepository(db, "eva").add_message("x", "user", "x", "done")
+    assert not db.in_transaction

@@ -342,6 +342,7 @@ class SqliteConversationRepository:
             ),
         )
         if cursor.rowcount != 1:  # deleted meanwhile, or somebody else's
+            await self._db.commit()  # nothing was written: only ends the transaction
             raise aiosqlite.IntegrityError("the conversation doesn't exist")
         await self._db.execute(
             "UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conversation_id)

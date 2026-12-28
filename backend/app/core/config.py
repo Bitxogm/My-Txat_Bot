@@ -284,6 +284,8 @@ class Settings(BaseSettings):
     login_window_seconds: int = Field(default=300, gt=0)
 
     cors_origins: str = "http://localhost:5173"
+    # Extra names the app is opened with. IP addresses and names of a home network always work.
+    allowed_hosts: str = ""
 
     # RAG (ADR-027, docs/specs/rag.md). Sources are folders of markdown inside rag_sources_dir.
     rag_sources: str = ""
@@ -311,6 +313,8 @@ class Settings(BaseSettings):
     rag_corrections_lexical_max: int = Field(default=500, ge=0, le=2000)
 
     upload_max_mb: int = Field(default=20, gt=0)
+    # Total of each user: anyone in the network can sign up, and the disk is common.
+    upload_user_quota_mb: int = Field(default=2048, gt=0)
     # Where uploaded files are stored (a Docker volume in production: ./data -> /app/data).
     upload_dir: str = "./data/uploads"
 
@@ -318,6 +322,16 @@ class Settings(BaseSettings):
     def upload_max_bytes(self) -> int:
         """UPLOAD_MAX_MB in bytes."""
         return self.upload_max_mb * 1024 * 1024
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        """ALLOWED_HOSTS as a list in lowercase, without blanks."""
+        return [host.strip().lower() for host in self.allowed_hosts.split(",") if host.strip()]
+
+    @property
+    def upload_user_quota_bytes(self) -> int:
+        """UPLOAD_USER_QUOTA_MB in bytes."""
+        return self.upload_user_quota_mb * 1024 * 1024
 
     @property
     def cors_origin_list(self) -> list[str]:

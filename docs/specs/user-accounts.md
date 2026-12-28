@@ -34,7 +34,9 @@ equipo volvía a tropezar con el login anterior. Además, cada persona de la cas
 | Contraseña | 12-1024 caracteres |
 | Código de recuperación | 25 caracteres (125 bits), un solo uso; valen minúsculas, espacios y sin guiones |
 | Sesión | 72 h (`SESSION_TTL_HOURS`) y se va al cerrar el navegador; con "Recordarme", 30 días (`SESSION_REMEMBER_DAYS`) |
-| Intentos | 5 fallos por cuenta en 5 minutos, y 10 veces más para todo el servidor. La recuperación cuenta aparte |
+| Intentos | 5 fallos por cuenta en 5 minutos, y 10 veces más para todo el servidor. Inicio de sesión, recuperación y confirmaciones cuentan aparte |
+| Adjuntos | 2 GB por usuario (`UPLOAD_USER_QUOTA_MB`) |
+| Sesiones | 20 abiertas como mucho; al pasar, se cierra la que lleve más tiempo sin usarse |
 | Registros | 10 por hora en todo el servidor |
 
 De cada usuario: conversaciones, adjuntos, memoria, valoraciones y correcciones, personalidades y
@@ -51,7 +53,7 @@ primera cuenta.
 | `POST /api/auth/sign-up` | crea la cuenta y entra; 201 `{ username, recovery_code }` (pública) |
 | `POST /api/auth/sign-in` | entra; 204 (pública) |
 | `POST /api/auth/recover` | contraseña nueva con el código; 200 `{ username, recovery_code }` (pública) |
-| `GET /api/auth/me` | `{ username }` |
+| `GET /api/auth/me` | `{ id, username }` |
 | `POST /api/auth/sign-out` | cierra esta sesión |
 | `POST /api/auth/password` | cambia la contraseña y cierra las demás sesiones |
 | `POST /api/auth/recovery-code` | código nuevo, confirmando la contraseña |

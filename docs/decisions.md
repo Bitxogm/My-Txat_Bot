@@ -344,7 +344,8 @@ Estado: aceptado (spec `docs/specs/user-accounts.md`). Sustituye a ADR-026.
   - **Las fuentes personales del RAG (writeups) solo se buscan para esa cuenta**, y las correcciones de cada uno solo para él: en la búsqueda, no filtrando después.
   - **Sesiones en la base de datos**: la cookie lleva 256 bits aleatorios y la tabla solo su SHA-256. Se pueden ver y cerrar, sobreviven a un reinicio y no hay secreto que configurar. Cambiar la contraseña las cierra por *trigger*.
   - **Código de recuperación** en lugar de correo o comandos: 125 bits, argon2id, un solo uso.
-  - **Límite de intentos por cuenta**, y otro para todo el servidor. No por IP: detrás de nginx y en una LAN no es fiable. La recuperación cuenta aparte, así que quien bloquee el inicio de sesión de alguien no le impide recuperar la cuenta.
+  - **Límite de intentos por cuenta**, y otro para todo el servidor. No por IP: detrás de nginx y en una LAN no es fiable. El inicio de sesión, la recuperación y las confirmaciones con sesión abierta cuentan aparte: bloquear uno no bloquea los demás.
+  - **Solo la propia página usa la API**: se comprueban `Host` (contra DNS rebinding, ahora que el registro es abierto) y `Origin`. Las IP y los nombres de casa valen sin configurar nada; un dominio público propio va en `ALLOWED_HOSTS`.
 - **Alternativas descartadas**:
   - registro solo con invitación o aprobación del dueño: otra vez pasos previos para entrar;
   - una base de datos por usuario: separa más, pero duplica migraciones, copias, índice y tareas de fondo;

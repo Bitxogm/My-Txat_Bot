@@ -3,9 +3,31 @@ import { ApiError, fallbackMessage, isAbortError, kindFromStatus } from './error
 export const API_BASE = '/api';
 const REQUEST_ID_HEADER = 'X-Request-ID';
 
+const USER_HEADER = 'X-Txat-User';
+
 type UnauthorizedHandler = (error: ApiError) => void;
 
 let onUnauthorized: UnauthorizedHandler | null = null;
+let onUserChanged: (() => void) | null = null;
+
+// A new object each time, so the answers to requests of an earlier session can be told apart.
+let session: { userId: string | null } = { userId: null };
+
+/**
+ * Says whose data this page shows (null without a session). The cookie is common to every tab:
+ * with it, the server rejects what this one sends after somebody else signs in in another.
+ */
+export function setSessionUser(userId: string | null): void {
+  session = { userId };
+}
+
+/** Registers what to do when another user has signed in. Returns an unsubscribe function. */
+export function setUserChangedHandler(handler: () => void): () => void {
+  onUserChanged = handler;
+  return () => {
+    if (onUserChanged === handler) onUserChanged = null;
+  };
+}
 
 /** Registers what to do on any 401 (e.g. redirect to login). Returns an unsubscribe function. */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): () => void {
@@ -109,6 +131,9 @@ export async function send(path: string, options: RequestOptions = {}): Promise<
   const isForm = body instanceof FormData;
   if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
 
+  const sentBy = session;
+  if (sentBy.userId !== null) headers[USER_HEADER] = sentBy.userId;
+
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -125,7 +150,11 @@ export async function send(path: string, options: RequestOptions = {}): Promise<
 
   if (!response.ok) {
     const apiError = await toApiError(response);
-    if (apiError.kind === 'unauthorized') onUnauthorized?.(apiError);
+    // A late answer to a request of an earlier session says nothing about this one.
+    if (sentBy === session) {
+      if (apiError.kind === 'unauthorized') onUnauthorized?.(apiError);
+      if (apiError.code === 'SESSION_USER_CHANGED') onUserChanged?.();
+    }
     throw apiError;
   }
   return response;

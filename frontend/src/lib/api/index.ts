@@ -1,4 +1,10 @@
-export { request, send, setUnauthorizedHandler } from './client';
+export {
+  request,
+  send,
+  setSessionUser,
+  setUnauthorizedHandler,
+  setUserChangedHandler,
+} from './client';
 export type { RequestOptions } from './client';
 export {
   attachmentContentUrl,

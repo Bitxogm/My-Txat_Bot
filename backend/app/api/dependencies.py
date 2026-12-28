@@ -8,10 +8,11 @@ A route never gets a repository of every user: the ones here are bound to the us
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Cookie, Depends, Request
+from fastapi import Cookie, Depends, Header, Request
 
 from app.core.auth import SESSION_COOKIE, AuthService
 from app.core.config import Settings
+from app.core.errors import SessionUserChangedError
 from app.domain.user import Session
 from app.history.summaries import HistorySummaries
 from app.history.summarizer import HistorySummarizer
@@ -34,11 +35,18 @@ def get_auth_service(request: Request) -> AuthService:
 async def require_session(
     auth: Annotated[AuthService, Depends(get_auth_service)],
     token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+    expected_user: Annotated[str | None, Header(alias="X-Txat-User")] = None,
 ) -> Session:
     """The session from the cookie, or 401 UNAUTHORIZED. Protects every router but the public
     routes of auth and health.
+
+    The cookie is common to every tab: the header says which user the page believes it is. If
+    another one signed in meanwhile, 409 SESSION_USER_CHANGED, so nothing is saved in their account.
     """
-    return await auth.authenticate(token)
+    session = await auth.authenticate(token)
+    if expected_user is not None and expected_user != session.user_id:
+        raise SessionUserChangedError
+    return session
 
 
 CurrentSession = Annotated[Session, Depends(require_session)]
