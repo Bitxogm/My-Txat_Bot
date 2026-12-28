@@ -13,7 +13,7 @@ import asyncio
 import logging
 import re
 import sqlite3
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from collections.abc import Collection as Names
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
@@ -283,7 +283,13 @@ class ChromaVectorIndex:
         return await self._run(work)
 
     async def search(
-        self, sources: Sequence[str], embed_model: str, vector: Sequence[float], limit: int
+        self,
+        sources: Sequence[str],
+        embed_model: str,
+        vector: Sequence[float],
+        limit: int,
+        *,
+        only_paths: Mapping[str, Names[str]] | None = None,
     ) -> list[SearchHit]:
         if limit < 1 or not sources:
             return []
@@ -291,6 +297,9 @@ class ChromaVectorIndex:
         def work() -> list[SearchHit]:
             hits: list[SearchHit] = []
             for source in dict.fromkeys(sources):
+                paths = None if only_paths is None else only_paths.get(source)
+                if paths is not None and not paths:
+                    continue
                 collection = self._existing(source)
                 if collection is None:
                     continue
@@ -306,6 +315,7 @@ class ChromaVectorIndex:
                 result = collection.query(
                     query_embeddings=cast(Any, [list(vector)]),
                     n_results=min(limit, count),
+                    where=None if paths is None else cast(Any, {"path": {"$in": list(paths)}}),
                     include=cast(Any, ["documents", "metadatas", "distances"]),
                 )
                 hits.extend(_hits(source, result))

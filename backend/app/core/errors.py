@@ -146,21 +146,33 @@ class TooManyLoginAttemptsError(AppError):
     message = "Demasiados intentos fallidos. Espera unos minutos."
 
 
-class AuthNotConfiguredError(AppError):
-    status_code = HTTPStatus.SERVICE_UNAVAILABLE
-    code = "AUTH_NOT_CONFIGURED"
-    message = "El login no está configurado en el servidor"
-
-
-class InvalidSetupCodeError(AppError):
+class InvalidRecoveryCodeError(AppError):
     # 403, not 401: the client treats any 401 as "session expired" and sends the user to login.
     status_code = HTTPStatus.FORBIDDEN
-    code = "INVALID_SETUP_CODE"
-    message = "Código incorrecto"
+    code = "INVALID_RECOVERY_CODE"
+    message = "Usuario o código de recuperación incorrectos"
+
+
+class UsernameTakenError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "USERNAME_TAKEN"
+    message = "Ese usuario ya existe. Elige otro o inicia sesión."
+
+
+class TooManySignUpsError(AppError):
+    status_code = HTTPStatus.TOO_MANY_REQUESTS
+    code = "TOO_MANY_SIGN_UPS"
+    message = "Se han creado demasiadas cuentas seguidas. Espera un poco."
+
+
+class SessionNotFoundError(AppError):
+    status_code = HTTPStatus.NOT_FOUND
+    code = "SESSION_NOT_FOUND"
+    message = "Esa sesión ya no está abierta"
 
 
 class InvalidCurrentPasswordError(AppError):
-    # 403, not 401, like INVALID_SETUP_CODE: a 401 would make the client drop the session that is
+    # 403, not 401, like INVALID_RECOVERY_CODE: a 401 would make the client drop the session that is
     # changing the password and send the user to login.
     status_code = HTTPStatus.FORBIDDEN
     code = "INVALID_CURRENT_PASSWORD"
@@ -171,12 +183,6 @@ class PasswordChangedConcurrentlyError(AppError):
     status_code = HTTPStatus.CONFLICT
     code = "PASSWORD_CHANGED_CONCURRENTLY"
     message = "La contraseña acaba de cambiar en otra sesión. Vuelve a intentarlo."
-
-
-class SetupAlreadyDoneError(AppError):
-    status_code = HTTPStatus.CONFLICT
-    code = "SETUP_ALREADY_DONE"
-    message = "El usuario ya existe. Inicia sesión."
 
 
 class ModelUnavailableError(AppError):

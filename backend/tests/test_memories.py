@@ -22,7 +22,7 @@ from app.domain.memory import (
 )
 from app.domain.prompts import BASE_PROMPT
 from app.evals.memory import eval_memory_block, load_eval_memory
-from tests.conftest import FakeLLMProvider, make_settings
+from tests.conftest import TEST_USER_ID, FakeLLMProvider, make_settings
 
 
 def memory(text: str, category: str = "level", **extra: object) -> Memory:
@@ -230,7 +230,7 @@ async def test_in_progress_entries_are_archived_after_14_days(
     assert entries[old["id"]]["archived_at"] is not None
     assert entries[recent["id"]]["archived_at"] is None
     assert entries[level["id"]]["archived_at"] is None  # only "in progress" expires
-    in_use = await SqliteMemoryRepository(db).in_use(datetime.now(UTC))
+    in_use = await SqliteMemoryRepository(db, TEST_USER_ID).in_use(datetime.now(UTC))
     assert old["id"] not in {m.id for m in in_use}
 
     # Editing it takes it out of the archive.
@@ -376,9 +376,9 @@ async def test_at_most_200_entries_in_total(
         (f"{i:032x}", "level", f"m{i}", 0, "2026-11-01T00:00:00.000000+00:00") for i in range(199)
     ]
     await db.executemany(
-        "INSERT INTO memories (id, category, text, is_active, created_at, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        [(*row, row[-1]) for row in rows],
+        "INSERT INTO memories (id, category, text, is_active, created_at, updated_at,"
+        " user_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(*row, row[-1], TEST_USER_ID) for row in rows],
     )
     await db.commit()
 

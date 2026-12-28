@@ -19,7 +19,7 @@ from app.domain.rag import (
 )
 from app.ports.vector_index import IndexedFragment
 from app.rag.retrieval import retrieve
-from tests.conftest import FakeLLMProvider, make_settings
+from tests.conftest import TEST_USER_ID, FakeLLMProvider, make_settings
 from tests.test_conversations_api import parse_sse
 from tests.test_feedback_api import ask, conversation, rate
 from tests.test_rag_indexing import FakeEmbedder
@@ -206,7 +206,7 @@ def test_a_fragment_cannot_fake_the_end_of_the_block() -> None:
 async def test_threshold_top_k_and_token_budget(
     rag: SimpleNamespace, db: aiosqlite.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     settings = rag_settings(tmp_path, monkeypatch, rag_min_score=0.3)
 
     chunks = await retrieve(rag, "ftp", settings, feedback, level="local")  # type: ignore[arg-type]
@@ -227,7 +227,7 @@ async def test_a_source_configured_private_is_private_whatever_the_index_says(
     rag: SimpleNamespace, db: aiosqlite.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = rag_settings(tmp_path, monkeypatch, visibility="private", rag_min_score=0.3)
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
 
     assert await retrieve(rag, "ftp", settings, feedback, level="public") == []  # type: ignore[arg-type]
     chunks = await retrieve(rag, "ftp", settings, feedback, level="local")  # type: ignore[arg-type]
@@ -246,7 +246,12 @@ async def test_a_failing_embedder_gives_no_fragments(
     rag.embedder.embed_query = broken  # type: ignore[method-assign]
     settings = rag_settings(tmp_path, monkeypatch)
 
-    assert await retrieve(rag, "ftp", settings, SqliteFeedbackRepository(db), level="local") == []  # type: ignore[arg-type]
+    assert (
+        await retrieve(
+            rag, "ftp", settings, SqliteFeedbackRepository(db, TEST_USER_ID), level="local"
+        )
+        == []
+    )  # type: ignore[arg-type]
 
 
 # --- the chat --------------------------------------------------------------------------------
@@ -339,7 +344,7 @@ async def test_corrections_are_checked_against_the_database_and_kept_off_the_clo
 
     rated = await ask(client, await conversation(client), "¿Cómo veo versiones?")
     await rate(client, rated, rating=-1, correction="Es nmap -sV")
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     # Its vector is the query's, so it is the best hit.
     embedder = FakeEmbedder(MODEL)
     embedder.embed_documents = lambda docs: _vectors(len(docs))  # type: ignore[method-assign]

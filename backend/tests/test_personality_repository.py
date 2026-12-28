@@ -7,6 +7,7 @@ from app.adapters.sqlite.database import MIGRATIONS, connect, migrate
 from app.adapters.sqlite.personalities import SqlitePersonalityRepository
 from app.domain.builtin_personalities import BUILTIN_PERSONALITIES, GENERAL
 from app.domain.personality import DEFAULT_PERSONALITY_ID, GenerationParams, PersonalityFields
+from tests.conftest import TEST_USER_ID, add_test_user
 
 
 def fields(name: str = "Mía") -> PersonalityFields:
@@ -87,7 +88,7 @@ async def test_deleting_a_personality_keeps_the_conversation_snapshot(
     from app.domain.conversation import PersonalitySnapshot
 
     mine = await personality_repo.create(fields())
-    conversations = SqliteConversationRepository(db)
+    conversations = SqliteConversationRepository(db, TEST_USER_ID)
     conversation = await conversations.create(
         "t",
         "m",
@@ -126,9 +127,12 @@ async def test_migration_v1_to_v2_keeps_existing_conversations(tmp_path: Path) -
         async with db.execute("PRAGMA user_version") as cursor:
             row = await cursor.fetchone()
         assert row is not None and row[0] == len(MIGRATIONS)
+        await add_test_user(db)
         [old_conversation] = [
             c
-            for c in [await SqliteConversationRepository(db).get(i) for i in await _ids(db)]
+            for c in [
+                await SqliteConversationRepository(db, TEST_USER_ID).get(i) for i in await _ids(db)
+            ]
             if c is not None
         ]
         assert old_conversation.title == "vieja"

@@ -16,6 +16,10 @@ from app.domain.conversation import (
 class ConversationRepository(Protocol):
     """Conversations with their personality snapshot, and their messages in order."""
 
+    def for_user(self, user_id: str) -> "ConversationRepository":
+        """The same repository, bound to a user: it only reads and writes what is theirs."""
+        ...
+
     async def create(
         self, title: str, model: str, personality: PersonalitySnapshot | None = None
     ) -> Conversation:

@@ -20,7 +20,7 @@ from app.rag.corrections import (
     sync_corrections,
 )
 from app.rag.indexing import IndexReport
-from tests.conftest import FakeLLMProvider
+from tests.conftest import TEST_USER_ID, FakeLLMProvider
 from tests.rag_disk import on_disk
 from tests.test_feedback_api import ask, conversation, rate
 from tests.test_rag_indexing import FakeEmbedder
@@ -42,7 +42,7 @@ def embedder() -> FakeEmbedder:
 def wired(
     app: FastAPI, db: aiosqlite.Connection, index: ChromaVectorIndex, embedder: FakeEmbedder
 ) -> CorrectionsSync:
-    feedback = SqliteFeedbackRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
     sync = CorrectionsSync(lambda: sync_corrections(feedback, embedder, index, full=False))
     app.state.rag = SimpleNamespace(corrections=sync)
     return sync
@@ -195,14 +195,14 @@ async def test_the_backend_holds_the_index_while_it_runs(
     from tests.test_rag_indexing import command_settings
 
     settings = command_settings(tmp_path)
-    rag = await start_rag(settings, SqliteFeedbackRepository(db))
+    rag = await start_rag(settings, SqliteFeedbackRepository(db, TEST_USER_ID))
     assert rag is not None
     await rag.corrections.wait()
     assert [s.source for s in await rag.index.sources()] == [CORRECTIONS]
     with pytest.raises(IndexBusyError):
         IndexLock(settings.rag_index_dir).acquire()
 
-    assert await start_rag(settings, SqliteFeedbackRepository(db)) is None
+    assert await start_rag(settings, SqliteFeedbackRepository(db, TEST_USER_ID)) is None
     await rag.close()
     IndexLock(settings.rag_index_dir).acquire()
 
@@ -215,7 +215,7 @@ async def test_no_rag_when_the_index_dir_is_outside_data(
 
     settings = command_settings(tmp_path, rag_index_dir=str(tmp_path / "chroma"))
 
-    assert await start_rag(settings, SqliteFeedbackRepository(db)) is None
+    assert await start_rag(settings, SqliteFeedbackRepository(db, TEST_USER_ID)) is None
 
 
 async def test_a_removed_correction_leaves_nothing_in_chromas_log(

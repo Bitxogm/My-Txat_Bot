@@ -1,12 +1,11 @@
-"""Single-user login: argon2id password check, signed session cookie, global login rate limit.
+"""Accounts (ADR-032): sign up, sign in, recovery code, password change and open sessions.
 
-The user and the hash live in the database and are read on every login and authenticated request
-(ADR-026), so a change made from outside the process (the CLI) applies without a restart.
+A session is a random token in an httpOnly cookie; the database keeps only its SHA-256, so
+neither the database nor a backup is enough to use one. Passwords and recovery codes are argon2id.
 """
 
 import asyncio
 import hashlib
-import hmac
 import logging
 import math
 import secrets
@@ -14,465 +13,366 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import StrEnum
+from datetime import UTC, datetime, timedelta
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from app.core.config import MIN_SESSION_SECRET_LENGTH, Settings
+from app.core.config import Settings
 from app.core.errors import (
-    AuthNotConfiguredError,
     InvalidCredentialsError,
     InvalidCurrentPasswordError,
-    InvalidSetupCodeError,
+    InvalidRecoveryCodeError,
     PasswordChangedConcurrentlyError,
-    SetupAlreadyDoneError,
+    SessionNotFoundError,
     TooManyLoginAttemptsError,
+    TooManySignUpsError,
     UnauthorizedError,
+    UsernameTakenError,
 )
-from app.domain.auth import CorruptCredentialsError, StoredCredentials, is_valid_password_hash
-from app.ports.auth import AuthRepository
+from app.domain.user import (
+    Session,
+    SessionInfo,
+    User,
+    new_recovery_code,
+    normalize_recovery_code,
+    username_key,
+)
+from app.ports.users import SessionRepository, UserRepository
 
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "txat_session"
 SESSION_COOKIE_PATH = "/api"
-_SESSION_SALT = "txat-session"
-# Failed attempts after which the first-run setup code stops working until a restart.
-SETUP_CODE_MAX_FAILURES = 5
-# Fixed prefix of the only log line that carries the setup code.
-SETUP_CODE_LOG_PREFIX = "SETUP CODE:"
+# Failures of the whole server, as a multiple of those of one account: trying many names doesn't
+# get around the limit of each one, nor fill the memory with them.
+GLOBAL_FACTOR = 10
+# Accounts created (or tried) per hour in the whole server.
+SIGN_UPS_PER_HOUR = 10
+_HOUR = 3600
 
 
-class LoginRateLimiter:
-    """Global sliding window of failed logins.
+class AttemptLimiter:
+    """Sliding window of failed attempts, per key and in total.
 
-    Global (not per IP) on purpose: there is a single user and the backend port can be reached
-    directly, so a client-supplied X-Forwarded-For could not be trusted to tell clients apart.
+    There is no limit per IP: behind nginx every client has the same one, and the header with the
+    real one can be made up by whoever reaches the backend directly.
     """
 
     def __init__(
-        self, max_failures: int, window_seconds: int, clock: Callable[[], float] = time.monotonic
+        self,
+        max_per_key: int,
+        max_total: int,
+        window_seconds: int,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._max = max_failures
+        self._max_per_key = max_per_key
+        self._max_total = max_total
         self._window = window_seconds
         self._clock = clock
-        self._failures: deque[float] = deque()
+        # Never longer than max_total.
+        self._attempts: deque[tuple[float, str]] = deque()
 
-    def _prune(self, now: float) -> None:
-        while self._failures and now - self._failures[0] >= self._window:
-            self._failures.popleft()
+    def acquire(self, key: str) -> int | None:
+        """Reserve an attempt, counted as a failure until ``succeed``. No await in between, so
+        simultaneous requests can't all pass before the first one is counted.
 
-    def acquire(self) -> None:
-        """Reserve one attempt or raise TooManyLoginAttemptsError.
+        Args:
+            key: What is being tried (an account).
 
-        The attempt counts as a failure up front (no await between the check and the append), so
-        concurrent requests cannot all pass before any of them is recorded. reset() on success.
+        Returns:
+            None if it may go on, or the seconds to wait.
         """
         now = self._clock()
-        self._prune(now)
-        if len(self._failures) >= self._max:
-            retry_after = math.ceil(self._window - (now - self._failures[0]))
-            raise TooManyLoginAttemptsError(headers={"Retry-After": str(max(retry_after, 1))})
-        self._failures.append(now)
+        while self._attempts and now - self._attempts[0][0] >= self._window:
+            self._attempts.popleft()
+        own = [at for at, tried in self._attempts if tried == key]
+        oldest: float | None = None
+        if len(own) >= self._max_per_key:
+            oldest = own[0]
+        elif len(self._attempts) >= self._max_total:
+            oldest = self._attempts[0][0]
+        if oldest is not None:
+            return max(math.ceil(self._window - (now - oldest)), 1)
+        self._attempts.append((now, key))
+        return None
 
-    def reset(self) -> None:
-        """Forget the failed attempts (after a successful login)."""
-        self._failures.clear()
+    def succeed(self, key: str) -> None:
+        """Forget the failures of a key. Those of the others stay."""
+        self._attempts = deque(item for item in self._attempts if item[1] != key)
 
 
 @dataclass(frozen=True, slots=True)
-class Session:
-    """An authenticated session."""
+class SignedIn:
+    """A session just opened.
 
-    username: str
+    Attributes:
+        token: Goes in the cookie; it is not stored.
+        max_age: Seconds the cookie lasts, or None to last until the browser is closed.
+        recovery_code: A new code to show once, when there is one.
+    """
+
+    token: str
+    max_age: int | None
+    recovery_code: str | None = None
 
 
-class AuthStatus(StrEnum):
-    """Whether login can work, and if not, whether the first-run setup applies."""
-
-    CONFIGURED = "configured"
-    # No user and nothing broken: the first-run setup can create it.
-    NEEDS_SETUP = "needs_setup"
-    # Must be fixed by hand, no setup, only 503: a bad SESSION_SECRET, AUTH_* set but unusable
-    # (invalid hash, or only one of the two) with no user, or an unreadable user row.
-    MISCONFIGURED = "misconfigured"
+def _hash_token(token: str) -> str:
+    # Plain SHA-256 is enough: the token is 256 random bits, there is nothing to guess.
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 class AuthService:
-    """Checks credentials and session tokens against the user stored in the database."""
+    """Everything the account routes do."""
 
     def __init__(
         self,
         settings: Settings,
-        repository: AuthRepository,
-        session_secret: str | None,
-        env_invalid: bool = False,
-        limiter: LoginRateLimiter | None = None,
-        clock: Callable[[], float] = time.time,
+        users: UserRepository,
+        sessions: SessionRepository,
+        hasher: PasswordHasher | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Build the service. Use create_auth_service() at startup, which resolves the secret.
+        """Build the service.
 
         Args:
-            settings: Session lifetime and rate limit values.
-            repository: Where the user is read from on every request.
-            session_secret: Key that signs the cookies; None when it is too short.
-            env_invalid: AUTH_* were set but unusable and there was no user to fall back on.
-            limiter: Failed attempt limiter (one is built from the settings if None).
-            clock: Time source for the token issue date.
+            settings: Session lifetimes and attempt limits.
+            users: The accounts.
+            sessions: The open sessions.
+            hasher: argon2id parameters (the library's by default; cheaper ones in tests).
+            clock: Date of the sessions.
+            monotonic: Clock of the attempt limits.
         """
         self._settings = settings
-        self._repository = repository
-        # Only used after _load() has checked there is a secret.
-        self._fingerprint_key = (session_secret or "").encode()
-        self._env_invalid = env_invalid
-        self._hasher = PasswordHasher()
-        self._limiter = limiter or LoginRateLimiter(
-            settings.login_max_failures, settings.login_window_seconds
-        )
-        # One argon2 check at a time: each one takes ~64 MiB and a CPU core.
-        self._hash_slot = asyncio.Semaphore(1)
-        self._serializer = (
-            URLSafeTimedSerializer(
-                session_secret, salt=_SESSION_SALT, signer_kwargs={"digest_method": hashlib.sha256}
-            )
-            if session_secret
-            else None
-        )
+        self._users = users
+        self._sessions = sessions
+        self._hasher = hasher or PasswordHasher()
         self._clock = clock
-        # Tokens issued before this instant are rejected. Logout moves it forward, and starting the
-        # process sets it, so a restart also closes every session (there is no session store).
-        self._sessions_valid_after = clock()
-        # In memory only, so it assumes a single uvicorn process: with several workers each one
-        # would have its own code (ADR-026).
-        self._setup_code: str | None = None
-        # Own counter, independent of the login limiter: a successful login doesn't reset it.
-        self._setup_code_failures = 0
+        per_account = settings.login_max_failures
+        self._attempts = AttemptLimiter(
+            per_account, per_account * GLOBAL_FACTOR, settings.login_window_seconds, monotonic
+        )
+        self._sign_ups = AttemptLimiter(SIGN_UPS_PER_HOUR, SIGN_UPS_PER_HOUR, _HOUR, monotonic)
+        # One argon2 computation at a time: each one takes ~64 MiB and a CPU core.
+        self._hash_slot = asyncio.Semaphore(1)
+        # Checked when the account doesn't exist, so the answer takes as long as if it did.
+        self._no_user_hash = self._hasher.hash(secrets.token_urlsafe(16))
 
-    @property
-    def session_max_age(self) -> int:
-        """Lifetime of a session cookie, in seconds."""
-        return self._settings.session_ttl_hours * 3600
+    async def _hash(self, secret: str) -> str:
+        async with self._hash_slot:
+            return await asyncio.to_thread(self._hasher.hash, secret)
 
-    async def _check(self, log: bool = True) -> tuple[AuthStatus, StoredCredentials | None]:
-        if self._serializer is None:
-            return AuthStatus.MISCONFIGURED, None
-        try:
-            credentials = await self._repository.get_credentials()
-        except CorruptCredentialsError:
-            if log:
-                logger.error("The stored login user can't be read: protected endpoints answer 503")
-            return AuthStatus.MISCONFIGURED, None
-        if credentials is None:
-            status = AuthStatus.MISCONFIGURED if self._env_invalid else AuthStatus.NEEDS_SETUP
-            return status, None
-        if not is_valid_password_hash(credentials.password_hash):
-            if log:
-                logger.error("The stored password hash is not a valid argon2id hash: answering 503")
-            return AuthStatus.MISCONFIGURED, None
-        return AuthStatus.CONFIGURED, credentials
+    async def _verify(self, stored: str | None, secret: str) -> bool:
+        def check() -> bool:
+            try:
+                return self._hasher.verify(stored or self._no_user_hash, secret)
+            except (VerificationError, InvalidHashError):
+                return False
 
-    async def status(self, *, log: bool = False) -> AuthStatus:
-        """Whether login works now, needs the first-run setup or must be fixed by hand.
+        async with self._hash_slot:
+            return await asyncio.to_thread(check) and stored is not None
+
+    def _reserve(self, key: str) -> None:
+        wait = self._attempts.acquire(key)
+        if wait is not None:
+            raise TooManyLoginAttemptsError(headers={"Retry-After": str(wait)})
+
+    async def _open(
+        self, user: User, device: str, remember: bool, recovery_code: str | None = None
+    ) -> SignedIn | None:
+        now = self._clock()
+        lifetime = (
+            timedelta(days=self._settings.session_remember_days)
+            if remember
+            else timedelta(hours=self._settings.session_ttl_hours)
+        )
+        token = secrets.token_urlsafe(32)
+        await self._sessions.delete_expired(now)
+        if not await self._sessions.create(
+            user, _hash_token(token), device, now, now + lifetime, remember=remember
+        ):
+            return None
+        return SignedIn(token, int(lifetime.total_seconds()) if remember else None, recovery_code)
+
+    async def has_accounts(self) -> bool:
+        """Whether somebody has signed up already."""
+        return await self._users.any()
+
+    async def sign_up(
+        self, username: str, password: str, *, device: str, remember: bool
+    ) -> SignedIn:
+        """Create an account and open its first session.
 
         Args:
-            log: Log why it is misconfigured. Off by default because GET /api/auth/status is
-                public and could fill the logs; startup, login and authenticated requests log.
+            username: The new name, already checked (``normalize_username``).
+            password: The password (length already checked).
+            device: Label of the browser.
+            remember: Whether the session outlives the browser.
+
+        Returns:
+            The session, with the recovery code to show once.
+
+        Raises:
+            TooManySignUpsError: Too many accounts in the last hour.
+            UsernameTakenError: There is an account with that name.
         """
-        status, _ = await self._check(log=log)
-        return status
-
-    async def _load(self) -> tuple[URLSafeTimedSerializer, StoredCredentials]:
-        """The signer and the current user, or AuthNotConfiguredError (503).
-
-        needs_setup and misconfigured answer the same 503; status() tells them apart.
-        """
-        _, credentials = await self._check()
-        if self._serializer is None or credentials is None:
-            raise AuthNotConfiguredError
-        return self._serializer, credentials
-
-    def _fingerprint(self, password_hash: str) -> str:
-        # Ties sessions to the hash read in this request: any change (new salt every time) logs
-        # everyone out, also when it is made by the CLI from outside the process (ADR-026).
-        return hmac.new(self._fingerprint_key, password_hash.encode(), "sha256").hexdigest()[:32]
-
-    async def login(self, username: str, password: str) -> str:
-        """Check credentials and return a signed session token."""
-        serializer, credentials = await self._load()
-        self._limiter.acquire()
-
-        # Digests of equal length, so the comparison doesn't leak the username's length either.
-        username_ok = hmac.compare_digest(
-            hashlib.sha256(username.encode()).digest(),
-            hashlib.sha256(credentials.username.encode()).digest(),
+        wait = self._sign_ups.acquire("")
+        if wait is not None:
+            raise TooManySignUpsError(headers={"Retry-After": str(wait)})
+        if await self._users.by_username(username) is not None:
+            raise UsernameTakenError
+        code = new_recovery_code()
+        user = await self._users.create(
+            username, await self._hash(password), await self._hash(normalize_recovery_code(code))
         )
-        # Always run the (slow) hash check so a wrong username takes as long as a wrong password.
-        async with self._hash_slot:
-            password_ok = await asyncio.to_thread(
-                self._verify_password, credentials.password_hash, password
-            )
-        if not (username_ok and password_ok):
+        if user is None:  # somebody took it while the hashes were computed
+            raise UsernameTakenError
+        logger.info("Account created")
+        signed_in = await self._open(user, device, remember, code)
+        if signed_in is None:  # pragma: no cover - nobody else knows the new password yet
+            raise PasswordChangedConcurrentlyError
+        return signed_in
+
+    async def sign_in(
+        self, username: str, password: str, *, device: str, remember: bool
+    ) -> SignedIn:
+        """Check the password and open a session.
+
+        Raises:
+            TooManyLoginAttemptsError: Too many failures of this account, or of the server.
+            InvalidCredentialsError: Wrong name or password, without saying which.
+        """
+        key = f"password:{username_key(username)}"
+        self._reserve(key)
+        user = await self._users.by_username(username)
+        password_ok = await self._verify(user.password_hash if user else None, password)
+        signed_in = await self._open(user, device, remember) if user and password_ok else None
+        if signed_in is None:
             logger.warning("Failed login attempt")
             raise InvalidCredentialsError
-
-        self._limiter.reset()
+        self._attempts.succeed(key)
         logger.info("Successful login")
-        return self._issue_token(serializer, credentials.username, credentials.password_hash)
+        return signed_in
 
-    def open_setup(self) -> str:
-        """Generate the one-time code of the first-run setup (~128 bits) and return it.
+    async def recover(
+        self, username: str, code: str, new_password: str, *, device: str
+    ) -> SignedIn:
+        """Set a new password with the recovery code, which is replaced by another one. Every
+        other session is closed.
 
-        Called once, at startup, only when status() is NEEDS_SETUP.
+        Raises:
+            TooManyLoginAttemptsError: Too many failures of this account, or of the server.
+            InvalidRecoveryCodeError: Wrong name or code, without saying which.
         """
-        self._setup_code = secrets.token_urlsafe(16)
-        self._setup_code_failures = 0
-        return self._setup_code
-
-    def _issue_token(
-        self, serializer: URLSafeTimedSerializer, username: str, password_hash: str
-    ) -> str:
-        return serializer.dumps(
-            {"u": username, "p": self._fingerprint(password_hash), "iat": self._clock()}
+        # Its own count: somebody trying passwords can't keep the user from recovering it.
+        key = f"recovery:{username_key(username)}"
+        self._reserve(key)
+        user = await self._users.by_username(username)
+        code_ok = await self._verify(
+            user.recovery_hash if user else None, normalize_recovery_code(code)
         )
+        if user is None or not code_ok:
+            logger.warning("Failed recovery attempt")
+            raise InvalidRecoveryCodeError
+        new_code = new_recovery_code()
+        changed = await self._users.recover(
+            user.id,
+            await self._hash(new_password),
+            await self._hash(normalize_recovery_code(new_code)),
+            expected_recovery=user.recovery_hash,
+        )
+        updated = await self._users.get(user.id) if changed else None
+        signed_in = await self._open(updated, device, False, new_code) if updated else None
+        if signed_in is None:  # the same code was used twice at once
+            raise InvalidRecoveryCodeError
+        self._attempts.succeed(key)
+        self._attempts.succeed(f"password:{username_key(username)}")
+        logger.warning("Password recovered: every other session is closed")
+        return signed_in
 
-    async def _has_user(self) -> bool:
-        try:
-            return await self._repository.get_credentials() is not None
-        except CorruptCredentialsError:
-            return True  # there is a row, just unreadable: never create one over it
-
-    def _check_setup_code(self, candidate: str) -> bool:
-        """Compare the code and count a failure. Sync on purpose: no await between the two."""
-        expected = self._setup_code
-        if expected is None:  # burned, used, or never generated: nothing is compared
-            return False
-        # Digests of equal length, so the comparison doesn't leak the code's length.
-        if hmac.compare_digest(
-            hashlib.sha256(candidate.encode()).digest(),
-            hashlib.sha256(expected.encode()).digest(),
-        ):
-            return True
-        self._setup_code_failures += 1
-        if self._setup_code_failures >= SETUP_CODE_MAX_FAILURES:
-            self._setup_code = None
-            logger.warning(
-                "Setup code disabled after %d failed attempts: restart the backend to get a new"
-                " one",
-                SETUP_CODE_MAX_FAILURES,
-            )
-        return False
-
-    async def setup(self, code: str, username: str, password: str) -> str:
-        """Create the first user with the one-time code and return a signed session token.
-
-        Args:
-            code: The one-time code printed in the startup log.
-            username: The new username, already checked and normalized to NFC.
-            password: The new password (length already checked).
-
-        Returns:
-            A session token for the new user, like the one login() returns.
-
-        Raises:
-            TooManyLoginAttemptsError: The global attempt limiter is full.
-            SetupAlreadyDoneError: There is a user already (also if another setup won the race).
-            InvalidSetupCodeError: Wrong code, or no active code (burned, used, or not generated).
-        """
-        self._limiter.acquire()
-        if await self._has_user():
-            raise SetupAlreadyDoneError
-        if not self._check_setup_code(code):
-            logger.warning("Failed setup code attempt")
-            raise InvalidSetupCodeError
-        # Same slot as the login check: one argon2 computation at a time.
-        async with self._hash_slot:
-            password_hash = await asyncio.to_thread(self._hasher.hash, password)
-        if self._serializer is None:  # no code is generated without a secret; fail closed anyway
-            raise AuthNotConfiguredError
-        if not await self._repository.create_credentials(username, password_hash):
-            raise SetupAlreadyDoneError
-        self._setup_code = None
-        self._limiter.reset()
-        logger.warning("Login user created with the first-run setup")
-        return self._issue_token(self._serializer, username, password_hash)
-
-    async def change_password(self, current_password: str, new_password: str) -> str:
-        """Replace the password of the logged-in user and return a new session token.
-
-        Every other session stops working: the new hash has a new salt, so their fingerprint no
-        longer matches (ADR-026). The caller must already hold a valid session.
-
-        Args:
-            current_password: The password in use now; a wrong one counts as a failed login.
-            new_password: The new password (length already checked). It may equal the current one.
-
-        Returns:
-            A session token for the new hash, so the session making the change stays in.
-
-        Raises:
-            TooManyLoginAttemptsError: The global attempt limiter is full.
-            InvalidCurrentPasswordError: `current_password` is wrong.
-            PasswordChangedConcurrentlyError: The hash changed after it was verified.
-            AuthNotConfiguredError: There is no usable user (also if it was removed meanwhile).
-        """
-        self._limiter.acquire()
-        serializer, credentials = await self._load()
-        # Same slot as the login: one argon2 computation at a time.
-        async with self._hash_slot:
-            password_ok = await asyncio.to_thread(
-                self._verify_password, credentials.password_hash, current_password
-            )
-        if not password_ok:
-            logger.warning("Failed password change attempt: wrong current password")
+    async def _checked(self, session: Session, password: str) -> tuple[User, str]:
+        """The user of a session once the password is confirmed, and the key of the attempt."""
+        key = f"password:{username_key(session.username)}"
+        self._reserve(key)
+        user = await self._users.get(session.user_id)
+        if user is None:
+            raise UnauthorizedError
+        if not await self._verify(user.password_hash, password):
+            logger.warning("Wrong current password")
             raise InvalidCurrentPasswordError
-        async with self._hash_slot:
-            password_hash = await asyncio.to_thread(self._hasher.hash, new_password)
-        # Only if the hash is still the one just verified: a concurrent change (another request
-        # or the CLI) must not be overwritten nor answered with a cookie that no longer works.
-        if not await self._repository.update_credentials(
-            password_hash, expected_hash=credentials.password_hash
-        ):
-            _, current = await self._check()
-            if current is None:  # the user was removed (or broken) meanwhile
-                raise AuthNotConfiguredError
-            # The attempt stays counted: reset() is only for a completed change.
-            logger.warning("Password change rejected: the password changed meanwhile")
+        return user, key
+
+    async def change_password(
+        self,
+        session: Session,
+        current_password: str,
+        new_password: str,
+        *,
+        device: str,
+    ) -> SignedIn:
+        """Change the password. Every session is closed, and a new one is opened for this browser.
+
+        Raises:
+            TooManyLoginAttemptsError: Too many failures of this account, or of the server.
+            InvalidCurrentPasswordError: The current password is wrong.
+            PasswordChangedConcurrentlyError: It changed in another session meanwhile.
+        """
+        user, key = await self._checked(session, current_password)
+        new_hash = await self._hash(new_password)
+        if not await self._users.set_password(user.id, new_hash, expected_hash=user.password_hash):
             raise PasswordChangedConcurrentlyError
-        self._limiter.reset()
+        updated = await self._users.get(user.id)
+        signed_in = await self._open(updated, device, session.remember) if updated else None
+        if signed_in is None:
+            raise PasswordChangedConcurrentlyError
+        self._attempts.succeed(key)
         logger.warning("Password changed: every other session is closed")
-        return self._issue_token(serializer, credentials.username, password_hash)
+        return signed_in
 
-    def logout(self) -> None:
-        """Invalidate every session issued so far (single user: logout is global)."""
-        self._sessions_valid_after = self._clock()
-        logger.info("Logout: all sessions closed")
+    async def replace_recovery_code(self, session: Session, current_password: str) -> str:
+        """Replace the recovery code: the previous one stops working.
 
-    def _verify_password(self, password_hash: str, password: str) -> bool:
-        try:
-            return self._hasher.verify(password_hash, password)
-        except VerificationError:
-            return False
-        except InvalidHashError:  # _check() already rejects these; kept to fail closed anyway
-            return False
+        Returns:
+            The new code, to show once.
+
+        Raises:
+            TooManyLoginAttemptsError: Too many failures of this account, or of the server.
+            InvalidCurrentPasswordError: The password is wrong.
+            PasswordChangedConcurrentlyError: It changed in another session meanwhile.
+        """
+        user, key = await self._checked(session, current_password)
+        code = new_recovery_code()
+        recovery_hash = await self._hash(normalize_recovery_code(code))
+        if not await self._users.set_recovery(
+            user.id, recovery_hash, expected_password=user.password_hash
+        ):
+            raise PasswordChangedConcurrentlyError
+        self._attempts.succeed(key)
+        logger.info("Recovery code replaced")
+        return code
 
     async def authenticate(self, token: str | None) -> Session:
-        """Return the session for a token or raise UnauthorizedError."""
-        serializer, credentials = await self._load()
-        if not token:
+        """The session of a cookie, or UnauthorizedError."""
+        session = await self._sessions.find(_hash_token(token), self._clock()) if token else None
+        if session is None:
             raise UnauthorizedError
-        try:
-            data = serializer.loads(token, max_age=self.session_max_age)
-        except BadSignature as exc:
-            raise UnauthorizedError from exc
-        if (
-            not isinstance(data, dict)
-            or data.get("u") != credentials.username
-            or data.get("p") != self._fingerprint(credentials.password_hash)
-        ):
-            raise UnauthorizedError
-        issued_at = data.get("iat")
-        if not isinstance(issued_at, int | float) or issued_at <= self._sessions_valid_after:
-            raise UnauthorizedError
-        return Session(username=credentials.username)
+        return session
 
+    async def list_sessions(self, session: Session) -> list[SessionInfo]:
+        """The open sessions of the user."""
+        return await self._sessions.list_for(session.user_id, self._clock())
 
-async def _session_secret(settings: Settings, repository: AuthRepository) -> str | None:
-    configured = settings.session_secret.get_secret_value()
-    if not configured:
-        stored = await repository.get_or_create_session_secret(secrets.token_urlsafe(48))
-        if len(stored) < MIN_SESSION_SECRET_LENGTH:
-            logger.error(
-                "The session secret stored in the database is too short: protected endpoints"
-                " will answer 503"
-            )
-            return None
-        return stored
-    if len(configured) < MIN_SESSION_SECRET_LENGTH:
-        # Not replaced by a generated one: a short secret is a mistake to fix, not to hide.
-        logger.error(
-            "SESSION_SECRET has fewer than %d characters: protected endpoints will answer 503."
-            " Fix it, or remove it so the backend generates one",
-            MIN_SESSION_SECRET_LENGTH,
-        )
-        return None
-    return configured
+    async def close_session(self, session: Session, session_id: str) -> None:
+        """Close one session of the user, or SessionNotFoundError."""
+        if not await self._sessions.close(session.user_id, session_id):
+            raise SessionNotFoundError
 
+    async def close_other_sessions(self, session: Session) -> None:
+        """Close every session of the user but this one."""
+        await self._sessions.close_others(session.user_id, session.id)
 
-async def _import_env_credentials(settings: Settings, repository: AuthRepository) -> bool:
-    """Import AUTH_USERNAME/AUTH_PASSWORD_HASH once, if the database has no user (ADR-026).
-
-    Returns whether AUTH_* were set but unusable (invalid hash, or only one of the two) with no
-    user to fall back on: that must be fixed by hand, it doesn't open the first-run setup.
-    """
-    username = settings.auth_username
-    password_hash = settings.auth_password_hash.get_secret_value()
-    try:
-        has_user = await repository.get_credentials() is not None
-    except CorruptCredentialsError:
-        has_user = True  # there is a row, just unreadable: never import over it
-    if has_user:
-        if username or password_hash:
-            logger.warning(
-                "AUTH_USERNAME/AUTH_PASSWORD_HASH are ignored: the user in the database is used"
-                " (ADR-026). They can be removed from .env once you won't go back to v0.1.0 or"
-                " earlier (before database migration 8)"
-            )
-        return False
-    if not (username or password_hash):
-        return False
-    if not password_hash or not username:
-        missing = "AUTH_PASSWORD_HASH" if not password_hash else "AUTH_USERNAME"
-        logger.error(
-            "%s is missing (the other AUTH_* variable is set): not imported, protected endpoints"
-            " will answer 503",
-            missing,
-        )
-        return True
-    if not is_valid_password_hash(password_hash):
-        logger.error(
-            "AUTH_PASSWORD_HASH is not a valid argon2id hash (write it in single quotes in .env):"
-            " not imported, protected endpoints will answer 503"
-        )
-        return True
-    created = await repository.create_credentials(
-        username, password_hash, created_by_dev_login=settings.dev_login
-    )
-    if created:
-        logger.warning(
-            "Login user imported from .env into the database (ADR-026). AUTH_USERNAME and"
-            " AUTH_PASSWORD_HASH can now be removed from .env, but not until you are sure you"
-            " won't go back to v0.1.0 or earlier (before database migration 8)"
-        )
-    return False
-
-
-async def create_auth_service(
-    settings: Settings, repository: AuthRepository, limiter: LoginRateLimiter | None = None
-) -> AuthService:
-    """Startup step, after the migrations and before serving: import .env, resolve the secret.
-
-    Args:
-        settings: SESSION_SECRET, AUTH_USERNAME, AUTH_PASSWORD_HASH, DEV_LOGIN and the limits.
-        repository: The database user and the stored session secret.
-        limiter: Failed attempt limiter (one is built from the settings if None).
-
-    Returns:
-        The service the app uses for login and every authenticated request.
-    """
-    env_invalid = await _import_env_credentials(settings, repository)
-    secret = await _session_secret(settings, repository)
-    service = AuthService(settings, repository, secret, env_invalid, limiter)
-    status = await service.status(log=True)
-    if status is AuthStatus.NEEDS_SETUP:
-        code = service.open_setup()
-        logger.warning(
-            "Login not configured: there is no user yet. Open the app and create it with the"
-            " setup code below; until then protected endpoints answer 503"
-        )
-        # The only place the code is ever logged: one line, fixed prefix, once per startup.
-        logger.warning("%s %s", SETUP_CODE_LOG_PREFIX, code)
-    elif status is AuthStatus.MISCONFIGURED:
-        logger.warning("Login not configured: protected endpoints will answer 503")
-    return service
+    async def sign_out(self, session: Session) -> None:
+        """Close this session; the others of the user stay open."""
+        await self._sessions.close(session.user_id, session.id)
+        logger.info("Logout")

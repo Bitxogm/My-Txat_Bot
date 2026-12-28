@@ -25,7 +25,7 @@ from app.rag import commands
 from app.rag.corrections import sync_corrections
 from app.rag.retrieval import DROP_PRIVATE, retrieve, trace_retrieval
 from app.rag.visibility import EffectiveVisibility
-from tests.conftest import FakeLLMProvider
+from tests.conftest import TEST_USER_ID, FakeLLMProvider
 from tests.rag_disk import LEAKY, on_disk
 from tests.test_conversations_api import parse_sse
 from tests.test_feedback_api import conversation
@@ -226,8 +226,8 @@ async def test_a_correction_of_a_reply_with_writeups_is_local(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db: aiosqlite.Connection
 ) -> None:
     rag = await build(tmp_path, {"hacktricks": [frag("ftp#0", 0.5, "texto", "FTP")]})
-    feedback = SqliteFeedbackRepository(db)
-    repo = SqliteConversationRepository(db)
+    feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
+    repo = SqliteConversationRepository(db, TEST_USER_ID)
     chat = await repo.create("t", "m")
     # Written while the source was still `private`; the second reply summarises the first.
     used = Generation("m", "ollama", "v", (), (chunk("writeups", "private"),))

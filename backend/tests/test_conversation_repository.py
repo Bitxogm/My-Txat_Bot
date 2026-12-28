@@ -6,6 +6,7 @@ import pytest
 from app.adapters.sqlite.conversations import SqliteConversationRepository
 from app.adapters.sqlite.database import MIGRATIONS, connect, sqlite_path
 from app.domain.conversation import Generation, title_from_message
+from tests.conftest import TEST_USER_ID, add_test_user
 
 
 async def test_create_list_and_order_by_activity(repo: SqliteConversationRepository) -> None:
@@ -56,7 +57,8 @@ async def test_messages_in_order_and_cascade_delete(repo: SqliteConversationRepo
 async def test_migrations_are_idempotent_on_disk(tmp_path: Path) -> None:
     path = str(tmp_path / "nested" / "txat.db")
     db = await connect(path)
-    repo = SqliteConversationRepository(db)
+    await add_test_user(db)
+    repo = SqliteConversationRepository(db, TEST_USER_ID)
     created = await repo.create("Persistente", "m")
     await db.close()
 
@@ -64,7 +66,7 @@ async def test_migrations_are_idempotent_on_disk(tmp_path: Path) -> None:
     async with db.execute("PRAGMA user_version") as cursor:
         row = await cursor.fetchone()
     assert row is not None and row[0] == len(MIGRATIONS)
-    assert await SqliteConversationRepository(db).get(created.id) is not None
+    assert await SqliteConversationRepository(db, TEST_USER_ID).get(created.id) is not None
     await db.close()
 
 

@@ -8,6 +8,10 @@ from app.domain.personality import Personality, PersonalityFields
 class PersonalityRepository(Protocol):
     """Personalities; conversations copy one as a snapshot when they start."""
 
+    def for_user(self, user_id: str) -> "PersonalityRepository":
+        """The same repository, bound to a user: it only reads and writes what is theirs."""
+        ...
+
     async def list_all(self) -> list[Personality]:
         """Built-ins first in their fixed order, then copies by creation date."""
         ...

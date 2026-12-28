@@ -9,7 +9,6 @@ from fastapi import FastAPI
 
 from app.adapters.files.local_storage import LocalFileStorage
 from app.adapters.sqlite.attachments import SqliteAttachmentRepository
-from app.adapters.sqlite.auth import SqliteAuthRepository
 from app.adapters.sqlite.conversations import SqliteConversationRepository
 from app.adapters.sqlite.database import connect
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
@@ -17,8 +16,9 @@ from app.adapters.sqlite.memories import SqliteAppSettingsRepository, SqliteMemo
 from app.adapters.sqlite.osint_sources import SqliteOsintSourceRepository
 from app.adapters.sqlite.personalities import SqlitePersonalityRepository
 from app.adapters.sqlite.summaries import SqliteSummaryRepository
+from app.adapters.sqlite.users import SqliteSessionRepository, SqliteUserRepository
 from app.api.dependencies import get_llm_provider
-from app.core.auth import create_auth_service
+from app.core.auth import AuthService
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.domain.builtin_osint_sources import BUILTIN_OSINT_SOURCES
@@ -74,31 +74,39 @@ class FakeLLMProvider:
 TEST_USERNAME = "void"
 TEST_PASSWORD = "correct horse battery staple"
 # Cheap parameters keep the suite fast; verification reads them from the hash itself.
-TEST_PASSWORD_HASH = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(TEST_PASSWORD)
-TEST_SESSION_SECRET = "s" * 48
+CHEAP_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+TEST_PASSWORD_HASH = CHEAP_HASHER.hash(TEST_PASSWORD)
+TEST_USER_ID = "0" * 32
 
 
 def make_settings(**overrides: object) -> Settings:
-    values: dict[str, object] = {
-        "auth_username": TEST_USERNAME,
-        "auth_password_hash": TEST_PASSWORD_HASH,
-        "session_secret": TEST_SESSION_SECRET,
-    }
-    values.update(overrides)
-    return Settings(app_env="test", _env_file=None, **values)  # type: ignore[call-arg, arg-type]
+    return Settings(app_env="test", _env_file=None, **overrides)  # type: ignore[call-arg, arg-type]
+
+
+async def add_test_user(db: aiosqlite.Connection) -> None:
+    """The account most tests use, with a known id. It is the first one: the owner."""
+    await db.execute(
+        "INSERT INTO users (id, username, username_key, password_hash, recovery_hash, is_owner,"
+        " created_at, password_changed_at) VALUES (?, ?, ?, ?, '-', 1, '', '')",
+        (TEST_USER_ID, TEST_USERNAME, TEST_USERNAME, TEST_PASSWORD_HASH),
+    )
+    await db.commit()
 
 
 async def with_auth(application: FastAPI, db: aiosqlite.Connection) -> FastAPI:
-    """What the lifespan does for the login: import AUTH_* into `db` and build AuthService."""
-    application.state.auth_service = await create_auth_service(
-        application.state.settings, SqliteAuthRepository(db)
+    """What the lifespan does for the login, with cheap hashes."""
+    application.state.auth_service = AuthService(
+        application.state.settings,
+        SqliteUserRepository(db),
+        SqliteSessionRepository(db),
+        hasher=CHEAP_HASHER,
     )
     return application
 
 
 async def log_in(client: httpx.AsyncClient) -> None:
     response = await client.post(
-        "/api/auth/login", json={"username": TEST_USERNAME, "password": TEST_PASSWORD}
+        "/api/auth/sign-in", json={"username": TEST_USERNAME, "password": TEST_PASSWORD}
     )
     assert response.status_code == 204, response.text
 
@@ -109,27 +117,34 @@ def fake_llm() -> FakeLLMProvider:
 
 
 @pytest.fixture
-async def db() -> AsyncIterator[aiosqlite.Connection]:
+async def empty_db() -> AsyncIterator[aiosqlite.Connection]:
+    """A new database, without accounts."""
     connection = await connect(":memory:")
     yield connection
     await connection.close()
 
 
 @pytest.fixture
+async def db(empty_db: aiosqlite.Connection) -> aiosqlite.Connection:
+    await add_test_user(empty_db)
+    return empty_db
+
+
+@pytest.fixture
 def repo(db: aiosqlite.Connection) -> SqliteConversationRepository:
-    return SqliteConversationRepository(db)
+    return SqliteConversationRepository(db, TEST_USER_ID)
 
 
 @pytest.fixture
 async def personality_repo(db: aiosqlite.Connection) -> SqlitePersonalityRepository:
-    repository = SqlitePersonalityRepository(db)
+    repository = SqlitePersonalityRepository(db, TEST_USER_ID)
     await repository.seed_builtins(BUILTIN_PERSONALITIES)
     return repository
 
 
 @pytest.fixture
 async def osint_repo(db: aiosqlite.Connection) -> SqliteOsintSourceRepository:
-    repository = SqliteOsintSourceRepository(db)
+    repository = SqliteOsintSourceRepository(db, TEST_USER_ID)
     await repository.seed_builtins(BUILTIN_OSINT_SOURCES)
     return repository
 
@@ -149,10 +164,10 @@ async def app(
     application.state.conversations = repo
     application.state.personalities = personality_repo
     application.state.osint_sources = osint_repo
-    application.state.attachments = SqliteAttachmentRepository(db)
-    application.state.feedback = SqliteFeedbackRepository(db)
-    application.state.memories = SqliteMemoryRepository(db)
-    application.state.app_settings = SqliteAppSettingsRepository(db)
+    application.state.attachments = SqliteAttachmentRepository(db, TEST_USER_ID)
+    application.state.feedback = SqliteFeedbackRepository(db, TEST_USER_ID)
+    application.state.memories = SqliteMemoryRepository(db, TEST_USER_ID)
+    application.state.app_settings = SqliteAppSettingsRepository(db, TEST_USER_ID)
     application.state.file_storage = LocalFileStorage(tmp_path / "uploads")
     application.state.history_summaries = HistorySummaries(
         SqliteSummaryRepository(db), repo, application.state.attachments

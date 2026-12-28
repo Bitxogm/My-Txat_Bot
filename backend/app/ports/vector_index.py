@@ -1,6 +1,6 @@
 """Port for the RAG vector index (ADR-027): one collection of fragments per source."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Protocol
@@ -154,10 +154,17 @@ class VectorIndex(Protocol):
         ...
 
     async def search(
-        self, sources: Sequence[str], embed_model: str, vector: Sequence[float], limit: int
+        self,
+        sources: Sequence[str],
+        embed_model: str,
+        vector: Sequence[float],
+        limit: int,
+        *,
+        only_paths: Mapping[str, Collection[str]] | None = None,
     ) -> list[SearchHit]:
         """Most similar fragments across sources, best first, up to `limit`. Sources missing
-        or indexed with another model are skipped."""
+        or indexed with another model are skipped. Of a source in `only_paths`, only those
+        paths are searched (none if it is empty)."""
         ...
 
     async def fragments(
