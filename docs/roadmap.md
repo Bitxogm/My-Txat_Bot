@@ -62,7 +62,7 @@ Objetivo: respuestas basadas en documentación real, con citas de los fragmentos
 ## Fase 5: Asistente Kali (actual)
 Objetivo: acompañar un lab autorizado proponiendo comandos, con el alcance comprobado por código (ADR-031).
 
-- [ ] **5.1 Solo sugiere** ([spec](specs/lab-assistant.md), pendiente de aprobar): sesiones de lab con objetivos autorizados, sugerencias con objetivo, riesgo y copiar, salida pegada como datos, modo solo local y borrador de writeup. Txat no ejecuta nada
+- [ ] **5.1 Solo sugiere** ([spec](specs/lab-assistant.md); en curso, PR 1 de 6: comprobación del alcance, a falta de la tabla de evasión y las pruebas generativas): sesiones de lab con objetivos autorizados, sugerencias con objetivo, riesgo y copiar, salida pegada como datos, modo solo local y borrador de writeup. Txat no ejecuta nada
 - [ ] **5.2 Ejecución con confirmación** (v2, con su propia spec): solo tras confirmación explícita, en entorno aislado, con registro
 - [ ] *(mejora, con la 5.2)* Verificación de comandos: antes de sugerir uno, comprobar en el entorno aislado con `--help`/`man` que la herramienta y sus flags existen; si no, avisar en vez de inventar
 
