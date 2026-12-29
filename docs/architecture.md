@@ -37,7 +37,7 @@ backend/app/
   core/              config (pydantic-settings), logging, errores, request id
   api/routes/        health, auth, chat, models, conversations, attachments,
                      personalities, osint_sources
-  domain/            entidades y reglas sin framework: prompts, personalidades, OSINT, adjuntos
+  domain/            entidades y reglas sin framework: prompts, personalidades, OSINT, adjuntos, alcance de un lab (`lab/`, ADR-031, aún sin conectar)
   ports/             interfaces (LLMProvider, repositorios, FileStorage)
   adapters/          ollama, openai_compat, routing.py, sqlite (repositorios y migraciones),
                      files (almacenamiento local, proceso aislado, PDF, imágenes)

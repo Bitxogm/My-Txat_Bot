@@ -264,6 +264,9 @@ API, con sesión: `/api/labs` (alta, lista, edición y borrado), `/api/labs/{id}
 
 ## Tests obligatorios
 
+> Pendientes de la PR 1: la tabla de casos de evasión y las pruebas generativas. Hasta tenerlos, un «dentro» no está
+> validado del todo y el módulo no se conecta a la app (PR 3).
+
 - Alcance: tabla de casos por herramienta y de evasión (formas numéricas de una IP, `usuario@equipo`, proxies,
   saltos, Unicode, variables, sustituciones, tuberías, varias líneas, opciones desconocidas, estado entre líneas). Ninguno
   del corpus da «dentro» ni «local» por error, y pruebas generativas que insertan un equipo ajeno en un comando válido.

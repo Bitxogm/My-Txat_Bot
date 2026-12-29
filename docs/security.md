@@ -183,7 +183,7 @@ El proceso que parsea PDF e imágenes comparte usuario y sistema de ficheros con
 - Si una dependencia nueva necesita escribir fuera de esas rutas, falla con `Read-only file system`: añadir un tmpfs concreto, no quitar `read_only`.
 
 ## Asistente de Kali
-Fase 5, sin implementar: spec `docs/specs/lab-assistant.md` y ADR-031, pendientes de aprobar.
+Fase 5, en curso: spec `docs/specs/lab-assistant.md` y ADR-031, aprobadas. La comprobación del alcance (`backend/app/domain/lab/`) existe, pero la app no la usa. Antes de conectarla faltan la tabla de evasión y las pruebas generativas de la spec.
 - La v1 solo sugiere: Txat no ejecuta nada ni tiene acceso al host. El usuario copia y ejecuta.
 - Pensado solo para máquinas propias o con autorización (labs, CTF). Si un objetivo está en el alcance lo decide el código, no el modelo, y en la duda avisa.
 - Una v2 que ejecute necesitará su propia spec: **nada sin confirmación explícita** del usuario, en entorno aislado y con registro.
