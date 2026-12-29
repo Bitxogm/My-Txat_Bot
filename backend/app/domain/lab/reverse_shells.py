@@ -24,7 +24,8 @@ _TEMPLATES = tuple(
         r"python[23]? -c '(?:import (?:socket|os|pty|subprocess)(?:, ?(?:socket|os|pty|subprocess))"
         r"{0,3}; ?){1,3}s ?= ?socket\.socket\((?:socket\.AF_INET, ?socket\.SOCK_STREAM)?\); ?"
         rf"s\.connect\(\(\"{_IP}\", ?{_PORT}\)\); ?(?:{_DUP}){{3}}"
-        rf"(?:import pty; ?)?(?:pty\.spawn\(\"{_SH}\"\)|(?:p ?= ?)?subprocess\.call\(\[\"{_SH}\", ?\"-i\"\]\));?'",
+        rf"(?:import pty; ?)?(?:pty\.spawn\(\"{_SH}\"\)"
+        rf"|(?:p ?= ?)?subprocess\.call\(\[\"{_SH}\", ?\"-i\"\]\));?'",
         rf"php -r '\$(?P<sock>\w{{1,10}}) ?= ?fsockopen\(\"{_IP}\", ?{_PORT}\); ?"
         rf"(?:exec|shell_exec|system|passthru)\(\"{_SH}(?: -i)? <&3 >&3 2>&3\"\);'",
         rf"perl -e 'use Socket; ?\$i ?= ?\"{_IP}\"; ?\$p ?= ?{_PORT}; ?"

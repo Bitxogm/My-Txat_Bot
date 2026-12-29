@@ -163,7 +163,8 @@ CURL = Tool(
         " --http2-prior-knowledge --http0.9 --basic --digest --ntlm --negotiate --anyauth --raw"
         " --tlsv1.0 --tlsv1.1 --tlsv1.2 --tlsv1.3 --ipv4 --ipv6 --retry-connrefused"
         " --retry-all-errors --create-dirs --no-progress-meter --progress-bar"
-        " --junk-session-cookies --disable --no-keepalive --ssl-reqd --ssl --list-only -l --post301 --post302 --post303"
+        " --junk-session-cookies --disable --no-keepalive --ssl-reqd --ssl --list-only -l"
+        " --post301 --post302 --post303"
     ),
     values=_values(
         URL="--url -x --proxy --preproxy --doh-url",
@@ -818,8 +819,8 @@ WRAPPERS: Mapping[str, re.Pattern[str] | None] = {
 STATE_CHANGERS = frozenset(
     """
     . alias bash bg bindkey builtin cd chroot chsh command declare dirs disown docker emulate
-    enable env eval exec exit export fc fg function hash kubectl local logout msfconsole newgrp node perl
-    php popd psql pushd python python2 python3 read rlwrap ruby screen set setopt sh shopt source
+    enable env eval exec exit export fc fg function hash kubectl local logout msfconsole newgrp node
+    perl php popd psql pushd python python2 python3 read rlwrap ruby screen set setopt sh shopt source
     sqlite3 su tmux trap typeset ulimit umask unalias unset unsetopt wsl zsh
     """.split()
 )
