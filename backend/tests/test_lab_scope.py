@@ -211,3 +211,87 @@ def test_large_blocks_finish_soon(text: str) -> None:
     results = check_block(text, SCOPE)
     assert time.perf_counter() - start < 2
     assert all(r.result not in (ScopeResult.INSIDE, ScopeResult.LOCAL) for r in results)
+
+
+# ---------------------------------------------------------------- what the security review found
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("whatweb 10.10.11.0/24", ScopeResult.INSIDE),
+        ("whatweb 10.10.11.0/16", ScopeResult.UNCLEAR),
+        ("whatweb 10.10.0.0/16", ScopeResult.OUTSIDE),
+        ("tar xzf copia.tar.gz", ScopeResult.LOCAL),
+        ("tar cf copia.tar notas", ScopeResult.UNCLEAR),
+        ("dig +short @10.10.11.42 lab.htb", ScopeResult.INSIDE),
+        ("mysql -h 10.10.11.42 -u root < consultas.sql", ScopeResult.UNCLEAR),
+        ("ffuf -u http://10.10.11.42/ -H 'Host: FUZZ.lab.htb' -w l.txt", ScopeResult.INSIDE),
+        ("nmap 10.10.11.42 # puertos", ScopeResult.UNCLEAR),
+        ("sqlmap -u http://10.10.11.42/?id=1 --batch", ScopeResult.UNCLEAR),
+        ("sqlmap -u 'http://10.10.11.42/?id=1' --batch", ScopeResult.INSIDE),
+    ],
+)
+def test_reviewed_commands(command: str, expected: ScopeResult) -> None:
+    assert check(command).result is expected
+
+
+@pytest.mark.parametrize("first", ["ssh user@$IP", "ssh user@10.10.11.42", "/bin/bash", "otro -x"])
+def test_what_follows_another_shell_is_unclear(first: str) -> None:
+    assert check_block(f"{first}\nnmap 10.10.11.42", SCOPE)[-1].result is ScopeResult.UNCLEAR
+
+
+@pytest.mark.parametrize("first", ["# Escaneo de 10.10.11.42", "ls -la", "ping -c 1 $IP"])
+def test_what_follows_a_comment_or_a_known_program_is_checked(first: str) -> None:
+    assert check_block(f"{first}\nnmap 10.10.11.42", SCOPE)[-1].result is ScopeResult.INSIDE
+
+
+def test_a_comment_is_no_command() -> None:
+    assert check_block("# Escaneo de 10.10.11.42", SCOPE) == ()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find . -name '*.tmp' -delete",
+        "scp notas.txt user@$IP:",
+        "nc $IP 80 < notas.txt",
+        "curl -o x http://10.10.11.42/x && bash x",
+        "redis-cli -h 10.10.11.42 FLUSHALL",
+        "mysql -h 10.10.11.42 -e 'DROP DATABASE x'",
+        "smbclient //10.10.11.42/datos -c 'del x'",
+        "scp user@10.10.11.42:x /etc/x",
+        "wpscan --url http://10.10.11.42 -U admin -P claves",
+    ],
+)
+def test_high_risk_even_if_not_understood(command: str) -> None:
+    assert check(command).risk is Risk.HIGH
+
+
+def test_reading_isnt_high_risk() -> None:
+    for command in ("smbclient //10.10.11.42/datos -c 'ls; get x'", "nmap <objetivo> -sV"):
+        assert check(command).risk is not Risk.HIGH
+
+
+def test_own_address_in_an_authorized_range_is_no_target() -> None:
+    scope = LabScope(parse_targets(["10.10.14.0/24"]), (OWN,))
+    assert check(f"nmap {OWN}/32", scope).result is ScopeResult.OUTSIDE
+
+
+@pytest.mark.parametrize("value", ["0.0.0.1", "255.255.255.255", "240.0.0.0/16", "64:ff9b::1"])
+def test_reserved_targets(value: str) -> None:
+    with pytest.raises(InvalidTargetError):
+        parse_target(value)
+
+
+def test_link_local_asks_for_confirmation() -> None:
+    assert parse_target("169.254.169.254").needs_confirmation
+
+
+def test_many_ranges_finish_soon() -> None:
+    scope = LabScope(parse_targets([f"10.{n * 2}.0.0/16" for n in range(16)]))
+    block = "\n".join(["nmap " + "10.0-30.*.* " * 100] * 100)
+    start = time.perf_counter()
+    results = check_block(block, scope)
+    assert time.perf_counter() - start < 2
+    assert all(r.result is not ScopeResult.INSIDE for r in results)

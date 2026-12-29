@@ -15,6 +15,10 @@ MAX_VALUE_LENGTH = 253
 # Nothing wider than a /16 in IPv4 or a /48 in IPv6.
 _MAX_SIZE = {4: 2**16, 6: 2**80}
 
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+# Nobody's: "this network", and the reserved block with the broadcast address.
+_RESERVED = (ipaddress.ip_network("0.0.0.0/8"), ipaddress.ip_network("240.0.0.0/4"))
+
 _LABEL = r"(?!-)[a-z0-9_-]{1,63}(?<!-)"
 _DOMAIN = re.compile(rf"(?:{_LABEL}\.){{1,10}}[a-z][a-z0-9-]{{0,61}}[a-z0-9]")
 # Names only labs use. .local and .internal are not here: companies use them.
@@ -26,6 +30,7 @@ _PUBLIC_SUFFIX = re.compile(
     r"|(?:github|gitlab|netlify|vercel|herokuapp|pages|web|workers|azurewebsites|cloudfront"
     r"|amazonaws|appspot|blogspot|firebaseapp|ngrok|trycloudflare|duckdns|no-ip|ddns|onrender"
     r"|fly|render|repl|surge|glitch)\.[a-z]{2,4}"
+    r"|eu\.org|ngrok-free\.app|elasticbeanstalk\.com|k12\.[a-z]{2}\.us"
     r"|(?:[a-z0-9-]+\.)*(?:amazonaws|azure|windows|googleapis|cloudapp)\.(?:com|net)"
 )
 
@@ -65,7 +70,13 @@ def parse_ip(value: str) -> IPAddress | None:
         return None
     if str(ip) != value.lower():
         return None
-    if isinstance(ip, ipaddress.IPv6Address) and (ip.ipv4_mapped or ip.sixtofour or ip.teredo):
+    if isinstance(ip, ipaddress.IPv6Address) and (
+        ip.ipv4_mapped
+        or ip.sixtofour
+        or ip.teredo
+        or any(ip in network for network in _NAT64)
+        or 1 < int(ip) < 2**32  # ::a.b.c.d
+    ):
         return None
     return ip
 
@@ -106,14 +117,20 @@ def parse_range(value: str) -> tuple[IPAddress, IPAddress] | None:
 
 def _check_address(first: IPAddress, last: IPAddress) -> None:
     for ip in (first, last):
-        if ip.is_loopback or ip.is_multicast or ip.is_unspecified:
+        if (
+            ip.is_loopback
+            or ip.is_multicast
+            or ip.is_unspecified
+            or any(ip in network for network in _RESERVED)
+        ):
             raise InvalidTargetError("no puede ser una dirección local, vacía o multicast")
 
 
-def _is_public(first: IPAddress, last: IPAddress) -> bool:
+def _may_be_foreign(first: IPAddress, last: IPAddress) -> bool:
     # Both ends private isn't enough: 10.0.0.0-192.168.0.0 has the whole Internet inside, but the
     # maximum size leaves no room for that between two private blocks.
-    return not (first.is_private and last.is_private)
+    # Link-local ones also ask: 169.254.169.254 is the metadata service of a cloud.
+    return not all(ip.is_private and not ip.is_link_local for ip in (first, last))
 
 
 def parse_target(value: str) -> Target:
@@ -131,14 +148,14 @@ def parse_target(value: str) -> Target:
     value = value.strip()
     if (ip := parse_ip(value)) is not None:
         _check_address(ip, ip)
-        return Target("ip", str(ip), _is_public(ip, ip))
+        return Target("ip", str(ip), _may_be_foreign(ip, ip))
     if (ends := parse_range(value)) is not None:
         first, last = ends
         if int(last) - int(first) + 1 > _MAX_SIZE[first.version]:
             raise InvalidTargetError("es demasiado amplio: como máximo un /16, o un /48 en IPv6")
         _check_address(first, last)
         canonical = value.lower() if "/" in value else f"{first}-{last}"
-        return Target("range", canonical, _is_public(first, last))
+        return Target("range", canonical, _may_be_foreign(first, last))
     wildcard = value.startswith("*.")
     name = parse_domain(value[2:] if wildcard else value)
     if name is None:

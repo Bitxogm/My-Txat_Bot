@@ -30,7 +30,12 @@ from app.domain.lab.tools import (
     NETWORK_TOOLS,
     NMAP_LOUD_SCRIPT,
     NMAP_SCRIPT,
+    REDIS_CONNECTS,
+    REDIS_READS,
     SAFE_PROGRAMS,
+    SHELL_OPTIONS,
+    SMB_READS,
+    SQL_CHANGES,
     SSH_SAFE_OPTIONS,
     STATE_CHANGERS,
     WRAPPERS,
@@ -42,7 +47,7 @@ from app.domain.text import clean_text
 
 MAX_BLOCK_CHARS = 100_000
 MAX_BLOCK_LINES = 200
-_MAX_NMAP_SPANS = 4096
+_MAX_NMAP_SPANS = 256  # for a whole line: it stops a slow one
 
 
 class ScopeResult(Enum):
@@ -127,7 +132,9 @@ _SENSITIVE = re.compile(
     r"|\.mozilla\b|\.config\b|\.docker\b|\.ovpn\b|\.kdbx\b"
 )
 _SENDS = "Envía un fichero o datos de tu equipo"
+_DESTROYS = "Borra datos de tu equipo"
 _RUNS_RECEIVED = "Ejecuta en tu equipo algo recibido"
+_CHANGES = "Puede cambiar o borrar datos del objetivo"
 _OUTSIDE_FOLDER = "Escribe fuera de la carpeta de trabajo"
 _REVERSE_SHELL = "Abre una shell"
 
@@ -155,12 +162,15 @@ class _Findings:
     unclear: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     risks: list[tuple[Risk, str]] = field(default_factory=list)
+    spans_left: int = _MAX_NMAP_SPANS
 
     def high(self, reason: str) -> None:
         self.risks.append((Risk.HIGH, reason))
 
     def _span(self, first: IPAddress, last: IPAddress, text: str) -> None:
-        (self.inside if self.scope.has_span(first, last) else self.outside).append(text)
+        own = first == last and self.scope.is_own(first)
+        good = not own and self.scope.has_span(first, last)
+        (self.inside if good else self.outside).append(text)
 
     def host(self, text: str, own_ok: bool = False) -> None:
         """A host the command connects to, without port."""
@@ -255,6 +265,8 @@ class _Findings:
 
     def reads(self, path: str) -> None:
         """A file whose content may end up in the target."""
+        if "://" in path:  # some tools download it
+            self.url(path)
         if _SENSITIVE.search(path):
             self.high("Usa un fichero con tus claves o credenciales")
 
@@ -324,8 +336,12 @@ def _nmap_target(found: _Findings, text: str) -> None:
     if first is not None and last is not None and found.scope.has_span(first, last):
         found.inside.append(text)
         return
-    if size(parts[0]) * size(parts[1]) * size(parts[2]) * len(parts[3]) > _MAX_NMAP_SPANS:
-        found.outside.append(text)  # wider than anything a lab can authorize
+    if any(ip is None or not found.scope.has_span(ip, ip) for ip in (first, last)):
+        found.outside.append(text)
+        return
+    found.spans_left -= size(parts[0]) * size(parts[1]) * size(parts[2]) * len(parts[3])
+    if found.spans_left < 0:
+        found.unclear.append("El rango es demasiado grande para comprobarlo")
         return
     values = [[n for low, high in ranges for n in range(low, high + 1)] for ranges in parts[:3]]
     for a, b, c in product(*values):
@@ -365,6 +381,14 @@ def _forward(found: _Findings, text: str) -> None:
         found.host(match[2].strip("[]"))
 
 
+def _dynamic(found: _Findings, text: str) -> None:
+    match = re.fullmatch(r"(?:([\w.*]*):)?\d{1,5}", text)
+    if match is None:
+        found.unclear.append("El túnel no se entiende")
+    elif match[1] not in (None, "127.0.0.1", "localhost"):
+        found.high("Abre el túnel a toda tu red")
+
+
 def _connect_to(found: _Findings, text: str) -> None:
     match = re.fullmatch(r"([\w.-]*):(\d*):([\w.-]*|\[[0-9A-Fa-f:]+\]):(\d*)", text)
     if match is None:
@@ -383,10 +407,21 @@ def _resolve(found: _Findings, text: str) -> None:
 
 
 def _service(found: _Findings, text: str) -> None:
-    if "://" in text:
-        found.url(text)
-    else:
+    if "://" not in text:
         found.host(text)
+        return
+    found.url(text)
+    if re.search(r"[\d\]]/\d{1,3}$", text):
+        found.unclear.append("Puede ser un rango de equipos")
+
+
+def _url_or_range(found: _Findings, text: str) -> None:
+    if not re.fullmatch(r"[\d.]+/\d+|[0-9A-Fa-f:]+:[0-9A-Fa-f:]*/\d+", text):
+        found.url(text)
+    elif (ends := parse_range(text)) is None:
+        found.unclear.append("El rango no está en su forma normal")
+    else:
+        found._span(*ends, text)
 
 
 def _share(found: _Findings, text: str) -> None:
@@ -395,9 +430,16 @@ def _share(found: _Findings, text: str) -> None:
     found.host(host)
 
 
+_DIG_OPTION = re.compile(
+    r"\+(?:(?:no)?(?:short|all|answer|authority|additional|question|comments|cmd|stats|tcp|vc"
+    r"|recurse|multiline|dnssec|ttlid)|(?:time|timeout|tries|retry|bufsize)=\d+)"
+)
+_PAYLOAD_DATA = frozenset("LPORT RPORT LURI EXITFUNC CMD EXEC USER PASS".split())
+
+
 def _dig(found: _Findings, text: str) -> None:
     if text.startswith("+"):
-        if not re.fullmatch(r"\+(?:no)?[a-z]+(?:=\d+)?", text) or "trace" in text:
+        if not _DIG_OPTION.fullmatch(text):
             found.unclear.append("Pregunta a otros servidores")
     elif text.startswith("@"):
         found.host(text[1:])
@@ -411,10 +453,12 @@ def _payload(found: _Findings, text: str) -> None:
         found.unclear.append("No se entiende un argumento")
     elif key.upper() == "LHOST":
         found.host(value, own_ok=True)
-    elif key.upper() in ("RHOST", "RHOSTS"):
+    elif "HOST" in key.upper():
         found.host(value)
-    else:
+    elif key.upper() in _PAYLOAD_DATA:
         found.data(value)
+    else:
+        found.unclear.append("No se entiende un argumento")
 
 
 def _ssh_option(found: _Findings, text: str) -> None:
@@ -426,15 +470,34 @@ def _ssh_option(found: _Findings, text: str) -> None:
 def _smb_commands(found: _Findings, text: str) -> None:
     if "!" in text:
         found.unclear.append("Ejecuta un comando en tu equipo")
-    if re.search(r"\bm?put\b", text, re.IGNORECASE):
-        found.high(_SENDS)
+    for command in text.split(";"):
+        words = command.split()
+        if not words:
+            continue
+        action = words[0].lower()
+        if action in ("put", "mput", "reput"):
+            found.high(_SENDS)
+        elif action not in SMB_READS:
+            found.high(_CHANGES)
+        elif action == "lcd":
+            found.writes(" ".join(words[1:]).strip("\"'"))
+        elif action == "get" and len(words) > 2:
+            found.writes(words[-1].strip("\"'"))
     found.data(text)
 
 
 def _sql(found: _Findings, text: str) -> None:
-    if re.search(r"\\|\b(?:system|source|local)\b", text, re.IGNORECASE):
-        found.unclear.append("Puede leer ficheros o ejecutar comandos en tu equipo")
+    if re.search(r"\\|\b(?:system|source|local|connect|pager|tee|edit)\b", text, re.IGNORECASE):
+        found.unclear.append("Puede conectar a otro servidor o ejecutar comandos en tu equipo")
+    if SQL_CHANGES.search(text):
+        found.high(_CHANGES)
     found.data(text)
+
+
+def _shell(found: _Findings, text: str) -> None:
+    found.high("Da una shell del equipo que lo ejecuta")
+    if not re.fullmatch(r"(?:/usr)?/bin/(?:ba|da|z)?sh", text):
+        found.unclear.append("Ejecuta un comando que no se ha podido comprobar")
 
 
 def _maybe_file(found: _Findings, text: str) -> None:
@@ -499,9 +562,11 @@ _CHECKS: Mapping[Kind, Callable[[_Findings, str], None]] = {
     Kind.SHARE: _share,
     Kind.URL: _Findings.url,
     Kind.URL_LIST: _each(_Findings.url),
+    Kind.URL_OR_RANGE: _url_or_range,
     Kind.SERVICE: _service,
     Kind.DIG: _dig,
     Kind.FORWARD: _forward,
+    Kind.DYNAMIC: _dynamic,
     Kind.CONNECT_TO: _connect_to,
     Kind.RESOLVE: _resolve,
     Kind.PAYLOAD: _payload,
@@ -511,7 +576,7 @@ _CHECKS: Mapping[Kind, Callable[[_Findings, str], None]] = {
     Kind.SQL: _sql,
     Kind.PORT: _pattern(r"\d{1,5}(?:[-,]\d{1,5})*", _NOT_A_NUMBER),
     Kind.NUMBER: _pattern(
-        r"[\d.:]+[a-zA-Z]{0,2}|(?:polite|normal|aggressive|insane)", _NOT_A_NUMBER
+        r"\d+(?:\.\d+)?[a-zA-Z]{0,2}|(?:polite|normal|aggressive|insane)", _NOT_A_NUMBER
     ),
     Kind.DATA: _Findings.data,
     Kind.MAYBE_FILE: _maybe_file,
@@ -521,7 +586,8 @@ _CHECKS: Mapping[Kind, Callable[[_Findings, str], None]] = {
     Kind.FILE: _Findings.reads,
     Kind.WRITE: _Findings.writes,
     Kind.SEND: lambda found, _: found.high(_SENDS),
-    Kind.SHELL: lambda found, _: found.high("Da una shell del equipo que lo ejecuta"),
+    Kind.SHELL: _shell,
+    Kind.PLUGINS: _pattern(r"\+?\w+(?:,\w+)*", "Carga código que no se ha podido comprobar"),
     Kind.IGNORED: lambda found, _: None,
 }
 _DESTINATIONS = frozenset(
@@ -532,12 +598,14 @@ _DESTINATIONS = frozenset(
         Kind.REMOTE_PATH,
         Kind.SHARE,
         Kind.URL,
+        Kind.URL_OR_RANGE,
         Kind.SERVICE,
         Kind.DIG,
     }
 )
 _OWN_AWARE = frozenset({Kind.HOST, Kind.USER_HOST, Kind.URL})
 # Keys the tool uses to sign in: they don't leave the machine.
+_HEADERS = frozenset({"-H", "--header", "--headers"})
 _IDENTITY = frozenset({"-i", "-E", "--cert", "--key", "--private-key", "-k", "--priv-key"})
 
 
@@ -638,7 +706,14 @@ def _check_values(
         if re.search(r"/dev/(?:tcp|udp)\b|/inet[46]?/", text):
             found.unclear.append("Abre una conexión desde el shell")
         if argument.value.glob and not local and argument.kind is not Kind.NMAP:
-            found.unclear.append("Usa un comodín que depende de los ficheros que haya")
+            found.unclear.append(
+                "La dirección lleva «?», «*» o «[»: ponla entre comillas"
+                if argument.kind is Kind.URL
+                else "Usa un comodín que depende de los ficheros que haya"
+            )
+        # It chooses the site inside of the server, not where it connects.
+        if argument.option in _HEADERS and re.fullmatch(r"(?i:host):\s*[\w.-]+", text):
+            continue
         if argument.kind is Kind.FILE and argument.option in _IDENTITY:
             continue
         if argument.kind in _OWN_AWARE and tool.own_as_target:
@@ -656,6 +731,9 @@ def _check_values(
 
 
 # ---------------------------------------------------------------- commands
+
+
+_NETCATS = frozenset({"nc", "netcat", "ncat"})
 
 
 def _program_name(word: Word) -> str:
@@ -704,19 +782,28 @@ def _check_network(
     found: _Findings, name: str, tool: Tool, present: list[str], arguments: list[_Argument]
 ) -> None:
     """What the table can't say of a network tool."""
-    values = {argument.option: argument.value.text for argument in arguments}
-    if tool.changes_state and "-l" in present and name in ("nc", "netcat", "ncat"):
+    values = [(a.option, a.value.text) for a in arguments if a.option is not None]
+    plain = [a.value.text for a in arguments if a.option is None]
+    if tool.changes_state and "-l" in present and name in _NETCATS:
         found.unclear.append("Espera conexiones en tu equipo: no se sabe de quién")
         return
-    if "newtargets" in values.get("--script-args", ""):
+    if any(option == "--script-args" and "newtargets" in value for option, value in values):
         found.unclear.append("Añade objetivos nuevos sobre la marcha")
     if name == "curl":
-        for option in ("-b", "--cookie"):
-            if option in values and "=" not in values[option]:
+        for option, value in values:
+            if option in ("-b", "--cookie") and "=" not in value:
                 found.high(_SENDS)
+            if option in ("-w", "--write-out") and "%output" in value:
+                found.unclear.append("Escribe en un fichero que no se ha podido comprobar")
+    if name == "redis-cli" and plain:
+        action = plain[0].lower()
+        if action in REDIS_CONNECTS:
+            found.unclear.append("Hace que el servidor conecte a otro")
+        elif action not in REDIS_READS:
+            found.high(_CHANGES)
     # A keyword of the wordlist in the host: the list decides where it connects.
     keywords = ["FUZZ"]
-    for option, value in values.items():
+    for option, value in values:
         if option in ("-w", "--wordlist"):
             keywords += [part.rpartition(":")[2] for part in value.split(",") if ":" in part]
     for argument in arguments:
@@ -726,9 +813,11 @@ def _check_network(
             if match and any(keyword and keyword in match[2] for keyword in keywords):
                 found.unclear.append("El equipo depende de una lista de palabras")
     if name == "scp":
-        remote = [bool(re.match(r"[^/]*:", a.value.text)) for a in arguments if a.option is None]
+        remote = [bool(re.match(r"[^/]*:", path)) for path in plain]
         if remote and remote[-1] and not all(remote):
             found.high(_SENDS)
+        elif remote and not remote[-1]:
+            found.writes(plain[-1])
     if tool.needs_host and not any(argument.kind in _DESTINATIONS for argument in arguments):
         raise UnclearCommandError("No dice a qué equipo se conecta")
 
@@ -751,6 +840,9 @@ def _check_simple(found: _Findings, command: SimpleCommand, previous: list[str])
         found.high(_RUNS_RECEIVED)
     tool, rest, local = _find_tool(name, words)
     from_file = any(not redirection.writes for redirection in command.redirections)
+    if command.text_input is not None:
+        from_file = True
+        found.data(command.text_input)
     sends = from_file or (command.piped and any(p not in ("echo", "printf") for p in previous))
     if not local and sends and name not in INTERPRETERS:
         found.high(_SENDS)
@@ -760,7 +852,13 @@ def _check_simple(found: _Findings, command: SimpleCommand, previous: list[str])
         if name in STATE_CHANGERS:
             raise UnclearCommandError("Cambia la terminal o abre otra")
         raise UnclearCommandError("Usa un programa que no se ha podido comprobar")
-    if name == "tar" and rest and re.fullmatch(r"[xt][zjJv]{0,3}f", rest[0].text):
+    # These read their orders from there, and one may connect to another host.
+    if tool.changes_state and name not in _NETCATS and (from_file or command.piped):
+        found.unclear.append("Lee órdenes de un fichero o de otro programa")
+    if name == "tar" and rest and not rest[0].text.startswith("-"):
+        # Its first argument is a group of options, even without a dash.
+        if not re.fullmatch(r"[xt][zjJv]{0,3}f", rest[0].text):
+            raise UnclearCommandError("Usa una opción que no se ha podido comprobar")
         rest = rest[1:]
     present, arguments = _arguments(tool, rest)
     if name == "cp":  # only the last one is written
@@ -803,6 +901,55 @@ _CONNECTS = re.compile(
 _FROM_THE_NET = re.compile(r"(?:<\(|\$\(|`)\s{0,5}(?:curl|wget)\b")
 
 
+_RUNS_NEXT = re.compile(
+    rf"[;&|\n]\s{{0,20}}(?:sudo\s{{1,20}})?(?:\./|(?:/\w{{1,10}}){{0,3}}/?"
+    rf"(?:{'|'.join(sorted(INTERPRETERS))})\b)"
+)
+_PLACEHOLDER = re.compile(r"<[\w .-]{1,40}>")
+_INPUT_FILE = re.compile(r"(?<![<\w])<(?![<(&])\s{0,20}[^\s<>(]")
+_OUTPUT_FILE = re.compile(r">{1,2}\|?\s{0,20}([^\s<>&|;()]{1,4000})")
+
+
+def _scan_risk(found: _Findings, text: str) -> None:
+    """The least risk of the known tools of a command that wasn't understood. A low one isn't
+    said: it hasn't been proved."""
+    text = _PLACEHOLDER.sub("X", text)
+    for match in _OUTPUT_FILE.finditer(text):
+        found.writes(match[1])
+    for part in re.split(r"[;&|\n]+", text):
+        words = [Word(word.strip("'\"")) for word in part.split()]
+        try:
+            words = _unwrap(words)
+            name = _program_name(words[0]) if words else ""
+        except UnclearCommandError:
+            continue
+        tool, rest, local = _find_tool(name, words)
+        if name == "find" and any(word.text == "-delete" for word in rest):
+            found.high(_DESTROYS)
+        if tool is None:
+            continue
+        if tool.risk is not Risk.LOW:
+            found.risks.append((tool.risk, tool.why))
+        for word in rest:
+            option = word.text.partition("=")[0] if word.text.startswith("--") else word.text
+            if tool.clusters and re.fullmatch(r"-[A-Za-z]{2,10}", option):
+                letters = [f"-{letter}" for letter in option[1:]]
+                known = letters if all(o in tool.flags for o in letters[:-1]) else []
+            else:
+                known = [option]
+            for each in known:
+                if each in tool.risky:
+                    found.high(tool.risky[each])
+                if tool.values.get(each) is Kind.SEND:
+                    found.high(_SENDS)
+                if tool.values.get(each) is Kind.SHELL:
+                    found.high("Da una shell del equipo que lo ejecuta")
+        if not local and _INPUT_FILE.search(part):
+            found.high(_SENDS)
+        if name == "scp" and rest and ":" in rest[-1].text:
+            found.high(_SENDS)
+
+
 def _scan_raw(found: _Findings, text: str) -> None:
     """What can still be said of a command that wasn't understood: hosts that aren't authorized
     and signs of high risk. It never makes anything better."""
@@ -811,7 +958,10 @@ def _scan_raw(found: _Findings, text: str) -> None:
     found.outside += seen.outside
     if match := _DANGEROUS_WORD.search(text):
         found.high(DANGEROUS.get(match[1], "Puede borrar un disco"))
-    if _FROM_THE_NET.search(text) or (_FETCH.search(text) and _PIPE_TO_SHELL.search(text)):
+    _scan_risk(found, text)
+    if _FROM_THE_NET.search(text) or (
+        _FETCH.search(text) and (_PIPE_TO_SHELL.search(text) or _RUNS_NEXT.search(text))
+    ):
         found.high(_RUNS_RECEIVED)
     if _CONNECTS.search(text) or reverse_shell_address(text) is not None:
         found.high(_REVERSE_SHELL + " o una conexión sin programa")
@@ -819,14 +969,18 @@ def _scan_raw(found: _Findings, text: str) -> None:
         found.high(_SENDS)
 
 
-def _changes_state(line: str, names: Iterable[str]) -> bool:
-    """Whether what comes after this line could mean something else because of it."""
-    tools = (NETWORK_TOOLS.get(name) for name in names)
-    if any(name in STATE_CHANGERS for name in names) or any(t and t.changes_state for t in tools):
-        return True
-    words = line.split()
-    known = words and (words[0] in LOCAL_TOOLS or _find_tool(words[0], [*map(Word, words)])[0])
-    return not names and not (known and not re.search(r"[;&|(){}`]", line))
+def _keeps_state(words: list[Word]) -> bool:
+    """Whether what comes after this program still means the same. It has to be proved: only the
+    programs of the table that don't open a shell nor a session."""
+    try:
+        words = _unwrap(words)
+        name = _program_name(words[0])
+    except (UnclearCommandError, IndexError):
+        return False
+    tool, rest, _ = _find_tool(name, words)
+    if tool is None or tool.changes_state or name in STATE_CHANGERS:
+        return False
+    return not any(word.text.partition("=")[0] in SHELL_OPTIONS for word in rest)
 
 
 def _unclear(text: str, scope: LabScope, reason: str) -> CommandCheck:
@@ -841,6 +995,8 @@ def _check_line(line: str, scope: LabScope, tainted: bool) -> tuple[CommandCheck
     Raises:
         _WholeBlock: The line isn't a command by itself.
     """
+    if _HARMLESS_COMMENT.fullmatch(line):
+        return None, False
     address = reverse_shell_address(line)
     ip = parse_ip(address) if address else None
     if ip is not None and scope.is_own(ip) and not tainted:
@@ -856,38 +1012,37 @@ def _check_line(line: str, scope: LabScope, tainted: bool) -> tuple[CommandCheck
     except UnclearCommandError as error:
         found.unclear.append(str(error))
         _scan_raw(found, line)
-        return found.result(line), _changes_state(line, ())
+        # Only a single program can still be told apart.
+        alone = not re.search(r"[;&|(){}`]", line)
+        return found.result(line), not (alone and _keeps_state([Word(w) for w in line.split()]))
     if not commands:
         return None, False
+    dirty = False
     if tainted:
         found.unclear.append("Va después de algo que cambia la terminal o abre otra")
     for command in commands:
         try:
-            if any(_taints(name) for name in names) and not command.piped:
+            if dirty and not command.piped:
                 found.unclear.append("Va después de algo que cambia la terminal o abre otra")
             names.append(_check_simple(found, command, names if command.piped else []))
         except UnclearCommandError as error:
             found.unclear.append(str(error))
             names.append(command.words[0].text)
             understood = False
+        dirty = dirty or not _keeps_state(command.words)
     if not understood or tainted:
         _scan_raw(found, line)
-    return found.result(line), any(_taints(name) for name in names) or (
-        any(re.match(r"\w+\+?=", name) for name in names)
-    )
+    return found.result(line), dirty
 
 
-def _taints(name: str) -> bool:
-    if name in STATE_CHANGERS or name in ("sudo", "timeout"):
-        return True
-    tool = NETWORK_TOOLS.get(name)
-    return tool is not None and tool.changes_state
-
+# As a command, in a shell without comments, it does nothing: no operators nor open quotes.
+_COMMENT_TEXT = r"[^'\"\\;&|$`()<>!\n]"
+_HARMLESS_COMMENT = re.compile(rf"#(?:{_COMMENT_TEXT}|'{_COMMENT_TEXT}*'|\"{_COMMENT_TEXT}*\")*")
 
 # What makes several lines a single command: pasted, the terminal would run them one by one.
 _SEVERAL_LINES = re.compile(
-    r"\\\s*\n|<<(?!<)|^\s*(?:if|for|foreach|while|until|case|select|repeat|function)\b"
-    r"|\(\)\s*\{|^\s*[\w-]{1,60}\s*\(\)|^\s*[({]\s*$",
+    r"\\\s*\n|<<(?!<)|^[ \t]*(?:if|for|foreach|while|until|case|select|repeat|function)\b"
+    r"|\(\)[ \t\n]{0,20}\{|^[ \t]*[\w-]{1,60}[ \t]*\(\)|^[ \t]*[({][ \t]*$",
     re.MULTILINE,
 )
 _ONE_BY_ONE = "Son varias líneas: al pegarlas se puede ejecutar cada una por separado"

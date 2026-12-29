@@ -28,9 +28,11 @@ class Kind(Enum):
     SHARE = auto()  # //host/share
     URL = auto()  # with or without scheme
     URL_LIST = auto()
+    URL_OR_RANGE = auto()  # whatweb: a URL, or a range of addresses
     SERVICE = auto()  # hydra: a host, or service://host[:port]
     DIG = auto()  # an argument of dig
     FORWARD = auto()  # ssh -L/-R: [bind:]port:host:port
+    DYNAMIC = auto()  # ssh -D: [bind:]port
     CONNECT_TO = auto()  # curl --connect-to
     RESOLVE = auto()  # curl --resolve
     PAYLOAD = auto()  # msfvenom: LHOST=…, RHOST=…
@@ -49,6 +51,7 @@ class Kind(Enum):
     WRITE = auto()  # writes it
     SEND = auto()  # sends one of the user's files
     SHELL = auto()  # nc -e: gives a shell of this machine
+    PLUGINS = auto()  # names of plugins; a path would load code
     IGNORED = auto()  # hosts that are left out
 
 
@@ -297,7 +300,8 @@ FEROXBUSTER = Tool(
         WORDLIST="-w --wordlist",
         DATA="-x --extensions -H --headers -b --cookies -m --methods -a --user-agent -s"
         " --status-codes -C --filter-status -S --filter-size -W --filter-words -N --filter-lines"
-        " -X --filter-regex --data",
+        " -X --filter-regex",
+        MAYBE_FILE="--data",
         NUMBER="-t --threads -d --depth -L --scan-limit --rate-limit -T --timeout --time-limit",
         WRITE="-o --output",
     ),
@@ -327,12 +331,12 @@ WHATWEB = Tool(
     flags=_flags("-v --verbose -q --quiet --no-errors"),
     values=_values(
         NUMBER="-a --aggression -t --max-threads --open-timeout --read-timeout --wait",
-        DATA="-U --user-agent -H --header -c --cookie -u --user --color --colour --follow-redirect"
-        " -p --plugins",
+        DATA="-U --user-agent -H --header -c --cookie -u --user --color --colour --follow-redirect",
+        PLUGINS="-p --plugins",
         HOST="--proxy",
         WRITE="--log-brief --log-verbose --log-json --log-xml",
     ),
-    args=(Kind.URL,),
+    args=(Kind.URL_OR_RANGE,),
     more_args=True,
     refused={"-i": _FROM_FILE, "--input-file": _FROM_FILE},
     note=_REDIRECTS,
@@ -349,7 +353,7 @@ SQLMAP = Tool(
     ),
     values=_values(
         URL="-u --url --proxy --second-url",
-        DATA="--data --cookie -p -D -T -C -U -X --dbms --os --technique --tamper --method -H"
+        DATA="--data --cookie -p -D -T -C -U -X --dbms --os --technique --method -H"
         " --headers --header -A --user-agent --referer --string --not-string --regexp --code"
         " --prefix --suffix --where --param-del --skip --auth-type --auth-cred --csrf-token"
         " --file-read --sql-query --os-cmd --scope --test-filter --ignore-code --union-char"
@@ -358,6 +362,7 @@ SQLMAP = Tool(
         " --verbose --start --stop --first --last --union-cols",
         WRITE="--output-dir --dump-file",
         SEND="--file-write",
+        PLUGINS="--tamper",
     ),
     clusters=False,
     risk=Risk.MEDIUM,
@@ -401,7 +406,7 @@ SSH = Tool(
         HOST="-W",
         DATA="-l -c -m -b",
         PORT="-p",
-        NUMBER="-D",
+        DYNAMIC="-D",
     ),
     args=(Kind.USER_HOST,),
     own_as_target=True,
@@ -410,6 +415,7 @@ SSH = Tool(
         "-A": "Presta tus claves SSH al objetivo",
         "-X": "Da acceso a tu escritorio al objetivo",
         "-Y": "Da acceso a tu escritorio al objetivo",
+        "-g": "Abre el túnel a toda tu red",
     },
     changes_state=True,
 )
@@ -488,11 +494,11 @@ NETEXEC = Tool(
         "--shares --users --groups --local-groups --pass-pol --loggedon-users --sessions --disks"
         " --computers --rid-brute --local-auth --continue-on-success --no-bruteforce --sam --lsa -k"
         " --kerberos --use-kcache --verbose --debug --admin-count --password-not-required"
-        " --trusted-for-delegation --get-sid --dc-list --active-users"
+        " --trusted-for-delegation --get-sid --dc-list --active-users --options"
     ),
     values=_values(
         CREDENTIAL="-u -p -H",
-        DATA="-d --domain -x -X -M --module -o --options --spider --pattern --exec-method --query",
+        DATA="-d --domain -x -X -M --module -o --spider --pattern --exec-method --query",
         PORT="--port",
         NUMBER="-t --threads --timeout --jitter",
         HOST="--kdcHost --dns-server",
@@ -511,6 +517,7 @@ NETEXEC = Tool(
         "-M": "Un módulo puede cambiar cosas en el objetivo",
         "--module": "Un módulo puede cambiar cosas en el objetivo",
     },
+    notes={"-p": "Si la contraseña es un fichero, las prueba todas: puede bloquear cuentas"},
 )
 EVIL_WINRM = Tool(
     flags=_flags("-S --ssl -N --no-colors -n"),
@@ -604,6 +611,7 @@ WPSCAN = Tool(
     clusters=False,
     risk=Risk.MEDIUM,
     why=_NOISY,
+    risky={"-P": _BRUTE, "--passwords": _BRUTE},
     refused={"--api-token": "Consulta también wpscan.com, que no es un objetivo"},
 )
 MSFVENOM = Tool(
@@ -815,6 +823,28 @@ WRAPPERS: Mapping[str, re.Pattern[str] | None] = {
     "timeout": re.compile(r"\d+(?:\.\d+)?[smhd]?"),
 }
 
+# Options that open a shell in the target: the next line would be typed there.
+SHELL_OPTIONS = frozenset({"--os-shell"})
+
+# What only reads in the target. Anything else may change or delete something there.
+SMB_READS = frozenset(
+    "ls dir cd pwd get mget more recurse prompt lcd help du allinfo volume showacls exit quit q"
+    " enumdomusers enumdomgroups enumdomains enumprivs querydominfo queryuser querygroup"
+    " querygroupmem queryusergroups querydispinfo lookupnames lookupsids lsaquery lsaenumsid"
+    " srvinfo netshareenum netshareenumall netsharegetinfo getdompwinfo getusername".split()
+)
+REDIS_READS = frozenset(
+    "ping info keys get mget scan dbsize type hgetall hget hkeys llen lrange smembers scard zrange"
+    " ttl exists strlen echo auth select lastsave time".split()
+)
+# They make the server connect to another one.
+REDIS_CONNECTS = frozenset({"slaveof", "replicaof", "migrate", "cluster", "sentinel"})
+SQL_CHANGES = re.compile(
+    r"\b(?:drop|delete|truncate|update|insert|alter|grant|revoke|create|replace|rename|set|call"
+    r"|load|outfile|dumpfile|shutdown|kill)\b",
+    re.IGNORECASE,
+)
+
 # After one of these, the rest of the block may run somewhere else or mean another thing.
 STATE_CHANGERS = frozenset(
     """
@@ -852,7 +882,7 @@ NMAP_SCRIPT = re.compile(
     r"|wordpress-enum|wordpress-users|vuln-[a-z0-9-]+)"
 )
 NMAP_LOUD_SCRIPT = re.compile(
-    r"brute|.*-(?:brute|flood|vuln)[a-z0-9*-]*|http-(?:shellshock|put|sql.*)"
+    r"brute|.*\*.*|.*-(?:brute|flood|vuln|psexec|xp-cmdshell)[a-z0-9-]*|ssh-run|http-(?:shellshock|put|sql.*)"
 )
 
 # ssh -o: only the ones that change neither where it connects nor what it runs here.

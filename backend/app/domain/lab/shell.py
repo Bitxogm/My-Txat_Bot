@@ -42,13 +42,13 @@ class SimpleCommand:
     Attributes:
         words: The program and its arguments.
         redirections: Its files.
-        has_text_input: Whether it reads a ``<<<`` string.
+        text_input: The ``<<<`` string it reads, if any.
         piped: Whether it reads what the previous command writes.
     """
 
     words: list[Word] = field(default_factory=list)
     redirections: list[Redirection] = field(default_factory=list)
-    has_text_input: bool = False
+    text_input: str | None = None
     piped: bool = False
 
 
@@ -56,8 +56,8 @@ _KEYWORDS = frozenset(
     "if then else elif fi for foreach while until do done case esac select repeat function time"
     " coproc end always nocorrect noglob [[ ]] { } !".split()
 )
-# A comment is only left out when it would do nothing in a shell that doesn't accept them (zsh
-# by default): plain words, without operators nor anything that looks like a host.
+# A comment by itself is only left out when it would do nothing in a shell that doesn't accept them
+# (zsh by default): plain words, without operators. After a command they would be its arguments.
 _COMMENT = re.compile(r"#(?:[^\W_]|[ \t,:()¿?¡\-/%+#']|\.(?=\s|$))*")
 _OPERATORS = ("&&", "||", "|&", ";", "|", "&")
 _DESCRIPTOR = re.compile(r"(?:&(?:\d|-))(?=[\s;|&<>]|$)")
@@ -87,7 +87,7 @@ class _Reader:
                 raise self.fail("Es una estructura del shell, no un comando simple")
             current.words.append(word)
         elif self.pending == "<<<":
-            current.has_text_input = True
+            current.text_input = word.text
         else:
             if word.glob:
                 raise self.fail("Redirige a un fichero que depende de los que haya")
@@ -130,6 +130,8 @@ class _Reader:
 
     def redirection(self) -> None:
         rest = self.line[self.pos :]
+        if re.match(r"<[^\s<>&|;]{1,40}>", rest):
+            raise self.fail("Tiene un hueco por rellenar")
         both = rest.startswith("&>")
         # "2>": the number belongs to the redirection only if it is a whole word.
         if self.in_word and not both:
@@ -187,6 +189,10 @@ class _Reader:
             elif char == "!":
                 raise self.fail("Usa «!», que el shell puede cambiar por otro comando")
             elif char == "#" and not self.in_word:
+                if any(command.words for command in self.commands):
+                    raise self.fail(
+                        "Lleva un comentario detrás, que zsh puede leer como más argumentos"
+                    )
                 if not _COMMENT.fullmatch(line, self.pos):
                     raise self.fail("Tiene un comentario que el shell podría ejecutar")
                 break
@@ -216,7 +222,7 @@ class _Reader:
             raise self.fail("Tiene una redirección a medias")
         if not self.commands[-1].words:
             # "nmap … &" and "nmap … ;" end well; a pipe to nothing doesn't.
-            if len(self.commands) > 1 and re.search(r"(?<![;&|])[;&]\s*(?:#.*)?$", line):
+            if len(self.commands) > 1 and re.search(r"(?<![;&|])[;&]\s*$", line):
                 self.commands.pop()
             elif len(self.commands) > 1 or self.commands[-1].redirections:
                 raise self.fail("Le falta una parte")
