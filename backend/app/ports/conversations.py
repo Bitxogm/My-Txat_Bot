@@ -21,13 +21,18 @@ class ConversationRepository(Protocol):
         ...
 
     async def create(
-        self, title: str, model: str, personality: PersonalitySnapshot | None = None
+        self,
+        title: str,
+        model: str,
+        personality: PersonalitySnapshot | None = None,
+        lab_id: str | None = None,
     ) -> Conversation:
-        """`personality` is stored as an immutable snapshot."""
+        """`personality` is stored as an immutable snapshot, and the lab can't change later.
+        LabNotFoundError if it isn't one of the user's."""
         ...
 
-    async def list_all(self) -> list[Conversation]:
-        """Most recently updated first."""
+    async def list_all(self, lab_id: str | None = None) -> list[Conversation]:
+        """Most recently updated first; only the ones of a lab, if given."""
         ...
 
     async def get(self, conversation_id: str) -> Conversation | None:

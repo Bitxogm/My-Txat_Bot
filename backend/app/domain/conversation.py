@@ -29,6 +29,14 @@ class PersonalitySnapshot:
     params: GenerationParams = field(default_factory=GenerationParams)
 
 
+@dataclass(frozen=True, slots=True)
+class LabRef:
+    """The lab a conversation works on, fixed when it is created (docs/specs/lab-sessions.md)."""
+
+    id: str
+    name: str
+
+
 # A draft (a conversation with no messages, ADR-022) older than this is deleted at startup.
 DRAFT_MAX_AGE_HOURS = 24
 
@@ -45,6 +53,7 @@ class Conversation:
     personality: PersonalitySnapshot = field(default_factory=PersonalitySnapshot)
     # Look up RAG fragments for its messages (the composer's "Conocimiento" switch).
     rag_enabled: bool = True
+    lab: LabRef | None = None
 
 
 @dataclass(frozen=True, slots=True)

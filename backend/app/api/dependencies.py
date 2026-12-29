@@ -20,6 +20,7 @@ from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.feedback import FeedbackRepository
 from app.ports.file_storage import FileStorage
+from app.ports.labs import LabRepository
 from app.ports.llm import LLMProvider
 from app.ports.memories import AppSettingsRepository, MemoryRepository
 from app.ports.osint_sources import OsintSourceRepository
@@ -66,6 +67,11 @@ def get_conversation_repository(
     request: Request, session: CurrentSession
 ) -> ConversationRepository:
     repository: ConversationRepository = request.app.state.conversations
+    return repository.for_user(session.user_id)
+
+
+def get_lab_repository(request: Request, session: CurrentSession) -> LabRepository:
+    repository: LabRepository = request.app.state.labs
     return repository.for_user(session.user_id)
 
 

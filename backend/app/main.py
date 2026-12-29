@@ -14,6 +14,7 @@ from app.adapters.sqlite.attachments import SqliteAttachmentRepository
 from app.adapters.sqlite.conversations import SqliteConversationRepository
 from app.adapters.sqlite.database import connect, sqlite_path
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
+from app.adapters.sqlite.labs import SqliteLabRepository
 from app.adapters.sqlite.memories import SqliteAppSettingsRepository, SqliteMemoryRepository
 from app.adapters.sqlite.osint_sources import SqliteOsintSourceRepository
 from app.adapters.sqlite.personalities import SqlitePersonalityRepository
@@ -27,6 +28,7 @@ from app.api.routes import (
     conversations,
     feedback,
     health,
+    labs,
     memories,
     models,
     osint_sources,
@@ -62,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db = await connect(sqlite_path(settings.database_url))
         # The routes only get these bound to the user of the session (api/dependencies.py).
         app.state.conversations = SqliteConversationRepository(db, ALL_USERS)
+        app.state.labs = SqliteLabRepository(db, ALL_USERS)
         app.state.feedback = SqliteFeedbackRepository(db, ALL_USERS)
         app.state.memories = SqliteMemoryRepository(db, ALL_USERS)
         app.state.app_settings = SqliteAppSettingsRepository(db, ALL_USERS)
@@ -161,6 +164,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(models.router, prefix="/api", dependencies=protected)
     app.include_router(chat.router, prefix="/api", dependencies=protected)
     app.include_router(conversations.router, prefix="/api", dependencies=protected)
+    app.include_router(labs.router, prefix="/api", dependencies=protected)
     app.include_router(attachments.router, prefix="/api", dependencies=protected)
     app.include_router(feedback.router, prefix="/api", dependencies=protected)
     app.include_router(memories.router, prefix="/api", dependencies=protected)

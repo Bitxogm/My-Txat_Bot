@@ -21,6 +21,7 @@ from app.api.dependencies import (
     get_feedback_repository,
     get_file_storage,
     get_history_summaries,
+    get_lab_repository,
     get_llm_provider,
     get_memory_repository,
     get_osint_source_repository,
@@ -40,6 +41,8 @@ from app.core.errors import (
     BadRequestError,
     ContextTooLongError,
     ConversationNotFoundError,
+    LabLocalOnlyError,
+    LabNotFoundError,
     ModelWithoutVisionError,
     PersonalityLockedError,
     PersonalityNotFoundError,
@@ -82,6 +85,7 @@ from app.ports.attachments import AttachmentRepository
 from app.ports.conversations import ConversationRepository
 from app.ports.feedback import FeedbackRepository
 from app.ports.file_storage import FileStorage
+from app.ports.labs import LabRepository
 from app.ports.llm import LLMProvider
 from app.ports.memories import AppSettingsRepository, MemoryRepository
 from app.ports.osint_sources import OsintSourceRepository
@@ -109,6 +113,13 @@ class PersonalityRef(BaseModel):
     icon: str | None
 
 
+class LabRefOut(BaseModel):
+    """The lab of a conversation, for the lists."""
+
+    id: str
+    name: str
+
+
 class ConversationOut(BaseModel):
     id: str
     title: str
@@ -117,6 +128,7 @@ class ConversationOut(BaseModel):
     updated_at: datetime
     personality: PersonalityRef | None
     rag_enabled: bool
+    lab: LabRefOut | None = None
 
     @classmethod
     def of(cls, c: Conversation) -> "ConversationOut":
@@ -128,6 +140,7 @@ class ConversationOut(BaseModel):
             created_at=c.created_at,
             updated_at=c.updated_at,
             rag_enabled=c.rag_enabled,
+            lab=LabRefOut(id=c.lab.id, name=c.lab.name) if c.lab else None,
             # Conversations from before personalities existed have no snapshot name.
             personality=(
                 PersonalityRef(id=snap.id, name=snap.name, icon=snap.icon) if snap.name else None
@@ -306,6 +319,8 @@ class NewConversation(BaseModel):
 
     model: str | None = Field(default=None, min_length=1, max_length=200)
     personality_id: str | None = Field(default=None, pattern=PERSONALITY_ID_PATTERN)
+    # It can't change later (docs/specs/lab-sessions.md).
+    lab_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
 
 async def _require(repo: ConversationRepository, conversation_id: str) -> Conversation:
@@ -342,6 +357,13 @@ def _resolve_model(requested: str | None, fallback: str, settings: Settings) -> 
     return model
 
 
+async def _is_remote(model: str, settings: Settings, llm: LLMProvider) -> bool:
+    """Whether what is sent to a model may leave the user's machines. Fails closed (rag-sources
+    spec): by its id and settings (Ollama's cloud tags, a remote Ollama, a provider without
+    _LOCAL), then by what the server says (an alias of a cloud model)."""
+    return not settings.is_local_model(model) or await llm.is_remote(model)
+
+
 @router.get("")
 async def list_conversations(repo: Repo) -> ConversationList:
     """The conversations with at least one message, most recent first (drafts are hidden,
@@ -356,14 +378,21 @@ async def create_conversation(
     repo: Repo,
     personalities: Annotated[PersonalityRepository, Depends(get_personality_repository)],
     settings: Annotated[Settings, Depends(get_app_settings)],
+    labs: Annotated[LabRepository, Depends(get_lab_repository)],
+    llm: Annotated[LLMProvider, Depends(get_llm_provider)],
 ) -> ConversationOut:
-    """The personality is fixed here: its prompt and parameters are copied into the conversation."""
+    """The personality is fixed here: its prompt and parameters are copied into the conversation.
+    The lab too, and with one the model has to be local (409)."""
+    if body.lab_id is not None and await labs.get(body.lab_id) is None:
+        raise LabNotFoundError
     personality = await personalities.get(body.personality_id or DEFAULT_PERSONALITY_ID)
     if personality is None:
         raise PersonalityNotFoundError
     model = _resolve_model(body.model, personality.fields.default_model or "", settings)
+    if body.lab_id is not None and await _is_remote(model, settings, llm):
+        raise LabLocalOnlyError
     snapshot = _snapshot_of(personality)
-    return ConversationOut.of(await repo.create("Nueva conversación", model, snapshot))
+    return ConversationOut.of(await repo.create("Nueva conversación", model, snapshot, body.lab_id))
 
 
 @router.get("/{conversation_id}")
@@ -563,6 +592,9 @@ async def send_message(
             raise BadRequestError("Ese fichero ya se envió en otro mensaje")
         sending.append(attachment)
 
+    remote = await _is_remote(model, settings, llm)
+    if remote and conversation.lab is not None:
+        raise LabLocalOnlyError  # nothing was stored nor sent
     vision = await llm.supports_vision(model)
     if not vision and any(a.kind == "image" for a in sending):
         raise ModelWithoutVisionError
@@ -581,9 +613,6 @@ async def send_message(
     if needs_osint_catalog(snapshot.id):
         reference = format_osint_catalog(await osint_sources.list_all(active_only=True))
     # The user's memory (ADR-025) goes to local models; to cloud ones only if the user allowed it.
-    # Fails closed (rag-sources spec): by its id and settings (Ollama's cloud tags, a remote
-    # Ollama, a provider without _LOCAL), then by what the server says (an alias of a cloud model).
-    remote = not settings.is_local_model(model) or await llm.is_remote(model)
     injected: list[MemorySnapshot] = []
     if not remote or await app_settings.memory_to_remote():
         injected = sent_memories(await memories.in_use(datetime.now(UTC)))
@@ -685,6 +714,10 @@ async def send_message(
             fitted.omitted_files,
         )
 
+    if conversation.lab is not None and await _is_remote(model, settings, llm):
+        # Again: the RAG search takes a while, and `ollama create` can turn the name into an
+        # alias of a cloud model meanwhile.
+        raise LabLocalOnlyError
     user_message = await repo.add_message(conversation_id, "user", body.content, "done")
     # The checks above and this update are separate steps: a concurrent send may have taken a
     # file in between. Only the update decides; on a shortfall the turn is undone.

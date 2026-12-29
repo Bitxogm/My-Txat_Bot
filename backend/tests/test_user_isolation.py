@@ -40,6 +40,7 @@ PUBLIC = {
 SECRET = "SECRETO-DE-VOID"
 SOURCE = {"name": SECRET, "url": "https://void.example.com/", "category": "username"}
 C, A = "/api/conversations/{conversation_id}", "/attachments/{attachment_id}"
+L = "/api/labs/{lab_id}"
 P, S = "/api/personalities/{personality_id}", "/api/osint-sources/{source_id}"
 
 # What an intruder with a session gets: a 404 on what belongs to somebody else, as if it didn't
@@ -75,6 +76,11 @@ CASES: dict[tuple[str, str], tuple[int, Any]] = {
     ("GET", "/api/feedback/export"): (200, None),
     ("GET", "/api/feedback/rag-settings"): (200, None),
     ("PUT", "/api/feedback/rag-settings"): (200, {"send_private_to_remote": False}),
+    ("GET", "/api/labs"): (200, None),
+    ("POST", "/api/labs"): (201, {"name": "Mío"}),
+    ("GET", L): (404, None),
+    ("PUT", L): (404, {"name": "robado", "notes": "", "targets": [], "own_addresses": []}),
+    ("DELETE", L): (404, "conversations=1"),
     ("GET", "/api/memories"): (200, None),
     ("POST", "/api/memories"): (201, {"category": "level", "text": "mía"}),
     ("PUT", "/api/memories/settings"): (200, {"send_to_remote": False}),
@@ -124,7 +130,15 @@ async def intruder(
 async def victim(client: httpx.AsyncClient, fake_llm: FakeLLMProvider) -> dict[str, str]:
     """One of each thing, all with the same word inside; the ids by their name in the routes."""
     fake_llm.chunks = [f"respuesta {SECRET}"]
-    chat = (await client.post("/api/conversations", json={"model": "m"})).json()["id"]
+    target = {"value": "10.10.11.0/24"}
+    lab = await client.post(
+        "/api/labs", json={"name": SECRET, "notes": SECRET, "targets": [target]}
+    )
+    assert lab.status_code == 201, lab.text
+    lab_id = lab.json()["id"]
+    chat = (await client.post("/api/conversations", json={"model": "m", "lab_id": lab_id})).json()[
+        "id"
+    ]
     upload = await client.post(
         f"/api/conversations/{chat}/attachments",
         files={"file": (f"{SECRET}.png", png(), "image/png")},
@@ -148,6 +162,7 @@ async def victim(client: httpx.AsyncClient, fake_llm: FakeLLMProvider) -> dict[s
     return {
         "session_id": (await client.get("/api/auth/sessions")).json()["sessions"][0]["id"],
         "conversation_id": chat,
+        "lab_id": lab_id,
         "attachment_id": upload.json()["id"],
         "message_id": str(message),
         "memory_id": memory.json()["id"],
@@ -162,6 +177,8 @@ async def everything(client: httpx.AsyncClient, ids: dict[str, str]) -> list[Any
         "/api/conversations",
         f"/api/conversations/{ids['conversation_id']}",
         f"/api/conversations/{ids['conversation_id']}/attachments",
+        "/api/labs",
+        f"/api/labs/{ids['lab_id']}",
         "/api/feedback",
         "/api/feedback/rag-settings",
         "/api/memories",
@@ -182,6 +199,8 @@ async def request(
     if body == "file":
         files = {"file": ("a.txt", b"hola", "text/plain")}
         return await client.request(method, path.format(**ids), files=files)
+    if isinstance(body, str):
+        return await client.request(method, f"{path.format(**ids)}?{body}")
     return await client.request(method, path.format(**ids), json=body)
 
 
@@ -194,7 +213,7 @@ async def test_without_a_session_everything_is_401(
     anon_client: httpx.AsyncClient, method: str, path: str
 ) -> None:
     ids = dict.fromkeys(
-        ("session_id", "conversation_id", "attachment_id", "memory_id"), "0" * 32
+        ("session_id", "conversation_id", "attachment_id", "memory_id", "lab_id"), "0" * 32
     ) | {"message_id": "1", "personality_id": "0" * 32, "source_id": "0" * 32}
 
     response = await request(anon_client, method, path, ids, CASES[method, path][1])
@@ -222,7 +241,7 @@ async def test_nothing_of_another_user_is_seen_or_changed(
     # The stateless chat answers what the fake model says to everybody.
     if path != "/api/chat":
         assert SECRET not in response.text
-    for thing in ("conversation_id", "attachment_id", "memory_id", "session_id"):
+    for thing in ("conversation_id", "attachment_id", "memory_id", "session_id", "lab_id"):
         assert victim[thing] not in response.text
     assert await everything(client, victim) == before
     assert sorted(p.name for p in (tmp_path / "uploads").rglob("*") if p.is_file()) == files
@@ -232,6 +251,7 @@ async def test_the_lists_of_a_new_user_are_empty(
     intruder: httpx.AsyncClient, victim: dict[str, str]
 ) -> None:
     assert (await intruder.get("/api/conversations")).json()["conversations"] == []
+    assert (await intruder.get("/api/labs")).json() == {"labs": []}
     memories = (await intruder.get("/api/memories")).json()
     assert memories["memories"] == [] and memories["send_to_remote"] is False
     assert (await intruder.get("/api/feedback")).json() == {"items": [], "total": 0}

@@ -280,6 +280,57 @@ MIGRATIONS: list[str] = [
     DELETE FROM app_settings WHERE key = 'session_secret';
     DROP TABLE auth_user;
     """,
+    # v12: labs (docs/specs/lab-sessions.md). A lab is saved through the lab_saves view, whose
+    # triggers write its hosts in the same statement: the connection is shared, and with several
+    # ones another request could see, or commit, a scope half written.
+    """
+    CREATE TABLE labs (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_labs_user ON labs (user_id, updated_at DESC);
+    CREATE TABLE lab_hosts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lab_id TEXT NOT NULL REFERENCES labs (id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('target', 'own')),
+        kind TEXT NOT NULL CHECK (kind IN ('ip', 'range', 'domain')),
+        value TEXT NOT NULL,
+        CHECK (role = 'target' OR kind = 'ip'),
+        UNIQUE (lab_id, role, value)
+    );
+    CREATE VIEW lab_saves AS
+        SELECT id, user_id, name, notes, created_at, updated_at, '[]' AS hosts FROM labs;
+    CREATE TRIGGER lab_saves_insert INSTEAD OF INSERT ON lab_saves BEGIN
+        INSERT INTO labs (id, user_id, name, notes, created_at, updated_at)
+            VALUES (NEW.id, NEW.user_id, NEW.name, NEW.notes, NEW.created_at, NEW.updated_at);
+        INSERT INTO lab_hosts (lab_id, role, kind, value)
+            SELECT NEW.id, value ->> 'role', value ->> 'kind', value ->> 'value'
+            FROM json_each(NEW.hosts) ORDER BY key;
+    END;
+    CREATE TRIGGER lab_saves_update INSTEAD OF UPDATE ON lab_saves BEGIN
+        UPDATE labs SET name = NEW.name, notes = NEW.notes, updated_at = NEW.updated_at
+            WHERE id = OLD.id;
+        DELETE FROM lab_hosts WHERE lab_id = OLD.id;
+        INSERT INTO lab_hosts (lab_id, role, kind, value)
+            SELECT OLD.id, value ->> 'role', value ->> 'kind', value ->> 'value'
+            FROM json_each(NEW.hosts) ORDER BY key;
+    END;
+    ALTER TABLE conversations ADD COLUMN lab_id TEXT REFERENCES labs (id) ON DELETE CASCADE;
+    CREATE INDEX idx_conversations_lab ON conversations (lab_id);
+    CREATE TRIGGER conversation_lab_is_fixed BEFORE UPDATE OF lab_id ON conversations
+    WHEN NEW.lab_id IS NOT OLD.lab_id BEGIN
+        SELECT RAISE(ABORT, 'lab_id is fixed');
+    END;
+    CREATE TRIGGER conversation_lab_same_user BEFORE INSERT ON conversations
+    WHEN NEW.lab_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM labs WHERE id = NEW.lab_id AND user_id = NEW.user_id) BEGIN
+        SELECT RAISE(ABORT, 'the lab belongs to another user');
+    END;
+    """,
 ]
 
 
