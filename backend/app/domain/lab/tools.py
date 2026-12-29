@@ -820,8 +820,8 @@ STATE_CHANGERS = frozenset(
     """
     . alias bash bg bindkey builtin cd chroot chsh command declare dirs disown docker emulate
     enable env eval exec exit export fc fg function hash kubectl local logout msfconsole newgrp node
-    perl php popd psql pushd python python2 python3 read rlwrap ruby screen set setopt sh shopt source
-    sqlite3 su tmux trap typeset ulimit umask unalias unset unsetopt wsl zsh
+    perl php popd psql pushd python python2 python3 read rlwrap ruby screen set setopt sh shopt
+    source sqlite3 su tmux trap typeset ulimit umask unalias unset unsetopt wsl zsh
     """.split()
 )
 

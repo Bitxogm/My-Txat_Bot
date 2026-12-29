@@ -63,8 +63,21 @@ def test_valid_targets(value: str, kind: str, canonical: str, confirm: bool) -> 
 
 @pytest.mark.parametrize(
     "value",
-    ["", "hola", "10.10.11.300", "10.10.0.0/15", "10.10.11.5/24", "10.0.0.9-10.0.0.1"]
-    + ["fd00::/47", "127.0.0.1", "0.0.0.0", "224.0.0.1", "*.htb", "*.com.es", "*.github.io"],
+    [
+        "",
+        "hola",
+        "10.10.11.300",
+        "10.10.0.0/15",
+        "10.10.11.5/24",
+        "10.0.0.9-10.0.0.1",
+        "fd00::/47",
+        "127.0.0.1",
+        "::",
+        "224.0.0.1",
+        "*.htb",
+        "*.com.es",
+        "*.github.io",
+    ],
 )
 def test_invalid_targets(value: str) -> None:
     with pytest.raises(InvalidTargetError):
