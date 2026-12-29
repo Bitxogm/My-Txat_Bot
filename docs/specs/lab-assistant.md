@@ -128,6 +128,16 @@ apunta a otro sitio, un script ya descargado o la configuración del equipo (`~/
 `/etc/hosts`, un `alias`) pueden acabar en otro equipo. La tarjeta avisa cuando el comando
 sigue redirecciones, y Void sigue siendo quien decide.
 
+Otras limitaciones aceptadas tras la revisión de `seguridad-web` (2026-12-29):
+
+- Un hueco (`$X`) se lee como una palabra normal para decidir si las líneas siguientes quedan limpias. En `find . $X`
+  podría llevar opciones que abren una shell; esa línea sí sale «sin determinar».
+- En datos que no deciden a dónde se conecta (cuerpos, cabeceras que no son `Host`), un dominio de terminación poco
+  común no se detecta.
+- `nxc -u users -p claves` queda en riesgo medio con una nota: no se distingue un fichero de una contraseña.
+- `check_block` puede tardar más de un segundo en el peor caso: se ejecuta fuera del bucle async (PR 3).
+- Un comentario solo no es un comando, pero puede nombrar un equipo: sin objetivos se retiene igual (PR 3).
+
 El resultado no se guarda: se calcula con el alcance actual al mostrar el chat. Si se quita un objetivo, las
 tarjetas antiguas pasan a «fuera»; si era el último, se retienen.
 

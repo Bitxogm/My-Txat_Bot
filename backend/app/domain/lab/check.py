@@ -717,13 +717,15 @@ def _check_values(
                 if argument.kind is Kind.URL
                 else "Usa un comodín que depende de los ficheros que haya"
             )
-        # Looking for the sites of an authorized domain, in a server that is checked apart.
+        # It chooses the site inside of a server that is checked apart: it has to be authorized too.
         if (
             argument.option in _HEADERS
             and argument.kind in (Kind.DATA, Kind.MAYBE_FILE)
-            and (site := re.fullmatch(r"(?i:host):\s*FUZZ\.([\w.-]+)", text))
-            and (found.scope.has_domain(site[1]) or found.scope.has_domain(f"fuzz.{site[1]}"))
+            and (site := re.fullmatch(r"(?i:host):\s*(\S+)", text))
         ):
+            domain = site[1].removeprefix("FUZZ.")
+            if domain == site[1] or not found.scope.has_domain(f"fuzz.{domain}"):
+                found.host_port(domain)
             continue
         if argument.kind is Kind.FILE and argument.option in _IDENTITY:
             continue
