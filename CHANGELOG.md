@@ -9,6 +9,7 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ### Añadido
 - Asistente Kali, PR 1 de 6: comprobación por código del alcance y del riesgo de un comando (`backend/app/domain/lab/`). La app todavía no la usa. Faltan la tabla de evasión y las pruebas generativas de la spec (#126).
+- Asistente Kali, PR 2A: labs con sus objetivos autorizados y chats dentro de ellos, solo por API y siempre con modelos locales. Migración v12, automática (#127).
 
 ## [v0.7.0] - 2026-12-28
 

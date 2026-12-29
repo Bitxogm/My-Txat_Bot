@@ -12,6 +12,7 @@ from app.adapters.sqlite.attachments import SqliteAttachmentRepository
 from app.adapters.sqlite.conversations import SqliteConversationRepository
 from app.adapters.sqlite.database import connect
 from app.adapters.sqlite.feedback import SqliteFeedbackRepository
+from app.adapters.sqlite.labs import SqliteLabRepository
 from app.adapters.sqlite.memories import SqliteAppSettingsRepository, SqliteMemoryRepository
 from app.adapters.sqlite.osint_sources import SqliteOsintSourceRepository
 from app.adapters.sqlite.personalities import SqlitePersonalityRepository
@@ -162,6 +163,7 @@ async def app(
     application = create_app(make_settings())
     application.dependency_overrides[get_llm_provider] = lambda: fake_llm
     application.state.conversations = repo
+    application.state.labs = SqliteLabRepository(db, TEST_USER_ID)
     application.state.personalities = personality_repo
     application.state.osint_sources = osint_repo
     application.state.attachments = SqliteAttachmentRepository(db, TEST_USER_ID)

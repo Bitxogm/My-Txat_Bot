@@ -8,11 +8,13 @@ from typing import cast
 import aiosqlite
 
 from app.adapters.sqlite.scope import in_own_conversation, owned, owner_of
+from app.core.errors import LabNotFoundError
 from app.domain.chat import Role
 from app.domain.conversation import (
     Conversation,
     Generation,
     HistoryUse,
+    LabRef,
     MessageStatus,
     PersonalitySnapshot,
     StoredMessage,
@@ -21,6 +23,8 @@ from app.domain.memory import MemoryCategory, MemorySnapshot
 from app.domain.personality import GenerationParams
 from app.domain.rag import RagChunk
 from app.domain.user import Scope
+
+_WITH_LAB = "c.*, (SELECT name FROM labs WHERE id = c.lab_id) AS lab_name"
 
 
 def _now() -> str:
@@ -35,6 +39,7 @@ def _conversation(row: aiosqlite.Row) -> Conversation:
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
         rag_enabled=bool(row["rag_enabled"]),
+        lab=LabRef(row["lab_id"], row["lab_name"]) if row["lab_id"] else None,
         personality=PersonalitySnapshot(
             id=row["personality_id"],
             name=row["personality_name"],
@@ -154,16 +159,23 @@ class SqliteConversationRepository:
         return SqliteConversationRepository(self._db, user_id)
 
     async def create(
-        self, title: str, model: str, personality: PersonalitySnapshot | None = None
+        self,
+        title: str,
+        model: str,
+        personality: PersonalitySnapshot | None = None,
+        lab_id: str | None = None,
     ) -> Conversation:
         now = _now()
         conversation_id = uuid.uuid4().hex
         snap = personality or PersonalitySnapshot()
-        await self._db.execute(
+        owner = owner_of(self._scope)
+        # One statement: a lab deleted meanwhile, or somebody else's, is no row.
+        cursor = await self._db.execute(
             "INSERT INTO conversations (id, title, model, created_at, updated_at,"
             " personality_id, personality_name, personality_icon, system_prompt,"
-            " temperature, top_p, num_ctx, user_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " temperature, top_p, num_ctx, user_id, lab_id)"
+            " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+            " WHERE ? IS NULL OR EXISTS (SELECT 1 FROM labs WHERE id = ? AND user_id = ?)",
             (
                 conversation_id,
                 title,
@@ -177,24 +189,31 @@ class SqliteConversationRepository:
                 snap.params.temperature,
                 snap.params.top_p,
                 snap.params.num_ctx,
-                owner_of(self._scope),
+                owner,
+                lab_id,
+                lab_id,
+                lab_id,
+                owner,
             ),
         )
         await self._db.commit()
+        if cursor.rowcount != 1:
+            raise LabNotFoundError
         created = await self.get(conversation_id)
         if created is None:  # pragma: no cover - just inserted
             raise RuntimeError("conversation vanished after insert")
         return created
 
-    async def list_all(self) -> list[Conversation]:
+    async def list_all(self, lab_id: str | None = None) -> list[Conversation]:
         # Drafts (no user message yet, ADR-022) are not listed: they only exist to hold files
         # attached before the first message, or a first message that failed.
         mine, owner = owned(self._scope)
         async with self._db.execute(
-            f"SELECT * FROM conversations c WHERE {mine} AND EXISTS ("  # noqa: S608 - fixed fragments
+            f"SELECT {_WITH_LAB} FROM conversations c WHERE {mine}"  # noqa: S608 - fixed fragments
+            " AND (? IS NULL OR c.lab_id = ?) AND EXISTS ("
             " SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user')"
             " ORDER BY updated_at DESC, id",
-            owner,
+            (*owner, lab_id, lab_id),
         ) as cursor:
             return [_conversation(row) for row in await cursor.fetchall()]
 
@@ -240,7 +259,7 @@ class SqliteConversationRepository:
     async def get(self, conversation_id: str) -> Conversation | None:
         mine, owner = owned(self._scope)
         async with self._db.execute(
-            f"SELECT * FROM conversations WHERE id = ? AND {mine}",  # noqa: S608 - fixed fragment
+            f"SELECT {_WITH_LAB} FROM conversations c WHERE id = ? AND {mine}",  # noqa: S608
             (conversation_id, *owner),
         ) as cursor:
             row = await cursor.fetchone()

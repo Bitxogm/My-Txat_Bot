@@ -37,7 +37,7 @@ backend/app/
   core/              config (pydantic-settings), logging, errores, request id
   api/routes/        health, auth, chat, models, conversations, attachments,
                      personalities, osint_sources
-  domain/            entidades y reglas sin framework: prompts, personalidades, OSINT, adjuntos, alcance de un lab (`lab/`, ADR-031, aún sin conectar)
+  domain/            entidades y reglas sin framework: prompts, personalidades, OSINT, adjuntos, labs y alcance de un comando (`lab/`, ADR-031; el alcance, aún sin conectar)
   ports/             interfaces (LLMProvider, repositorios, FileStorage)
   adapters/          ollama, openai_compat, routing.py, sqlite (repositorios y migraciones),
                      files (almacenamiento local, proceso aislado, PDF, imágenes)
@@ -81,8 +81,8 @@ Requiere sesión.
 
 Requieren sesión. Persisten en SQLite (`data/txatbot.db`) vía `ConversationRepository` (`adapters/sqlite`, aiosqlite). Esquema versionado con `PRAGMA user_version` en `adapters/sqlite/database.py`: las migraciones solo se añaden al final de `MIGRATIONS`.
 
-- `GET /api/conversations` → `{ conversations: [{ id, title, model, created_at, updated_at }] }`, por actividad reciente.
-- `POST /api/conversations` `{ model?, personality_id? }` → 201 con la conversación (título provisional "Nueva conversación"). Sin `personality_id`, General (ADR-021). Modelo: el enviado, si no el `default_model` de la personalidad, si no `DEFAULT_MODEL`. Las conversaciones devuelven `personality: { id, name, icon } | null` (snapshot, solo lectura).
+- `GET /api/conversations` → `{ conversations: [{ id, title, model, created_at, updated_at, lab }] }`, por actividad reciente.
+- `POST /api/conversations` `{ model?, personality_id?, lab_id? }` → 201 con la conversación (título provisional "Nueva conversación"). Sin `personality_id`, General (ADR-021). Modelo: el enviado, si no el `default_model` de la personalidad, si no `DEFAULT_MODEL`. Las conversaciones devuelven `personality: { id, name, icon } | null` (snapshot, solo lectura).
 - `GET /api/conversations/{id}` → conversación + `messages: [{ id, role, content, status, created_at }]`.
 - `PATCH /api/conversations/{id}` `{ title?, personality_id? }`: `personality_id` solo mientras sea borrador (sin mensajes del usuario); después, 409 `PERSONALITY_LOCKED` (ADR-022) · `DELETE /api/conversations/{id}` → 204.
 - Borradores (ADR-022): las conversaciones sin mensajes del usuario no salen en `GET /api/conversations`; las que no tienen ningún mensaje y pasan de 24 h se borran al arrancar, con sus ficheros.
@@ -95,6 +95,16 @@ Requieren sesión. Persisten en SQLite (`data/txatbot.db`) vía `ConversationRep
   - Envío: solo a un modelo local. Un fallo al generar o al leer equivale a no tener resumen.
   - `GET /api/conversations/{id}/summary` → `{ enabled, parts: [{ first_message_id, last_message_id, messages, text, model, created_at }] }` · `DELETE` → 204, borra el resumen y no los mensajes. `context: { summarized, dropped } | null` en cada mensaje y en el evento `done` (cuántos de los mensajes más antiguos fueron resumidos y cuántos no fueron; `null` si fue todo). `done` lleva además `created_at`.
   - Interfaz (`features/chat/history-notice.tsx`): el aviso bajo la respuesta abre el resumen de ahora, como texto plano, y dice si ha cambiado o ya no existe desde esa respuesta (compara sus fechas y cuántos mensajes cubre).
+
+## Labs (ADR-031)
+Requieren sesión. Tablas `labs` y `lab_hosts` (migración v12), vía `LabRepository`. Spec: `docs/specs/lab-sessions.md`. Sin interfaz todavía.
+
+- `GET /api/labs` → `{ labs: [...] }`. Cada uno: `id`, `name` (1-80), `notes` (≤4000), `targets: [{ kind, value, needs_confirmation }]` (≤50), `own_addresses` (≤10) y `conversation_count` (también los borradores).
+- `POST /api/labs` → 201; `PUT /api/labs/{id}`, sustitución completa. Objetivos de entrada: `{ value, confirmed? }`. 400 `LAB_HOST_INVALID` o `LAB_TARGET_UNCONFIRMED`; más de 100 labs, 409 `LAB_LIMIT`.
+- `GET /api/labs/{id}` → el lab y sus `conversations`.
+- `DELETE /api/labs/{id}?conversations=N` → 204, con sus chats y ficheros. Si no son `N`, 409 `LAB_CHANGED`.
+- Un chat entra en un lab al crearse (`lab_id`) y no cambia (*trigger*). Con un modelo que no es local, 409 `LAB_LOCAL_ONLY`.
+- Se guardan a través de la vista `lab_saves`, en una sola sentencia: la conexión es compartida.
 
 ## Ficheros adjuntos (ADR-015, ADR-016)
 

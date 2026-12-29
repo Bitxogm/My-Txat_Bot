@@ -50,6 +50,45 @@ class ConversationNotFoundError(AppError):
     message = "La conversación no existe"
 
 
+class LabNotFoundError(AppError):
+    status_code = HTTPStatus.NOT_FOUND
+    code = "LAB_NOT_FOUND"
+    message = "El lab no existe"
+
+
+class LabLimitError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "LAB_LIMIT"
+    message = "Has llegado al máximo de labs. Borra alguno."
+
+
+class LabChangedError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "LAB_CHANGED"
+    message = "El lab tiene ahora otro número de chats. Revísalo y vuelve a confirmar."
+
+
+class LabLocalOnlyError(AppError):
+    status_code = HTTPStatus.CONFLICT
+    code = "LAB_LOCAL_ONLY"
+    message = (
+        "Este lab solo admite modelos locales, y no se ha podido comprobar que este lo sea."
+        " Elige otro."
+    )
+
+
+class InvalidLabHostError(AppError):
+    status_code = HTTPStatus.BAD_REQUEST
+    code = "LAB_HOST_INVALID"
+    message = "Una dirección del lab no es válida"
+
+
+class LabTargetUnconfirmedError(AppError):
+    status_code = HTTPStatus.BAD_REQUEST
+    code = "LAB_TARGET_UNCONFIRMED"
+    message = "Confirma que tienes autorización para ese objetivo"
+
+
 class PersonalityNotFoundError(AppError):
     status_code = HTTPStatus.NOT_FOUND
     code = "PERSONALITY_NOT_FOUND"
