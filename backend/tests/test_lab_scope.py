@@ -25,7 +25,7 @@ from app.domain.lab.targets import (
     parse_target,
     parse_targets,
 )
-from app.domain.lab.tools import Risk
+from app.domain.lab.tools import NETWORK_TOOLS, Kind, Risk
 
 OWN = "10.10.14.7"
 SCOPE = LabScope(parse_targets(["10.10.11.0/24", "lab.htb", "*.corp.htb"]), (OWN,))
@@ -205,7 +205,17 @@ def test_no_network_nor_processes() -> None:
             assert not banned & {name.split(".")[0] for name in names}, path.name
 
 
-@pytest.mark.parametrize("text", ["a" * 100_000, "a " * 50_000, "1." * 50_000, "nmap x\n" * 14_000])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" * 100_000,
+        "sudo " * 20_000,
+        ("sudo " * 700 + "\n") * 28,
+        "a " * 50_000,
+        "1." * 50_000,
+        "nmap x\n" * 14_000,
+    ],
+)
 def test_large_blocks_finish_soon(text: str) -> None:
     start = time.perf_counter()
     results = check_block(text, SCOPE)
@@ -227,6 +237,11 @@ def test_large_blocks_finish_soon(text: str) -> None:
         ("dig +short @10.10.11.42 lab.htb", ScopeResult.INSIDE),
         ("mysql -h 10.10.11.42 -u root < consultas.sql", ScopeResult.UNCLEAR),
         ("ffuf -u http://10.10.11.42/ -H 'Host: FUZZ.lab.htb' -w l.txt", ScopeResult.INSIDE),
+        ("ffuf -u http://10.10.11.42/ -H 'Host: FUZZ.otro.htb' -w l.txt", ScopeResult.UNCLEAR),
+        ("smbmap -H 10.10.11.42", ScopeResult.INSIDE),
+        ("smbmap -H lab.htb:445", ScopeResult.INSIDE),
+        ("ldapsearch -x -H ldap://10.10.12.5", ScopeResult.OUTSIDE),
+        ("dig +short", ScopeResult.UNCLEAR),
         ("nmap 10.10.11.42 # puertos", ScopeResult.UNCLEAR),
         ("sqlmap -u http://10.10.11.42/?id=1 --batch", ScopeResult.UNCLEAR),
         ("sqlmap -u 'http://10.10.11.42/?id=1' --batch", ScopeResult.INSIDE),
@@ -236,12 +251,24 @@ def test_reviewed_commands(command: str, expected: ScopeResult) -> None:
     assert check(command).result is expected
 
 
-@pytest.mark.parametrize("first", ["ssh user@$IP", "ssh user@10.10.11.42", "/bin/bash", "otro -x"])
+@pytest.mark.parametrize(
+    "first",
+    [
+        "ssh user@$IP",
+        "ssh user@10.10.11.42",
+        "/bin/bash",
+        "otro -x",
+        "nmap --otra 10.10.11.42",
+        "# it's",
+    ],
+)
 def test_what_follows_another_shell_is_unclear(first: str) -> None:
     assert check_block(f"{first}\nnmap 10.10.11.42", SCOPE)[-1].result is ScopeResult.UNCLEAR
 
 
-@pytest.mark.parametrize("first", ["# Escaneo de 10.10.11.42", "ls -la", "ping -c 1 $IP"])
+@pytest.mark.parametrize(
+    "first", ["# Escaneo de 10.10.11.42", "ls -la", "ping -c 1 $IP", "nmap <IP>"]
+)
 def test_what_follows_a_comment_or_a_known_program_is_checked(first: str) -> None:
     assert check_block(f"{first}\nnmap 10.10.11.42", SCOPE)[-1].result is ScopeResult.INSIDE
 
@@ -258,6 +285,10 @@ def test_a_comment_is_no_command() -> None:
         "nc $IP 80 < notas.txt",
         "curl -o x http://10.10.11.42/x && bash x",
         "redis-cli -h 10.10.11.42 FLUSHALL",
+        "redis-cli -h $IP FLUSHALL",
+        "smbclient //$IP/datos -c 'put notas.txt'",
+        "curl -o /etc/x http://$IP/",
+        "nmap --script brute $IP",
         "mysql -h 10.10.11.42 -e 'DROP DATABASE x'",
         "smbclient //10.10.11.42/datos -c 'del x'",
         "scp user@10.10.11.42:x /etc/x",
@@ -275,7 +306,18 @@ def test_reading_isnt_high_risk() -> None:
 
 def test_own_address_in_an_authorized_range_is_no_target() -> None:
     scope = LabScope(parse_targets(["10.10.14.0/24"]), (OWN,))
-    assert check(f"nmap {OWN}/32", scope).result is ScopeResult.OUTSIDE
+    for target in (f"{OWN}/32", f"{OWN}-7"):
+        assert check(f"nmap {target}", scope).result is ScopeResult.OUTSIDE
+
+
+def test_a_network_tool_is_never_local() -> None:
+    for name, tool in NETWORK_TOOLS.items():
+        if not tool.needs_host:
+            continue
+        for option, kind in tool.values.items():
+            value = "Host: x" if kind in (Kind.DATA, Kind.MAYBE_FILE) else "1"
+            result = check_block(f"{name} {option} '{value}'", SCOPE)[0].result
+            assert result is not ScopeResult.LOCAL, (name, option)
 
 
 @pytest.mark.parametrize("value", ["0.0.0.1", "255.255.255.255", "240.0.0.0/16", "64:ff9b::1"])

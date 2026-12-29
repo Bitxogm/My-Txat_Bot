@@ -58,7 +58,7 @@ _KEYWORDS = frozenset(
 )
 # A comment by itself is only left out when it would do nothing in a shell that doesn't accept them
 # (zsh by default): plain words, without operators. After a command they would be its arguments.
-_COMMENT = re.compile(r"#(?:[^\W_]|[ \t,:()¿?¡\-/%+#']|\.(?=\s|$))*")
+_COMMENT = re.compile(r"#(?:[^\W_]|[ \t,:()¿?¡\-/%+#]|\.(?=\s|$))*")
 _OPERATORS = ("&&", "||", "|&", ";", "|", "&")
 _DESCRIPTOR = re.compile(r"(?:&(?:\d|-))(?=[\s;|&<>]|$)")
 

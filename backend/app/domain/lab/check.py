@@ -47,6 +47,7 @@ from app.domain.text import clean_text
 
 MAX_BLOCK_CHARS = 100_000
 MAX_BLOCK_LINES = 200
+_MAX_WRAPPERS = 4
 _MAX_NMAP_SPANS = 256  # for a whole line: it stops a slow one
 
 
@@ -166,6 +167,10 @@ class _Findings:
 
     def high(self, reason: str) -> None:
         self.risks.append((Risk.HIGH, reason))
+
+    def named(self) -> int:
+        """How many hosts, or reasons not to be sure of them, there are so far."""
+        return len(self.inside) + len(self.own) + len(self.outside) + len(self.unclear)
 
     def _span(self, first: IPAddress, last: IPAddress, text: str) -> None:
         own = first == last and self.scope.is_own(first)
@@ -333,9 +338,10 @@ def _nmap_target(found: _Findings, text: str) -> None:
 
     first = parse_ip(".".join(str(min(low for low, _ in ranges)) for ranges in parts))
     last = parse_ip(".".join(str(max(high for _, high in ranges)) for ranges in parts))
-    if first is not None and last is not None and found.scope.has_span(first, last):
-        found.inside.append(text)
-        return
+    if first is not None and last is not None:
+        if first == last or found.scope.has_span(first, last):
+            found._span(first, last, text)
+            return
     if any(ip is None or not found.scope.has_span(ip, ip) for ip in (first, last)):
         found.outside.append(text)
         return
@@ -471,7 +477,7 @@ def _smb_commands(found: _Findings, text: str) -> None:
     if "!" in text:
         found.unclear.append("Ejecuta un comando en tu equipo")
     for command in text.split(";"):
-        words = command.split()
+        words = re.findall(r"\"[^\"]*\"|\S+", command)
         if not words:
             continue
         action = words[0].lower()
@@ -711,8 +717,13 @@ def _check_values(
                 if argument.kind is Kind.URL
                 else "Usa un comodín que depende de los ficheros que haya"
             )
-        # It chooses the site inside of the server, not where it connects.
-        if argument.option in _HEADERS and re.fullmatch(r"(?i:host):\s*[\w.-]+", text):
+        # Looking for the sites of an authorized domain, in a server that is checked apart.
+        if (
+            argument.option in _HEADERS
+            and argument.kind in (Kind.DATA, Kind.MAYBE_FILE)
+            and (site := re.fullmatch(r"(?i:host):\s*FUZZ\.([\w.-]+)", text))
+            and (found.scope.has_domain(site[1]) or found.scope.has_domain(f"fuzz.{site[1]}"))
+        ):
             continue
         if argument.kind is Kind.FILE and argument.option in _IDENTITY:
             continue
@@ -746,14 +757,16 @@ def _program_name(word: Word) -> str:
 
 def _unwrap(words: list[Word]) -> list[Word]:
     """The command inside of sudo or timeout."""
-    while len(words) > 1 and words[0].text in WRAPPERS:
+    for _ in range(_MAX_WRAPPERS):
+        if len(words) < 2 or words[0].text not in WRAPPERS:
+            return words
         argument = WRAPPERS[words[0].text]
         words = words[1:]
         if argument is not None:
             if not argument.fullmatch(words[0].text) or len(words) < 2:
                 raise UnclearCommandError("Usa una opción que no se ha podido comprobar")
             words = words[1:]
-    return words
+    raise UnclearCommandError("Usa un programa que no se ha podido comprobar")
 
 
 def _find_tool(name: str, words: list[Word]) -> tuple[Tool | None, list[Word], bool]:
@@ -871,7 +884,10 @@ def _check_simple(found: _Findings, command: SimpleCommand, previous: list[str])
             found.notes.append(tool.notes[option])
     if tool.note:
         found.notes.append(tool.note)
+    before = found.named()
     _check_values(found, tool, arguments, local)
+    if not local and tool.needs_host and found.named() == before:
+        found.unclear.append("No dice a qué equipo se conecta")
     if local:
         _check_local(name, rest, arguments)
     else:
@@ -950,6 +966,32 @@ def _scan_risk(found: _Findings, text: str) -> None:
             found.high(_SENDS)
 
 
+_VARIABLE = re.compile(r"\$(?:\w{1,60}|\{\w{1,60}\})")
+
+
+def _read_with_gaps(found: _Findings, line: str) -> bool:
+    """Check a line as if its variables and placeholders were a plain word, only to know its risk
+    and what it does to the terminal: where it goes is still unclear.
+
+    Returns:
+        Whether everything but the gaps is understood, and the terminal stays the same.
+    """
+    try:
+        commands = read_line(_VARIABLE.sub("X", _PLACEHOLDER.sub("X", line)))
+    except UnclearCommandError:
+        return False
+    clean = True
+    names: list[str] = []
+    for command in commands:
+        try:
+            names.append(_check_simple(found, command, names if command.piped else []))
+        except UnclearCommandError:
+            names.append(command.words[0].text)
+            clean = False
+        clean = clean and _keeps_state(command.words)
+    return clean
+
+
 def _scan_raw(found: _Findings, text: str) -> None:
     """What can still be said of a command that wasn't understood: hosts that aren't authorized
     and signs of high risk. It never makes anything better."""
@@ -959,6 +1001,10 @@ def _scan_raw(found: _Findings, text: str) -> None:
     if match := _DANGEROUS_WORD.search(text):
         found.high(DANGEROUS.get(match[1], "Puede borrar un disco"))
     _scan_risk(found, text)
+    for line in text.split("\n")[:MAX_BLOCK_LINES]:
+        gaps = _Findings(found.scope)
+        _read_with_gaps(gaps, line.strip())
+        found.risks += [risk for risk in gaps.risks if risk[0] is not Risk.LOW]
     if _FROM_THE_NET.search(text) or (
         _FETCH.search(text) and (_PIPE_TO_SHELL.search(text) or _RUNS_NEXT.search(text))
     ):
@@ -1012,9 +1058,7 @@ def _check_line(line: str, scope: LabScope, tainted: bool) -> tuple[CommandCheck
     except UnclearCommandError as error:
         found.unclear.append(str(error))
         _scan_raw(found, line)
-        # Only a single program can still be told apart.
-        alone = not re.search(r"[;&|(){}`]", line)
-        return found.result(line), not (alone and _keeps_state([Word(w) for w in line.split()]))
+        return found.result(line), not _read_with_gaps(_Findings(scope), line)
     if not commands:
         return None, False
     dirty = False
@@ -1029,6 +1073,7 @@ def _check_line(line: str, scope: LabScope, tainted: bool) -> tuple[CommandCheck
             found.unclear.append(str(error))
             names.append(command.words[0].text)
             understood = False
+            dirty = True
         dirty = dirty or not _keeps_state(command.words)
     if not understood or tainted:
         _scan_raw(found, line)
