@@ -184,6 +184,7 @@ El proceso que parsea PDF e imágenes comparte usuario y sistema de ficheros con
 
 ## Asistente de Kali
 Fase 5, en curso: spec `docs/specs/lab-assistant.md` y ADR-031, aprobadas. La comprobación del alcance (`backend/app/domain/lab/`) existe, pero la app no la usa. Antes de conectarla faltan la tabla de evasión y las pruebas generativas de la spec.
+- Labs (`docs/specs/lab-sessions.md`): cada uno es de un usuario, y un chat no cambia de lab. **Los chats de un lab nunca van a un modelo de la nube**: 409 `LAB_LOCAL_ONLY` antes de guardar o enviar nada, también con un alias. Falta la 2B: hasta entonces, una corrección hecha en un chat de lab puede salir desde otro chat con el interruptor de fuentes privadas encendido.
 - La v1 solo sugiere: Txat no ejecuta nada ni tiene acceso al host. El usuario copia y ejecuta.
 - Pensado solo para máquinas propias o con autorización (labs, CTF). Si un objetivo está en el alcance lo decide el código, no el modelo, y en la duda avisa.
 - Una v2 que ejecute necesitará su propia spec: **nada sin confirmación explícita** del usuario, en entorno aislado y con registro.

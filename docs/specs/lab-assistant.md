@@ -26,6 +26,7 @@ copia y ejecuta Void. Si el objetivo de un comando está autorizado lo comprueba
   varios chats.
 - «Mis direcciones» son IP sueltas, nunca rangos ni dominios. Solo valen como dirección de retorno (`LHOST`, una
   reverse shell, un servidor propio). Como objetivo de un ataque salen «fuera»: no amplían el alcance.
+- Los chats de un lab salen en la barra lateral, con el nombre del lab, y también dentro del lab.
 - Un chat entra en un lab al crearse. No se mueve después, ni a otro lab ni fuera; lo impide un *trigger*.
 - El alcance **solo cambia en su formulario**. Ni el modelo, ni la salida pegada, ni un mensaje del chat pueden
   ampliarlo. Si en una salida aparece un equipo nuevo, Void lo escribe a mano: no hay botón de «añadir».
@@ -197,7 +198,10 @@ tarjetas antiguas pasan a «fuera»; si era el último, se retienen.
   `rag-sync-writeups.sh` y `rag-update`, como los demás. Guardarlo directamente en `data/rag/sources/writeups` no
   sirve, porque la siguiente copia borra lo que no está en la carpeta original.
 
-## Datos (SQL propuesto, migración v12)
+## Datos (SQL propuesto)
+
+> Se reparte en varias migraciones: cada PR trae solo lo que usa (decidido el 2026-12-29). La v12 es la de
+> `docs/specs/lab-sessions.md`, que manda sobre este SQL en `labs`, `lab_hosts` y `conversations.lab_id`.
 
 > La v11 es la de las cuentas de usuario (ADR-032). Cada lab es de un usuario: `labs` lleva
 > `user_id` y su repositorio se construye con un ámbito, como los demás.
@@ -317,11 +321,15 @@ código del alcance, de «solo local» y de la salida pegada, porque la spec no 
 primera revisión (2026-12-27).
 
 1. Dominio: alcance, tabla de herramientas y niveles mínimos.
-2. Migración v12, labs, API y solo local en todas las vías.
+2. Labs, en dos PRs:
+   - 2A ([spec](lab-sessions.md)): migración v12, API de labs y chats dentro de un lab, siempre con modelos locales.
+   - 2B: poder quitar «solo local», cambiar la marca con una respuesta en curso, y correcciones de un lab como `local`.
 3. Bloques `<laboratorio>` y `<salida>`, retención en el SSE y tarjetas.
 4. Interfaz.
 5. Borrador de writeup.
 6. Batería, medición y cierre de la v1.
+
+No se publica ninguna versión para la Kali hasta la PR 4: antes, los labs están a medias.
 
 ## ADRs relacionados
 
