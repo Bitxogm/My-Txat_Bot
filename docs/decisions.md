@@ -311,11 +311,11 @@ Estado: aceptada (spec `docs/specs/history-summary.md`, revisada por seguridad-w
   - Riesgo aceptado: un modelo local con el resumen puede repetir en una respuesta nueva un dato antiguo o de la memoria, y esa respuesta sale si el chat pasa después a la nube. Ya ocurría en los chats cortos.
 
 ## ADR-031: Asistente Kali que solo sugiere, con el alcance comprobado por código
-Estado: propuesta (spec `docs/specs/lab-assistant.md`, pendiente de aprobar).
+Estado: aceptado (spec `docs/specs/lab-assistant.md`).
 - **Contexto**: el siguiente paso es que Txat acompañe un lab: leer salidas y proponer comandos. Un modelo de 9B se equivoca de IP, copia ejemplos del RAG y puede seguir una orden escondida en un log. Si además ejecutara, un error o una inyección tocarían un equipo real.
 - **Decisión**:
   - **La v1 no ejecuta nada.** Sin subprocesos, sin DNS y sin acceso al host. Ejecutar con confirmación será otra spec y otro ADR.
-  - **El alcance lo decide el código**, con una función pura que lee el comando: `dentro`, `fuera`, `sin determinar` o `local`. Falla cerrada: solo dice `dentro` si entiende el comando entero y conoce la herramienta.
+  - **El alcance lo decide el código**, con una función pura que lee el comando: `dentro`, `fuera`, `tu equipo`, `sin determinar` o `local`. Falla cerrada: solo dice `dentro` si entiende el comando entero y conoce la herramienta.
   - **El alcance solo cambia en su formulario.** Ni el modelo ni lo pegado pueden ampliarlo.
   - **Alcance y riesgo son cosas distintas.** Un comando contra un equipo autorizado puede enviar ficheros propios o ejecutar algo recibido. Eso es riesgo alto y copiarlo pide confirmación siempre.
   - **Se comprueba todo bloque de código en el servidor, antes de enviarlo**, siga o no el modelo el formato pedido. Sin objetivos, lo que no sea local se retiene y no se guarda.
