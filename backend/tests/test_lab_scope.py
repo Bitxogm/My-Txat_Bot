@@ -329,6 +329,14 @@ def test_reserved_targets(value: str) -> None:
         parse_target(value)
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["192.0.0.200-192.0.2.1", "2001:1::-2001:1::5", "192.0.2.0/24", "172.31.255.0-172.32.0.9"],
+)
+def test_a_range_that_is_not_all_private_asks_for_confirmation(value: str) -> None:
+    assert parse_target(value).needs_confirmation
+
+
 def test_link_local_asks_for_confirmation() -> None:
     assert parse_target("169.254.169.254").needs_confirmation
 

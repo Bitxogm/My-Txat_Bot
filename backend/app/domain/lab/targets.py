@@ -18,6 +18,12 @@ _MAX_SIZE = {4: 2**16, 6: 2**80}
 _NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
 # Nobody's: "this network", and the reserved block with the broadcast address.
 _RESERVED = (ipaddress.ip_network("0.0.0.0/8"), ipaddress.ip_network("240.0.0.0/4"))
+# Addresses of private networks. Not ip.is_private: it includes other blocks, with public ones
+# between them, and changes with the Python version.
+_PRIVATE = tuple(
+    ipaddress.ip_network(block)
+    for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
 
 _LABEL = r"(?!-)[a-z0-9_-]{1,63}(?<!-)"
 _DOMAIN = re.compile(rf"(?:{_LABEL}\.){{1,10}}[a-z][a-z0-9-]{{0,61}}[a-z0-9]")
@@ -127,10 +133,9 @@ def _check_address(first: IPAddress, last: IPAddress) -> None:
 
 
 def _may_be_foreign(first: IPAddress, last: IPAddress) -> bool:
-    # Both ends private isn't enough: 10.0.0.0-192.168.0.0 has the whole Internet inside, but the
-    # maximum size leaves no room for that between two private blocks.
+    # Both ends in the same block: between two of them there are public addresses.
     # Link-local ones also ask: 169.254.169.254 is the metadata service of a cloud.
-    return not all(ip.is_private and not ip.is_link_local for ip in (first, last))
+    return not any(first in block and last in block for block in _PRIVATE)
 
 
 def parse_target(value: str) -> Target:
