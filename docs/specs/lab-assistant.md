@@ -329,7 +329,8 @@ primera revisión (2026-12-27).
 5. Borrador de writeup.
 6. Batería, medición y cierre de la v1.
 
-No se publica ninguna versión para la Kali hasta la PR 4: antes, los labs están a medias.
+No se publica ninguna versión para la Kali hasta la PR 4: antes, los labs están a medias. Excepción: la v0.8.0, por
+los arreglos de la #128.
 
 ## ADRs relacionados
 
