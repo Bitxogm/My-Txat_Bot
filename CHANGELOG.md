@@ -7,6 +7,10 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 
 ## [Sin publicar]
 
+## [v0.8.0] - 2027-01-02
+
+Arreglos del selector de modelos y de los avisos. Incluye los labs del asistente Kali, todavía a medias y sin nada visible en la app.
+
 ### Añadido
 - Asistente Kali, PR 1 de 6: comprobación por código del alcance y del riesgo de un comando (`backend/app/domain/lab/`). La app todavía no la usa. Faltan la tabla de evasión y las pruebas generativas de la spec (#126).
 - Asistente Kali, PR 2A: labs con sus objetivos autorizados y chats dentro de ellos, solo por API y siempre con modelos locales. Migración v12, automática (#127).
