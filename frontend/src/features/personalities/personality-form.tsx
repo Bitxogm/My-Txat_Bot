@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
 import type { ModelInfo, Personality, PersonalityInput } from '@/lib/api';
+import { modelLabel } from '@/features/chat/model-label';
 import { PERSONALITY_ICONS } from './personality-icon';
 
 // Same limits as the backend (domain/personality.py); the server validates again.
@@ -211,7 +212,7 @@ export function PersonalityForm({
                 )}
                 {models.map((m) => (
                   <NativeSelectOption key={m.name} value={m.name}>
-                    {m.remote ? `${m.name} (nube)` : m.name}
+                    {m.remote ? `${modelLabel(m, models)} (nube)` : modelLabel(m, models)}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>

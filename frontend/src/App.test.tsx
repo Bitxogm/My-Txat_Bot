@@ -50,7 +50,7 @@ const unauthorized = () => apiError('unauthorized', 401, 'UNAUTHORIZED', 'Sesió
 
 beforeEach(() => {
   vi.mocked(getAuthStatus).mockResolvedValue({ has_accounts: true });
-  vi.mocked(listModels).mockResolvedValue({ models: [], default_model: null });
+  vi.mocked(listModels).mockResolvedValue({ models: [], unavailable: [], default_model: null });
   vi.mocked(listConversations).mockResolvedValue({ conversations: [] });
   vi.mocked(listPersonalities).mockResolvedValue({ personalities: [] });
 });

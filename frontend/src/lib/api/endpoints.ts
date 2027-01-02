@@ -22,6 +22,7 @@ import type {
   MemoryInput,
   MemoryList,
   MessageFeedback,
+  ModelsOnCpu,
   ModelsResponse,
   OsintCategory,
   OsintSource,
@@ -121,6 +122,11 @@ export function getMe(signal?: AbortSignal): Promise<MeResponse> {
 /** Models of every provider and the default one. */
 export function listModels(signal?: AbortSignal): Promise<ModelsResponse> {
   return request<ModelsResponse>('/models', { signal });
+}
+
+/** Ollama's models in memory that don't use the GPU at all. */
+export function listModelsOnCpu(signal?: AbortSignal): Promise<ModelsOnCpu> {
+  return request<ModelsOnCpu>('/models/on-cpu', { signal });
 }
 
 /** Callbacks of a streamed reply: each text chunk, and an AbortSignal to stop it. */

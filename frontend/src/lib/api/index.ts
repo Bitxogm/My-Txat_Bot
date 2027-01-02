@@ -35,6 +35,7 @@ export {
   listFeedback,
   listMemories,
   listModels,
+  listModelsOnCpu,
   listOsintSources,
   listPersonalities,
   listSessions,
