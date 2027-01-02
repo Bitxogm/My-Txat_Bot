@@ -159,7 +159,8 @@ Spec `docs/specs/rag.md`. Opcional: sin `RAG_INDEX_DIR` válido (una carpeta den
 
 Requiere sesión (401 sin cookie válida). `/api/chat` es la variante sin estado (el cliente manda todo el historial y no se guarda nada).
 
-- `GET /api/models`: modelos de Ollama y de cada proveedor de `PROVIDERS` (`name`, `size_bytes`, `family`, `parameter_size`, `quantization`, `remote`, `vision`, `provider`) y `default_model`. `remote` es `false` en Ollama y en los proveedores con `_LOCAL=true`. Si un proveedor falla, se devuelven los demás.
+- `GET /api/models`: modelos de Ollama y de cada proveedor de `PROVIDERS` (`name`, el id que usan las peticiones; `label`, el nombre legible que da el proveedor o `null`, solo para mostrarlo; `size_bytes`, `family`, `parameter_size`, `quantization`, `remote`, `vision`, `provider`) y `default_model`. `remote` es `false` en Ollama y en los proveedores con `_LOCAL=true`. Si un proveedor falla, se devuelven los demás y el que falla va en `unavailable: [{ name, message }]`, con el motivo: el selector lo enseña y deja reintentar. Si es Ollama (`ollama`), la app no cambia sola a un modelo de la nube: deja el selector vacío. Solo hay error si falla Ollama y no queda ningún modelo.
+- `GET /api/models/on-cpu` → `{ models: [...] }`: modelos de Ollama cargados sin nada en la GPU (`/api/ps`). La app lo pregunta al empezar cada respuesta de un modelo local y avisa. Un modelo repartido entre GPU y CPU no cuenta: es lo normal si no cabe.
 - `POST /api/chat` con `{ "model"?: string, "messages": [{ "role": "system"|"user"|"assistant", "content": string }] }`. Si no se indica `model` se usa `DEFAULT_MODEL`.
 - Respuesta `text/event-stream`:
   - `event: sources` / `data: {"sources": [{n, source, visibility, path, heading, url}]}`, antes del primer token, solo en `/api/conversations/{id}/messages` y si el RAG mandó fragmentos (los `[n]` de la respuesta los citan).
@@ -167,7 +168,7 @@ Requiere sesión (401 sin cookie válida). `/api/chat` es la variante sin estado
   - `event: done` / `data: {"model": "...", "message_id"?: n}` al terminar. `message_id` (id de la respuesta guardada) solo en `/api/conversations/{id}/messages`.
   - `event: error` / `data: {code, message, request_id}` si falla con el stream ya empezado.
 - Los fallos antes del primer token (modelo inexistente → 404 `MODEL_NOT_FOUND`, Ollama caído → 503 `MODEL_UNAVAILABLE`, respuesta sin texto → 502 `EMPTY_REPLY`) devuelven el JSON de error normal.
-- Razonamiento de los modelos que lo tienen (qwen3.5, deepseek-r1…) desactivado por defecto (`OLLAMA_THINK=false`): con él, Ollama manda el razonamiento aparte, el backend lo ignora y la primera palabra puede tardar minutos o no llegar si se agota el límite de longitud.
+- Razonamiento de los modelos que lo tienen (qwen3.5, deepseek-r1…) desactivado por defecto (`OLLAMA_THINK=false`): con él, Ollama manda el razonamiento aparte, el backend lo ignora y la primera palabra puede tardar minutos o no llegar si se agota el límite de longitud. Algunos modelos dejan restos en la propia respuesta: `adapters/reasoning.py` quita las etiquetas y los bloques del principio, con cualquier proveedor. El texto anterior a un `</think>` sin abrir se queda, porque ya se ha enviado.
 - Cada petición de chat a Ollama lleva `keep_alive` (`OLLAMA_KEEP_ALIVE`, 30 min por defecto): con el de Ollama (5 min) el modelo se descargaba entre preguntas y volver a cargarlo tardaba más de un minuto en la GTX 1070. En el chat, si el primer token de un modelo local tarda más de 3 s, en lugar del indicador de escritura se ve "Cargando el modelo en memoria…".
 - Si el cliente corta la conexión, el backend cierra la petición a Ollama.
 
@@ -216,7 +217,7 @@ En el chat (ADR-025): bajo cada mensaje propio, "Recordar" (discreto hasta pasar
   ```
 - Middleware de `request_id`: lo genera (o lo toma de `X-Request-ID`), lo añade a cada log y a la cabecera de respuesta.
 - Nunca se devuelven trazas ni detalles internos al cliente; se loguean en el servidor.
-- `GET /api/health` responde 200 si el backend está vivo e informa en el cuerpo si Ollama responde (Ollama caído no marca el contenedor como unhealthy) y el estado del RAG en `rag`: `off` (sin índice, mal configurado o en uso por `rag-index`), `on` o `reindex` (alguna fuente se indexó con otro modelo de embeddings y queda fuera hasta `rag-index`). Se lee como mucho una vez por minuto.
+- `GET /api/health` responde 200 si el backend está vivo e informa en el cuerpo si Ollama responde (Ollama caído no marca el contenedor como unhealthy) y el estado del RAG en `rag`: `off` (sin fuentes configuradas, sin índice, mal configurado o en uso por `rag-index`), `on` o `reindex` (alguna fuente se indexó con otro modelo de embeddings y queda fuera hasta `rag-index`). Se lee como mucho una vez por minuto.
 
 **Frontend**
 - Un solo cliente API (`src/lib/api`: `request`, `getHealth`, `listModels`, `streamChat`) que lanza `ApiError` con `kind`, `status`, `code`, `message` y `requestId`. Mapea códigos HTTP a `kind`:

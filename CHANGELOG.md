@@ -11,6 +11,17 @@ actualiza a etiquetas, con `scripts/update.sh` (`docs/deploy.md`). Cómo y cuán
 - Asistente Kali, PR 1 de 6: comprobación por código del alcance y del riesgo de un comando (`backend/app/domain/lab/`). La app todavía no la usa. Faltan la tabla de evasión y las pruebas generativas de la spec (#126).
 - Asistente Kali, PR 2A: labs con sus objetivos autorizados y chats dentro de ellos, solo por API y siempre con modelos locales. Migración v12, automática (#127).
 
+### Cambiado
+- Selector de modelos: muestra el nombre legible que da cada proveedor en vez del id entero, cuántos modelos hay por grupo y una flecha cuando la lista sigue. En el móvil ya no se sale de la pantalla (#128).
+
+### Corregido
+- Un proveedor que falla ya no desaparece del selector: se ve el motivo y se puede reintentar. Un 403 ya no culpa solo a la clave, también puede ser la VPN (#128).
+- Si Ollama se cae y se recarga la lista, la app ya no pasa sola de un modelo local a uno de la nube (#128).
+- Aviso cuando Ollama usa la CPU en vez de la gráfica (#128).
+- Restos de razonamiento (`</think>`…) al principio de la respuesta (#128).
+- Si falta el modelo de embeddings, el aviso dice que no está instalado y cómo descargarlo (#128).
+- `/api/health` responde `"rag":"off"` si no hay fuentes configuradas (#128).
+
 ## [v0.7.0] - 2026-12-28
 
 **Al actualizar, abre la app y regístrate enseguida**: la primera cuenta se queda con las conversaciones, la memoria y los ajustes que ya había. El usuario y la contraseña de antes dejan de existir.

@@ -220,7 +220,7 @@ con el escritorio abierto; con 6144, `qwen3-14b-abl` cabe entero.
 
 ## 5b. Conocimiento (RAG)
 
-Desde v0.3.0 (`docs/specs/rag.md`, ADR-027). Opcional: sin índice, el chat funciona igual y
+Desde v0.3.0 (`docs/specs/rag.md`, ADR-027). Opcional: sin índice o sin fuentes en `RAG_SOURCES`, el chat funciona igual y
 `/api/health` dice `"rag":"off"`. Los comandos que tocan el índice van con el backend parado (el
 backend lo bloquea mientras corre, `data/rag/chroma.lock`).
 
