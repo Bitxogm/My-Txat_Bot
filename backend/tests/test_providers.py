@@ -365,3 +365,39 @@ async def test_provider_errors_are_logged_without_their_text(
 
     assert "SECRETO" not in caplog.text
     assert ("json_validate_failed" if body != "SECRETO" else "unknown error") in caplog.text
+
+
+async def test_a_403_does_not_blame_only_the_key() -> None:
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(403)), base_url="http://x/v1"
+    )
+
+    with pytest.raises(ModelUnavailableError) as error:
+        await OpenAICompatibleProvider(client, "groq").list_models()
+
+    for part in ("groq no disponible", "403", "VPN", "PROVIDER_GROQ_API_KEY"):
+        assert part in error.value.message
+
+
+async def test_the_readable_name_is_a_label_and_not_the_id() -> None:
+    data = [
+        {"id": "a", "name": "Modelo\u202e\n  A"},
+        {"id": "b", "name": "b"},
+        {"id": "c", "name": 7},
+        {"id": "d", "display_name": "D" * 200},
+        {"id": "e", "name": " \u3164\u2800"},
+    ]
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"data": data})),
+        base_url="http://x/v1",
+    )
+
+    models = await OpenAICompatibleProvider(client, "magnitude").list_models()
+
+    assert [(m.name, m.label) for m in models] == [
+        ("a", "Modelo A"),
+        ("b", None),
+        ("c", None),
+        ("d", "D" * 80),
+        ("e", None),
+    ]

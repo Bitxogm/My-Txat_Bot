@@ -36,6 +36,10 @@ class Embedder(Protocol):
         one). Unknown counts as remote."""
         ...
 
+    async def is_installed(self) -> bool:
+        """False only if the server says it doesn't have the model."""
+        ...
+
     async def embed_documents(self, documents: Sequence[EmbeddingDocument]) -> list[list[float]]:
         """One vector per document, in the same order (empty input, empty list)."""
         ...

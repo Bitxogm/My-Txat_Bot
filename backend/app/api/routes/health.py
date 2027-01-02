@@ -25,9 +25,9 @@ RagStatus = Literal["on", "off", "reindex"]
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     ollama: Literal["up", "down"]
-    # off: no index (or in use by rag-index); reindex: a source was indexed with another
-    # embeddings model and is left out of the searches until rag-index (ADR-027), or a public
-    # source's lexical part is missing or at another commit than Chroma's (ADR-028).
+    # off: no sources or no index (or in use by rag-index); reindex: a source was indexed with
+    # another embeddings model and is left out of the searches until rag-index (ADR-027), or a
+    # public source's lexical part is missing or at another commit than Chroma's (ADR-028).
     rag: RagStatus
 
 
@@ -38,7 +38,9 @@ _cache: dict[int, tuple[float, RagStatus]] = {}
 
 
 async def _rag_status(rag: RagRuntime | None, settings: Settings) -> RagStatus:
-    if rag is None:
+    # Without sources there is nothing to look up but the corrections: saying "on" would hide
+    # that RAG_SOURCES is missing.
+    if rag is None or not settings.rag_source_list:
         return "off"
     now = time.monotonic()
     cached = _cache.get(id(rag))

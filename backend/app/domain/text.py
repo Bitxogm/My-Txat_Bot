@@ -35,6 +35,11 @@ def clean_text(text: str) -> str:
     )
 
 
+def one_visible_line(text: str) -> str:
+    """Untrusted text as one line, without anything that shows as nothing; "" if that is all."""
+    return " ".join(clean_text(_BLANKS.sub("", text)).split())
+
+
 def _skeleton(text: str) -> str:
     """The text without anything that can hide inside a tag: accents and other marks (they are
     kept in the text itself, languages and emojis need them), invisible and blank characters."""

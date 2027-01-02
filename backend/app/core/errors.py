@@ -263,6 +263,16 @@ class RemoteEmbedderError(ModelUnavailableError):
     )
 
 
+class EmbedderNotInstalledError(RemoteEmbedderError):
+    """Kept under RemoteEmbedderError: nothing is sent either."""
+
+    def __init__(self, model: str) -> None:
+        super().__init__(
+            f"El modelo de embeddings '{model}' no está instalado en Ollama"
+            f" (descárgalo con: ollama pull {model})"
+        )
+
+
 class MessageNotFoundError(AppError):
     status_code = HTTPStatus.NOT_FOUND
     code = "MESSAGE_NOT_FOUND"

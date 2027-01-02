@@ -443,6 +443,17 @@ async def test_health_reports_the_rag(
     assert (await client.get("/api/health")).json()["rag"] == "reindex"
 
 
+async def test_health_is_off_without_sources(
+    client: httpx.AsyncClient, wired: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api.routes import health
+
+    health._cache.clear()
+    monkeypatch.setenv("RAG_SOURCES", "")
+    wired.state.settings = make_settings()
+    assert (await client.get("/api/health")).json()["rag"] == "off"
+
+
 @pytest.mark.parametrize("change", ["other-commit", "missing", "corrupt"])
 async def test_health_asks_to_reindex_when_the_lexical_part_lags(
     client: httpx.AsyncClient, wired: FastAPI, rag: SimpleNamespace, tmp_path: Path, change: str

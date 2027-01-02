@@ -24,7 +24,7 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.domain.builtin_osint_sources import BUILTIN_OSINT_SOURCES
 from app.domain.builtin_personalities import BUILTIN_PERSONALITIES
-from app.domain.chat import ChatMessage, ModelInfo
+from app.domain.chat import ChatMessage, ModelCatalog, ModelInfo, UnavailableProvider
 from app.domain.personality import GenerationParams
 from app.history.summaries import HistorySummaries
 from app.main import create_app
@@ -41,9 +41,17 @@ class FakeLLMProvider:
         self.params: list[GenerationParams | None] = []
         self.vision_models: set[str] = set()
         self.remote_models: set[str] = set()
+        self.unavailable: tuple[UnavailableProvider, ...] = ()
+        self.on_cpu: list[str] = []
 
     async def is_available(self) -> bool:
         return self.available
+
+    async def catalog(self) -> ModelCatalog:
+        return ModelCatalog(tuple(await self.list_models()), self.unavailable)
+
+    async def models_on_cpu(self) -> list[str]:
+        return self.on_cpu
 
     async def list_models(self) -> list[ModelInfo]:
         if self.fail_before:

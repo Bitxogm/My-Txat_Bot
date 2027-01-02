@@ -80,6 +80,22 @@ class OllamaProvider:
             )
         return models
 
+    async def models_on_cpu(self) -> list[str]:
+        try:
+            response = await self._client.get("/api/ps")
+            raw = response.json() if response.status_code == httpx.codes.OK else {}
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Ollama /api/ps failed: %s", type(exc).__name__)
+            return []
+        loaded = raw.get("models") if isinstance(raw, dict) else None
+        # Only without any GPU memory: a model too big for it is split on purpose. A version of
+        # Ollama that doesn't say it counts as unknown.
+        return [
+            str(m.get("name") or m.get("model", ""))
+            for m in (loaded if isinstance(loaded, list) else [])
+            if isinstance(m, dict) and m.get("size") and m.get("size_vram") == 0
+        ]
+
     async def supports_vision(self, model: str) -> bool:
         return "vision" in await self._capabilities_of(model, digest=None)
 

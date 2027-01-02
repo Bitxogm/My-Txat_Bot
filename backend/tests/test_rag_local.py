@@ -606,6 +606,21 @@ async def test_nothing_but_public_goes_to_a_remote_embeddings_model(
     assert embedder.embedded
 
 
+async def test_a_missing_embeddings_model_is_said_to_be_missing(
+    writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    embedder = FakeEmbedder(MODEL)
+    embedder.remote, embedder.installed = True, False  # what Ollama says of an unknown one
+    monkeypatch.setattr(commands, "OllamaEmbedder", lambda *a, **k: embedder)
+    out = io.StringIO()
+
+    assert await commands.run(command_settings(tmp_path), full=True, out=out) == 1
+
+    assert "no está instalado" in out.getvalue() and f"ollama pull {MODEL}" in out.getvalue()
+    assert "no es local" not in out.getvalue()
+    assert embedder.embedded == []
+
+
 @pytest.mark.parametrize("change", ["public", "removed"])
 async def test_the_local_index_goes_when_no_source_is_local(
     writeups: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
