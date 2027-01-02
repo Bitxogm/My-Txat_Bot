@@ -24,7 +24,11 @@ class FakeEmbedder:
         self.model = model
         self.fail = fail
         self.remote = False
+        self.installed = True
         self.embedded: list[str] = []
+
+    async def is_installed(self) -> bool:
+        return self.installed
 
     async def is_remote(self) -> bool:
         return self.remote

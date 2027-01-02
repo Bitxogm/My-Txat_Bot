@@ -16,6 +16,7 @@ import {
   listFeedback,
   listMemories,
   listModels,
+  listModelsOnCpu,
   listPersonalities,
   rateMessage,
   sendMessage,
@@ -36,6 +37,7 @@ import { ChatPage } from './chat-page';
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   listModels: vi.fn(),
+  listModelsOnCpu: vi.fn(),
   listConversations: vi.fn(),
   listPersonalities: vi.fn(),
   listOsintSources: vi.fn(),
@@ -62,6 +64,7 @@ const MODELS: ModelsResponse = {
   models: [
     {
       name: 'a:7b',
+      label: null,
       size_bytes: 1,
       family: null,
       parameter_size: '7B',
@@ -72,6 +75,7 @@ const MODELS: ModelsResponse = {
     },
     {
       name: 'b:8b',
+      label: null,
       size_bytes: 1,
       family: null,
       parameter_size: null,
@@ -81,6 +85,7 @@ const MODELS: ModelsResponse = {
       provider: 'ollama',
     },
   ],
+  unavailable: [],
   default_model: 'b:8b',
 };
 
@@ -162,6 +167,7 @@ const PERSONALITIES = [
 
 beforeEach(() => {
   vi.mocked(listModels).mockResolvedValue(MODELS);
+  vi.mocked(listModelsOnCpu).mockResolvedValue({ models: [] });
   vi.mocked(listPersonalities).mockResolvedValue({ personalities: PERSONALITIES });
   vi.mocked(listConversations).mockResolvedValue({ conversations: [OLD] });
   vi.mocked(createConversation).mockResolvedValue(conversation('n'.repeat(32), 'Nueva', 'b:8b'));
@@ -189,7 +195,7 @@ describe('ChatPage', () => {
   it('selects the default model and lists saved conversations', async () => {
     const { select } = await renderReady();
 
-    expect(select).toHaveValue('b:8b');
+    expect(select).toHaveTextContent('b:8b');
     expect(await screen.findByRole('button', { name: 'Notas de un CTF' })).toBeInTheDocument();
   });
 
@@ -247,7 +253,7 @@ describe('ChatPage', () => {
 
     expect(await screen.findByText('pregunta')).toBeInTheDocument();
     expect(screen.getByText('Respuesta detenida.')).toBeInTheDocument();
-    expect(select).toHaveValue('a:7b');
+    expect(select).toHaveTextContent('a:7b');
     expect(screen.getByRole('button', { name: 'Notas de un CTF' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -386,7 +392,7 @@ describe('ChatPage', () => {
     await user.click(screen.getByRole('button', { name: 'Recargar modelos' }));
 
     await waitFor(() =>
-      expect(screen.getByRole('combobox', { name: 'Modelo' })).toHaveValue('b:8b'),
+      expect(screen.getByRole('combobox', { name: 'Modelo' })).toHaveTextContent('b:8b'),
     );
     expect(messageBox()).toBeEnabled();
   });
@@ -408,7 +414,7 @@ describe('ChatPage personalities', () => {
 
     await choosePersonality(user, 'Pentester');
     expect(await personalityTrigger()).toHaveTextContent('Pentester');
-    expect(select).toHaveValue('a:7b'); // the personality's preferred model
+    expect(select).toHaveTextContent('a:7b'); // the personality's preferred model
     await user.type(messageBox(), 'hola{Enter}');
 
     await waitFor(() =>
@@ -714,6 +720,7 @@ describe('ChatPage attachments', () => {
   it('warns that a cloud model answers without the private sources', async () => {
     vi.mocked(listModels).mockResolvedValue({
       models: [{ ...MODELS.models[0], name: 'groq/llama', remote: true }],
+      unavailable: [],
       default_model: 'groq/llama',
     });
     await renderReady();
@@ -724,6 +731,7 @@ describe('ChatPage attachments', () => {
   it('warns that files leave the network with a cloud model', async () => {
     vi.mocked(listModels).mockResolvedValue({
       models: [{ ...MODELS.models[0], name: 'groq/llama', remote: true }],
+      unavailable: [],
       default_model: 'groq/llama',
     });
     vi.mocked(uploadAttachment).mockResolvedValue(uploaded('e'.repeat(32), 'a.txt'));
@@ -759,6 +767,7 @@ describe('ChatPage attachments', () => {
   it('sends images to a vision model and shows them on the message', async () => {
     vi.mocked(listModels).mockResolvedValue({
       models: [{ ...MODELS.models[0], name: 'qwen', vision: true }],
+      unavailable: [],
       default_model: 'qwen',
     });
     vi.mocked(uploadAttachment).mockResolvedValue(
@@ -784,6 +793,7 @@ describe('ChatPage attachments', () => {
   it('warns that earlier images go to a cloud model with vision', async () => {
     vi.mocked(listModels).mockResolvedValue({
       models: [{ ...MODELS.models[0], name: 'groq/scout', remote: true, vision: true }],
+      unavailable: [],
       default_model: 'groq/scout',
     });
     vi.mocked(getConversation).mockResolvedValue({
@@ -815,6 +825,38 @@ describe('ChatPage attachments', () => {
   });
 });
 
+describe('ChatPage on the CPU', () => {
+  async function ask(onCpu: string[]) {
+    // It answers after the reply has ended, as with a short one.
+    vi.mocked(listModelsOnCpu).mockImplementation(async (signal) => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      signal?.throwIfAborted();
+      return { models: onCpu };
+    });
+    vi.mocked(sendMessage).mockImplementation(async (_id, _body, options: StreamChatOptions) => {
+      options.onToken('hola');
+      // The page has to paint the first words before the reply ends.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { model: 'b:8b', content: 'hola' };
+    });
+    const { user } = await renderReady();
+    expect(listModelsOnCpu).not.toHaveBeenCalled();
+    await user.type(messageBox(), 'hola{Enter}');
+    await waitFor(() => expect(listModelsOnCpu).toHaveBeenCalledOnce());
+  }
+
+  it('warns when Ollama runs the model without the GPU', async () => {
+    await ask(['b:8b']);
+    expect(await screen.findByText(/b:8b está funcionando con la CPU/)).toBeInTheDocument();
+  });
+
+  it('says nothing when it is another model', async () => {
+    await ask(['otro:1b']);
+    await waitFor(() => expect(messageBox()).toBeEnabled());
+    expect(screen.queryByText(/con la CPU/)).not.toBeInTheDocument();
+  });
+});
+
 describe('ChatPage rate limits', () => {
   const CLOUD = {
     ...MODELS.models[0],
@@ -839,10 +881,12 @@ describe('ChatPage rate limits', () => {
   async function onCloudModel(defaultModel: string | null = 'a:7b') {
     vi.mocked(listModels).mockResolvedValue({
       models: [LOCAL, CLOUD],
+      unavailable: [],
       default_model: defaultModel,
     });
     const ready = await renderReady();
-    await ready.user.selectOptions(ready.select, CLOUD.name);
+    await ready.user.click(ready.select);
+    await ready.user.click(await screen.findByRole('option', { name: /gpt-oss/ }));
     return ready;
   }
 
@@ -857,7 +901,7 @@ describe('ChatPage rate limits', () => {
     expect(messageBox()).toHaveValue('resume esto');
     expect(screen.queryByRole('article', { name: 'Tú' })).not.toBeInTheDocument();
     expect(notifyError).not.toHaveBeenCalled();
-    expect(select).toHaveValue(CLOUD.name); // the model never changes on its own
+    expect(select).toHaveTextContent(CLOUD.name); // the model never changes on its own
   });
 
   it('without a retry time it just asks to wait', async () => {
@@ -898,7 +942,7 @@ describe('ChatPage rate limits', () => {
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
     const [, body] = vi.mocked(sendMessage).mock.calls[1];
     expect(body).toEqual({ content: 'analiza', model: 'a:7b', attachment_ids: [file.id] });
-    expect(select).toHaveValue('a:7b');
+    expect(select).toHaveTextContent('a:7b');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(messageBox()).toHaveValue('');
   });
@@ -923,7 +967,11 @@ describe('ChatPage rate limits', () => {
       remote: false,
       provider: 'lmstudio',
     };
-    vi.mocked(listModels).mockResolvedValue({ models: [lmstudio], default_model: null });
+    vi.mocked(listModels).mockResolvedValue({
+      models: [lmstudio],
+      unavailable: [],
+      default_model: null,
+    });
     vi.mocked(uploadAttachment).mockResolvedValue({
       id: 'e'.repeat(32),
       filename: 'a.txt',
@@ -1349,6 +1397,7 @@ describe('ChatPage memory', () => {
   function cloudModel() {
     vi.mocked(listModels).mockResolvedValue({
       models: [{ ...MODELS.models[0], name: 'groq/llama', remote: true }],
+      unavailable: [],
       default_model: 'groq/llama',
     });
   }

@@ -70,7 +70,7 @@ export function PersonalitySelect({
           "Personalidad" (shown while loading) is the control's label, not a hint: full color. */}
       <SelectTrigger
         size="sm"
-        className="data-placeholder:text-foreground max-w-44 disabled:opacity-80"
+        className="data-placeholder:text-foreground max-w-44 min-w-0 disabled:opacity-80"
         aria-label="Personalidad"
       >
         <SelectValue placeholder="Personalidad">

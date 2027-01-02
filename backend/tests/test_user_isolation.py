@@ -57,6 +57,7 @@ CASES: dict[tuple[str, str], tuple[int, Any]] = {
         {"current_password": "no es la suya", "new_password": "una contraseña larga"},
     ),
     ("GET", "/api/models"): (200, None),
+    ("GET", "/api/models/on-cpu"): (200, None),
     ("POST", "/api/chat"): (200, {"model": "m", "messages": [{"role": "user", "content": "a"}]}),
     ("GET", "/api/conversations"): (200, None),
     ("POST", "/api/conversations"): (201, {"model": "m"}),

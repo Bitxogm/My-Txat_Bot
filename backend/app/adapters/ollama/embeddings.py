@@ -85,6 +85,14 @@ class OllamaEmbedder:
     async def is_remote(self) -> bool:
         return await OllamaProvider(self._client).is_remote(self._model)
 
+    async def is_installed(self) -> bool:
+        try:
+            response = await self._client.post("/api/show", json={"model": self._model})
+        except httpx.HTTPError as exc:
+            logger.warning("Ollama /api/show failed: %s", type(exc).__name__)
+            return True
+        return response.status_code != httpx.codes.NOT_FOUND
+
     async def embed_documents(self, documents: Sequence[EmbeddingDocument]) -> list[list[float]]:
         texts = [self._prompts.document(d) for d in documents]
         vectors: list[list[float]] = []
@@ -110,7 +118,7 @@ class OllamaEmbedder:
             raise ModelUnavailableError("El servidor de modelos no respondió") from exc
         if response.status_code == httpx.codes.NOT_FOUND:
             raise ModelNotFoundError(
-                f"El modelo de embeddings '{self._model}' no está en Ollama"
+                f"El modelo de embeddings '{self._model}' no está instalado en Ollama"
                 f" (descárgalo con: ollama pull {self._model})"
             )
         if response.status_code != httpx.codes.OK:

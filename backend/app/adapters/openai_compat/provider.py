@@ -23,11 +23,15 @@ from app.core.errors import (
 )
 from app.domain.chat import ChatMessage, ModelInfo
 from app.domain.personality import GenerationParams
+from app.domain.text import one_visible_line
 
 logger = logging.getLogger(__name__)
 
 # Groq and others list speech, moderation and embedding models next to chat ones.
 _NON_CHAT_MARKERS = ("whisper", "tts", "guard", "embed", "moderation", "playai", "orpheus")
+
+
+_LABEL_MAX_CHARS = 80
 
 
 class OpenAICompatibleProvider:
@@ -79,7 +83,9 @@ class OpenAICompatibleProvider:
             raw = response.json().get("data", [])
         except ValueError as exc:
             raise ModelUnavailableError("Respuesta no válida del proveedor en la nube") from exc
-        ids = sorted(str(m.get("id", "")) for m in raw if isinstance(m, dict) and m.get("id"))
+        listed = [m for m in raw if isinstance(m, dict) and m.get("id")]
+        labels = {str(m["id"]): _label(m) for m in listed}
+        ids = sorted(labels)
         if self._allowed:
             ids = [i for i in ids if i in self._allowed]
         else:
@@ -88,6 +94,7 @@ class OpenAICompatibleProvider:
             ModelInfo(
                 name=i,
                 size_bytes=0,
+                label=labels[i],
                 remote=not self._local,
                 vision=i in self._vision,
                 provider=self.name,
@@ -174,7 +181,14 @@ class OpenAICompatibleProvider:
             _body_error_code(response),
             len(response.text),
         )
-        if status in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
+        if status == httpx.codes.FORBIDDEN:
+            # Not only the key: Groq, for one, blocks the addresses of many VPNs.
+            raise ModelUnavailableError(
+                f"{self.name} no disponible: rechazó la conexión (403). Si usas VPN, prueba a"
+                " desactivarla o cambiar de país; si no, revisa la clave"
+                f" ({self._key_variable})."
+            )
+        if status == httpx.codes.UNAUTHORIZED:
             raise ModelUnavailableError(
                 f"{self.name} rechazó la clave de API (revisa {self._key_variable})"
             )
@@ -193,6 +207,16 @@ class OpenAICompatibleProvider:
         if isinstance(exc, httpx.TimeoutException):
             return ModelUnavailableError(f"{self.name} tardó demasiado en responder")
         return ModelUnavailableError(f"No se puede conectar con {self.name}")
+
+
+def _label(raw: dict[str, Any]) -> str | None:
+    """The readable name of a model, in one line, or None. It is the provider's text: shown to
+    the user, never used to choose where a message goes."""
+    for key in ("name", "display_name"):
+        value = raw.get(key)
+        if isinstance(value, str) and (label := one_visible_line(value)):
+            return None if label == raw["id"] else label[:_LABEL_MAX_CHARS]
+    return None
 
 
 def _openai_message(message: ChatMessage) -> dict[str, object]:

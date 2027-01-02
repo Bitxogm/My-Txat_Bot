@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator, Sequence
 from typing import Protocol
 
-from app.domain.chat import ChatMessage, ModelInfo
+from app.domain.chat import ChatMessage, ModelCatalog, ModelInfo
 from app.domain.personality import GenerationParams
 
 
@@ -43,4 +43,17 @@ class LLMProvider(Protocol):
         `params` (temperature, top_p, num_ctx, max_tokens, think) are applied when the backend
         supports them and silently ignored when it doesn't; None values keep the model's defaults.
         """
+        ...
+
+
+class ModelCatalogProvider(Protocol):
+    """What the model selector needs besides the chat."""
+
+    async def catalog(self) -> ModelCatalog:
+        """The models of every provider and the ones that failed. Raises ModelUnavailableError
+        if Ollama fails and there is no model at all."""
+        ...
+
+    async def models_on_cpu(self) -> list[str]:
+        """Ollama's models in memory that don't use the GPU at all. Empty if it can't be told."""
         ...

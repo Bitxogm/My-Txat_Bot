@@ -358,3 +358,33 @@ async def test_server_errors_are_logged_without_their_text(
         [c async for c in OllamaProvider(client).stream_chat("m", message)]
 
     assert "Ollama" in caplog.text and "SECRETO" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (
+            {
+                "models": [
+                    {"name": "cpu:1b", "size": 10, "size_vram": 0},
+                    {"name": "a-medias:35b", "size": 10, "size_vram": 4},
+                    {"name": "gpu:9b", "size": 10, "size_vram": 10},
+                    {"name": "no-lo-dice:1b", "size": 10},
+                ]
+            },
+            ["cpu:1b"],
+        ),
+        ({"models": None}, []),
+        ([], []),
+    ],
+)
+async def test_models_on_cpu(answer: object, expected: list[str]) -> None:
+    provider = provider_with(httpx.MockTransport(lambda _: httpx.Response(200, json=answer)))
+    assert await provider.models_on_cpu() == expected
+
+
+async def test_models_on_cpu_is_empty_when_ollama_is_down() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("x", request=request)
+
+    assert await provider_with(httpx.MockTransport(refuse)).models_on_cpu() == []

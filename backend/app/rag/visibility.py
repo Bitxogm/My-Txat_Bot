@@ -8,7 +8,7 @@ replies and corrections written while it was ``private``.
 from collections.abc import Iterable, Sequence
 
 from app.core.config import Settings, is_ollama_cloud_model
-from app.core.errors import RemoteEmbedderError
+from app.core.errors import EmbedderNotInstalledError, RemoteEmbedderError
 from app.domain.rag import CORRECTIONS_SOURCE, RagChunk, ReplyUse, Visibility, strictest
 from app.ports.embeddings import Embedder, EmbeddingDocument
 from app.ports.feedback import FeedbackRepository
@@ -34,17 +34,26 @@ class LocalOnlyEmbedder:
             not self._settings.is_local_ollama_model(self.model) or await self._embedder.is_remote()
         )
 
+    async def _check(self) -> None:
+        if not await self.is_remote():
+            return
+        # A model that isn't there can't be checked, so it counts as remote: say what it is.
+        if (
+            self._settings.is_local_ollama_model(self.model)
+            and not await self._embedder.is_installed()
+        ):
+            raise EmbedderNotInstalledError(self.model)
+        raise RemoteEmbedderError
+
     async def embed_documents(self, documents: Sequence[EmbeddingDocument]) -> list[list[float]]:
         """Embed the documents; RemoteEmbedderError, sending nothing, if it isn't local."""
-        if await self.is_remote():
-            raise RemoteEmbedderError
+        await self._check()
         return await self._embedder.embed_documents(documents)
 
     async def embed_query(self, text: str) -> list[float]:
         """Embed a query (the user's message); RemoteEmbedderError, sending nothing, if it isn't
         local."""
-        if await self.is_remote():
-            raise RemoteEmbedderError
+        await self._check()
         return await self._embedder.embed_query(text)
 
 

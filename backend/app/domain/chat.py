@@ -29,6 +29,8 @@ class ModelInfo:
 
     name: str
     size_bytes: int
+    # Short name for people, if the provider gives one. Requests always use ``name``.
+    label: str | None = None
     family: str | None = None
     parameter_size: str | None = None
     quantization: str | None = None
@@ -38,3 +40,19 @@ class ModelInfo:
     vision: bool = False
     # Where it runs: "ollama" or the name of an OpenAI-compatible provider (ADR-019).
     provider: str = "ollama"
+
+
+@dataclass(frozen=True, slots=True)
+class UnavailableProvider:
+    """A provider that couldn't list its models, and why, in words for the user."""
+
+    name: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCatalog:
+    """What the selector shows: the models there are and the providers that failed."""
+
+    models: tuple[ModelInfo, ...]
+    unavailable: tuple[UnavailableProvider, ...] = ()

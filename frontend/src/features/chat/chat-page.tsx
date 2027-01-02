@@ -43,9 +43,11 @@ import { Composer } from './composer';
 import { RateLimitNotice, type RateLimit } from './rate-limit-notice';
 import { useAttachments } from './use-attachments';
 import { MessageList } from './message-list';
+import { modelLabel } from './model-label';
 import { ModelSelect } from './model-select';
 import { RATE_LIMITED, useChat } from './use-chat';
 import { useModels } from './use-models';
+import { useOnCpu } from './use-on-cpu';
 
 interface ChatPageProps {
   username: string;
@@ -53,7 +55,7 @@ interface ChatPageProps {
 }
 
 export function ChatPage({ username, onLogout }: ChatPageProps) {
-  const { models, selected, select, status, reload, defaultModel } = useModels();
+  const { models, unavailable, selected, select, status, reload, defaultModel } = useModels();
   const conversations = useConversations();
   const chat = useChat({ onActivity: conversations.refresh });
   const personalities = usePersonalities();
@@ -199,10 +201,20 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
   const hasPendingImages = attachments.files.some((f) => f.attachment?.kind === 'image');
   const blockReason =
     hasPendingImages && selectedModel && !selectedModel.vision
-      ? `${selectedModel.name} no ve imágenes. Elige un modelo que las vea o quita las imágenes.`
+      ? `${modelLabel(selectedModel, models)} no ve imágenes. Elige un modelo que las vea o quita las imágenes.`
       : null;
   const sentImages = chat.messages.some((m) => m.attachments.some((a) => a.kind === 'image'));
+  const lastMessage = chat.messages.at(-1);
+  const onCpu = useOnCpu(
+    selectedModel,
+    chat.isStreaming && lastMessage?.role === 'assistant' && lastMessage.content !== '',
+  );
   const notices: string[] = [];
+  if (onCpu) {
+    notices.push(
+      `${selected} está funcionando con la CPU, sin la gráfica: irá mucho más lento. Puede que Ollama la haya perdido; prueba a reiniciarlo.`,
+    );
+  }
   // Earlier images are re-sent to a vision model on every turn (the newest few, ADR-016).
   if (isRemoteModel && selectedModel?.vision && sentImages) {
     notices.push(
@@ -307,14 +319,15 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
             </Button>
             <span
               className={cn(
-                'font-heading text-base font-semibold',
+                // On a phone the model's name needs the room.
+                'font-heading text-base font-semibold max-sm:sr-only',
                 collapsed ? 'md:inline' : 'md:hidden',
               )}
             >
               Txat_bot
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex min-w-0 items-center gap-1">
             {page === null && (
               <PersonalitySelect
                 personalities={personalities.personalities}
@@ -327,6 +340,7 @@ export function ChatPage({ username, onLogout }: ChatPageProps) {
             )}
             <ModelSelect
               models={models}
+              unavailable={unavailable}
               value={selected}
               onChange={select}
               status={status}

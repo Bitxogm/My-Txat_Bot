@@ -3,8 +3,8 @@ from collections.abc import AsyncIterator, Sequence
 import pytest
 
 from app.adapters.routing import RoutingLLMProvider
-from app.core.errors import ModelUnavailableError
-from app.domain.chat import ChatMessage, ModelInfo
+from app.core.errors import EmptyReplyError, ModelUnavailableError
+from app.domain.chat import ChatMessage, ModelInfo, UnavailableProvider
 from app.domain.personality import GenerationParams
 
 
@@ -70,6 +70,7 @@ async def test_one_failing_provider_does_not_hide_the_other() -> None:
     router = RoutingLLMProvider(Stub("local", ["q"], fail=True), [Stub("groq", ["g"])])
 
     assert [m.name for m in await router.list_models()] == ["groq/g"]
+    assert [p.name for p in (await router.catalog()).unavailable] == ["ollama"]
 
 
 async def test_all_failing_raises() -> None:
@@ -92,3 +93,84 @@ async def test_is_remote_asks_the_provider_the_model_belongs_to() -> None:
     assert await routing.is_remote("qwen:9b") is False
     # An unknown prefix goes to the local provider (Ollama), like the chat.
     assert await routing.is_remote("otro/modelo") is False
+
+
+async def test_a_failing_provider_is_reported_with_its_reason() -> None:
+    router = RoutingLLMProvider(Stub("local", []), [Stub("groq", [], fail=True)])
+
+    catalog = await router.catalog()
+
+    assert catalog.models == ()
+    assert catalog.unavailable == (UnavailableProvider("groq", ModelUnavailableError.message),)
+
+
+class Chunks(Stub):
+    """Streams these chunks, and remembers whether it was closed."""
+
+    def __init__(self, chunks: list[str]) -> None:
+        super().__init__("local", [])
+        self.chunks = chunks
+        self.closed = False
+
+    async def stream_chat(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        params: GenerationParams | None = None,
+    ) -> AsyncIterator[str]:
+        try:
+            for chunk in self.chunks:
+                yield chunk
+        finally:
+            self.closed = True
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("</think>\n\nHola", "Hola"),
+        ("\n</think>\n\nHola", "Hola"),
+        ("/think>Hola", "Hola"),
+        ("think>\nHola", "Hola"),
+        ("<think>\n\n</think>\n\nHola", "Hola"),
+        ("<think>a ver... 1 < 2</think>Hola", "Hola"),
+        ("<THINK>a</THINK></thinking> Hola", "Hola"),
+        ("< think >a</ think >Hola", "Hola"),
+        ("\u200b</think>Hola", "Hola"),
+        ("<think>\u0130\u0130\u0130</think>respuesta", "respuesta"),
+        ("<reasoning>ejemplo</reasoning>", "<reasoning>ejemplo</reasoning>"),
+        ("Hola", "Hola"),
+        ("  think bien", "  think bien"),
+        ("<b>Hola</b>", "<b>Hola</b>"),
+        ("La etiqueta </think> cierra", "La etiqueta </think> cierra"),
+        ("th", "th"),
+        ("  ", "  "),
+    ],
+)
+async def test_removes_what_is_left_of_the_reasoning(reply: str, expected: str) -> None:
+    for size in (1, 3, 100):
+        pieces = [reply[i : i + size] for i in range(0, len(reply), size)]
+        router = RoutingLLMProvider(Chunks(pieces))
+        assert "".join(await drain(router.stream_chat("m", MSG))) == expected
+
+
+@pytest.mark.parametrize("reply", ["<think>sin acabar", "</think>\n", "<think></think>"])
+async def test_only_reasoning_is_an_empty_reply(reply: str) -> None:
+    with pytest.raises(EmptyReplyError):
+        await drain(RoutingLLMProvider(Chunks([reply])).stream_chat("m", MSG))
+
+
+async def test_a_dropped_block_lets_the_answer_start() -> None:
+    local = Chunks(["<think>", "a", "b", "</think>", "Hola"])
+    stream = RoutingLLMProvider(local).stream_chat("m", MSG)
+    assert await anext(stream) == ""  # with the first one the user can already stop it
+    await stream.aclose()  # type: ignore[attr-defined]
+    assert local.closed
+
+
+async def test_stopping_the_reply_reaches_the_provider() -> None:
+    local = Chunks(["a", "b"])
+    stream = RoutingLLMProvider(local).stream_chat("m", MSG)
+    assert await anext(stream) == "a"
+    await stream.aclose()  # type: ignore[attr-defined]
+    assert local.closed

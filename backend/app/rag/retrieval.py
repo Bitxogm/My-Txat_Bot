@@ -303,8 +303,8 @@ async def trace_retrieval(
     embedder = LocalOnlyEmbedder(settings, rag.embedder) if level == "local" else rag.embedder
     try:
         vector = await embedder.embed_query(text)
-    except RemoteEmbedderError:
-        logger.warning("RAG: no search for a local model, RAG_EMBED_MODEL isn't local")
+    except RemoteEmbedderError as exc:
+        logger.warning("RAG: no search for a local model. %s", exc.message)
         return trace
     # The index holds the corrections of every user. Searching only these ones, those of the others
     # don't even take a place in the results.

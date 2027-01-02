@@ -26,7 +26,10 @@ export interface RagSource {
 
 /** A model as the selector shows it. */
 export interface ModelInfo {
+  /** Its id: what the requests use. */
   name: string;
+  /** Readable name given by the provider, only to show it; null if it has none. */
+  label: string | null;
   size_bytes: number;
   family: string | null;
   parameter_size: string | null;
@@ -39,9 +42,22 @@ export interface ModelInfo {
   provider: string;
 }
 
+/** A provider that couldn't list its models. */
+export interface UnavailableProvider {
+  name: string;
+  /** The reason, in words for the user. */
+  message: string;
+}
+
+/** GET /api/models/on-cpu. */
+export interface ModelsOnCpu {
+  models: string[];
+}
+
 /** GET /api/models. */
 export interface ModelsResponse {
   models: ModelInfo[];
+  unavailable: UnavailableProvider[];
   default_model: string | null;
 }
 

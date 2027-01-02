@@ -145,3 +145,8 @@ async def test_non_json_is_refused() -> None:
 
     with pytest.raises(ModelUnavailableError):
         await embedder.embed_query("q")
+
+
+@pytest.mark.parametrize(("status", "installed"), [(200, True), (404, False), (500, True)])
+async def test_is_installed(status: int, installed: bool) -> None:
+    assert await embedder_with(lambda _: httpx.Response(status)).is_installed() is installed
